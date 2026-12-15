@@ -1,5 +1,6 @@
 // EasyPdf Editor - core library implementation.
 #include "easypdf/document.h"
+#include "fileio.h"
 
 #include <fpdf_annot.h>
 #include <fpdf_doc.h>
@@ -14,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 #include <mutex>
 #include <set>
@@ -225,28 +225,17 @@ static FPDF_ANNOTATION_SUBTYPE toSubtype(AnnotType t) {
 }
 
 static bool readFile(const std::string& path, std::vector<uint8_t>* out) {
-  std::ifstream f(path, std::ios::binary);
-  if (!f) return false;
-  f.seekg(0, std::ios::end);
-  std::streamoff n = f.tellg();
-  if (n < 0) return false;
-  f.seekg(0, std::ios::beg);
-  out->resize(static_cast<size_t>(n));
-  if (n > 0) f.read(reinterpret_cast<char*>(out->data()), n);
-  return static_cast<bool>(f);
+  return fileio::readAll(path, out);
 }
 
 static bool writeFile(const std::string& path, const std::vector<uint8_t>& data) {
-  // Write to a temp file then rename, so a failed save never destroys the original.
+  // Write to a temp file then move it over, so a failed save never destroys the original.
   std::string tmp = path + ".easypdf-tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (!f) return false;
+  if (!fileio::writeAll(tmp, data)) {
+    fileio::remove(tmp);
+    return false;
   }
-  std::remove(path.c_str());
-  return std::rename(tmp.c_str(), path.c_str()) == 0;
+  return fileio::replace(tmp, path);
 }
 
 static std::string lastErrorString() {
@@ -1223,10 +1212,8 @@ bool Document::addPageNumbers(const std::string& pattern, float fontSize, int po
 bool Document::appendImagePage(const std::string& imagePath, bool fitA4, std::string* error) {
   bool isJpeg = false;
   {
-    std::ifstream f(imagePath, std::ios::binary);
-    unsigned char m[3] = {0, 0, 0};
-    f.read(reinterpret_cast<char*>(m), 3);
-    isJpeg = f && m[0] == 0xFF && m[1] == 0xD8 && m[2] == 0xFF;
+    uint8_t m[3] = {0, 0, 0};
+    isJpeg = fileio::readHead(imagePath, m, 3) && m[0] == 0xFF && m[1] == 0xD8 && m[2] == 0xFF;
   }
   Image img = Image::fromFile(imagePath, error);
   if (img.isNull()) return false;
@@ -1407,8 +1394,7 @@ bool Document::saveWithQpdf(const std::string& path, const WriteOptions& opt, st
       if (opt.linearize) w.setLinearization(true);
       w.write();
     }
-    std::remove(path.c_str());
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+    if (!fileio::replace(tmp, path)) {
       if (error) *error = "cannot write file: " + path;
       return false;
     }

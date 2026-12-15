@@ -9,6 +9,13 @@
 
 #include "easypdf/document.h"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 using namespace easypdf;
 
 namespace {
@@ -133,7 +140,34 @@ usage: easypdf-cli <command> [args] [--password PW]
 
 }  // namespace
 
+#ifdef _WIN32
+// Windows hands main() its arguments in the ANSI code page, which loses
+// Chinese file names. Rebuild argv as UTF-8 from the wide command line.
+static std::vector<std::string> g_utf8Args;
+static std::vector<char*> g_utf8Argv;
+static void utf8Argv(int* argc, char*** argv) {
+  int n = 0;
+  LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
+  if (!w) return;
+  for (int i = 0; i < n; ++i) {
+    int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(len > 0 ? len - 1 : 0), '\0');
+    if (len > 1) WideCharToMultiByte(CP_UTF8, 0, w[i], -1, &s[0], len, nullptr, nullptr);
+    g_utf8Args.push_back(s);
+  }
+  LocalFree(w);
+  for (auto& s : g_utf8Args) g_utf8Argv.push_back(&s[0]);
+  g_utf8Argv.push_back(nullptr);
+  *argc = n;
+  *argv = g_utf8Argv.data();
+  SetConsoleOutputCP(CP_UTF8);
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  utf8Argv(&argc, &argv);
+#endif
   if (argc < 2) {
     usage();
     return 1;

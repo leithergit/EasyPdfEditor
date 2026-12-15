@@ -97,6 +97,9 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # ---------------------------------------------------------------- CLI
 add_executable(easypdf-cli src/cli/main.cpp)
 target_link_libraries(easypdf-cli PRIVATE easypdf_core)
+if(WIN32)
+  target_link_libraries(easypdf-cli PRIVATE shell32)
+endif()
 
 # ---------------------------------------------------------------- GUI
 if(EASYPDF_BUILD_GUI)

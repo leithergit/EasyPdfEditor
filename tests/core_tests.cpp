@@ -277,6 +277,28 @@ TEST(images_to_pdf) {
   CHECK(R > 240 && G > 240 && B < 20);
 }
 
+TEST(unicode_file_names) {
+  // Paths are UTF-8 on every platform; on Windows the core converts them.
+  auto d = makeTextDoc(2);
+  CHECK(d->save("测试 文档.pdf"));
+  auto d2 = Document::open("测试 文档.pdf");
+  CHECK(d2 && d2->pageCount() == 2);
+  Document::WriteOptions o;
+  o.optimize = true;
+  std::string err;
+  CHECK(d->saveWithQpdf("压缩_文档.pdf", o, &err));
+  auto d3 = Document::open("压缩_文档.pdf");
+  CHECK(d3 && d3->pageCount() == 2);
+  Image img;
+  img.width = img.height = 10;
+  img.stride = 40;
+  img.pixels.assign(400, 128);
+  CHECK(img.savePng("图片.png"));
+  CHECK(!Image::fromFile("图片.png").isNull());
+  auto n = Document::createNew();
+  CHECK(n->appendImagePage("图片.png", false) && n->pageCount() == 1);
+}
+
 TEST(forms) {
   auto d = makeFormDoc();
   CHECK(d);
