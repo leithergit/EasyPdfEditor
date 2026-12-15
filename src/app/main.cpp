@@ -1,5 +1,8 @@
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QLibraryInfo>
+#include <QLocale>
+#include <QTranslator>
 #include <QTimer>
 
 #include "easypdf/document.h"
@@ -13,6 +16,17 @@ int main(int argc, char** argv) {
   QApplication::setApplicationVersion(EASYPDF_VERSION);
   QApplication::setWindowIcon(makeIcon("app"));
 
+  // UI language: --lang zh_CN / en, else EASYPDF_LANG, else the system locale.
+  QString lang = qEnvironmentVariable("EASYPDF_LANG");
+  for (int i = 1; i + 1 < argc; ++i)
+    if (QString::fromLocal8Bit(argv[i]) == "--lang") lang = QString::fromLocal8Bit(argv[i + 1]);
+  QLocale locale = lang.isEmpty() ? QLocale::system() : QLocale(lang);
+  QTranslator appTr, qtTr;
+  if (appTr.load(locale, "easypdf", "_", ":/i18n")) app.installTranslator(&appTr);
+  if (qtTr.load(locale, "qtbase", "_", QLibraryInfo::path(QLibraryInfo::TranslationsPath)) ||
+      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/translations"))
+    app.installTranslator(&qtTr);
+
   QCommandLineParser parser;
   parser.setApplicationDescription("EasyPdf Editor - a small, fast PDF editor");
   parser.addHelpOption();
@@ -20,6 +34,7 @@ int main(int argc, char** argv) {
   parser.addPositionalArgument("file", "PDF file to open");
   QCommandLineOption shot("screenshot", "Open the file, save a window screenshot to <png> and quit (testing aid).", "png");
   parser.addOption(shot);
+  parser.addOption(QCommandLineOption("lang", "UI language, e.g. zh_CN or en.", "code"));
   parser.process(app);
 
   easypdf::initLibrary();

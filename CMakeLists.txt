@@ -98,6 +98,13 @@ if(EASYPDF_BUILD_GUI)
     src/app/icons.cpp src/app/icons.h)
   target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
   target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
+  # Simplified Chinese UI, embedded as a resource (:/i18n/easypdf_zh_CN.qm).
+  find_package(Qt6 QUIET COMPONENTS LinguistTools)
+  if(Qt6LinguistTools_FOUND)
+    qt_add_translations(easypdf TS_FILES translations/easypdf_zh_CN.ts RESOURCE_PREFIX /i18n)
+  else()
+    message(STATUS "Qt LinguistTools not found: building without the Chinese UI translation")
+  endif()
   set_target_properties(easypdf PROPERTIES
     OUTPUT_NAME "EasyPdfEditor"
     WIN32_EXECUTABLE ON
