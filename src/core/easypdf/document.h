@@ -111,6 +111,7 @@ class Document {
   std::vector<OutlineItem> outline() const;
   int fileVersion() const;
   bool isEncrypted() const { return encrypted_; }
+  const std::string& password() const { return password_; }
   bool hasForm() const;
 
   // Rendering --------------------------------------------------------------

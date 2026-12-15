@@ -88,7 +88,7 @@ target_link_libraries(easypdf-cli PRIVATE easypdf_core)
 
 # ---------------------------------------------------------------- GUI
 if(EASYPDF_BUILD_GUI)
-  find_package(Qt6 REQUIRED COMPONENTS Widgets)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets PrintSupport)
   qt_standard_project_setup()
   qt_add_executable(easypdf
     src/app/main.cpp
@@ -96,7 +96,8 @@ if(EASYPDF_BUILD_GUI)
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
     src/app/icons.cpp src/app/icons.h)
-  target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets)
+  target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
+  target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
   set_target_properties(easypdf PROPERTIES
     OUTPUT_NAME "EasyPdfEditor"
     WIN32_EXECUTABLE ON
@@ -130,4 +131,13 @@ if(EASYPDF_BUILD_TESTS)
   target_compile_definitions(core_tests PRIVATE
     EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>)
   add_test(NAME core_tests COMMAND core_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  if(EASYPDF_BUILD_GUI)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_executable(gui_tests tests/gui_tests.cpp
+      src/app/pageview.cpp src/app/pageview.h src/app/icons.cpp src/app/icons.h)
+    set_target_properties(gui_tests PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF)
+    target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::Test)
+    add_test(NAME gui_tests COMMAND gui_tests)
+    set_tests_properties(gui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
 endif()
