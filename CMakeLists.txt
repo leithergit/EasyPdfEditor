@@ -1,0 +1,120 @@
+cmake_minimum_required(VERSION 3.21)
+project(EasyPdfEditor VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(EASYPDF_BUILD_GUI "Build the Qt 6 desktop application" ON)
+option(EASYPDF_WITH_QPDF "Use qpdf for encryption / optimisation" ON)
+option(EASYPDF_BUILD_TESTS "Build unit tests" ON)
+
+set(PDFIUM_DIR "${CMAKE_SOURCE_DIR}/third_party/pdfium" CACHE PATH
+    "PDFium prebuilt SDK (layout of github.com/bblanchon/pdfium-binaries)")
+
+# ---------------------------------------------------------------- PDFium
+add_library(pdfium SHARED IMPORTED GLOBAL)
+set_target_properties(pdfium PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${PDFIUM_DIR}/include")
+if(WIN32)
+  set_target_properties(pdfium PROPERTIES
+    IMPORTED_LOCATION "${PDFIUM_DIR}/bin/pdfium.dll"
+    IMPORTED_IMPLIB "${PDFIUM_DIR}/lib/pdfium.dll.lib")
+elseif(APPLE)
+  set_target_properties(pdfium PROPERTIES IMPORTED_LOCATION "${PDFIUM_DIR}/lib/libpdfium.dylib")
+else()
+  set_target_properties(pdfium PROPERTIES IMPORTED_LOCATION "${PDFIUM_DIR}/lib/libpdfium.so")
+endif()
+if(NOT EXISTS "${PDFIUM_DIR}/include/fpdfview.h")
+  message(FATAL_ERROR "PDFium SDK not found in ${PDFIUM_DIR}. Run scripts/fetch-pdfium.sh (or .ps1) first.")
+endif()
+
+# ---------------------------------------------------------------- qpdf
+if(EASYPDF_WITH_QPDF)
+  find_package(qpdf CONFIG QUIET)
+  if(NOT qpdf_FOUND)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+      pkg_check_modules(LIBQPDF IMPORTED_TARGET libqpdf)
+    endif()
+  endif()
+  if(qpdf_FOUND)
+    set(EASYPDF_QPDF_TARGET qpdf::libqpdf)
+  elseif(LIBQPDF_FOUND)
+    set(EASYPDF_QPDF_TARGET PkgConfig::LIBQPDF)
+  else()
+    message(WARNING "qpdf not found: encryption/compression disabled")
+    set(EASYPDF_WITH_QPDF OFF)
+  endif()
+endif()
+
+# ---------------------------------------------------------------- core
+add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp)
+target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
+target_link_libraries(easypdf_core PUBLIC pdfium)
+if(EASYPDF_WITH_QPDF)
+  target_compile_definitions(easypdf_core PRIVATE EASYPDF_WITH_QPDF=1)
+  target_link_libraries(easypdf_core PRIVATE ${EASYPDF_QPDF_TARGET})
+endif()
+if(MSVC)
+  target_compile_definitions(easypdf_core PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(easypdf_core PRIVATE /utf-8)
+endif()
+
+if(APPLE)
+  set(CMAKE_INSTALL_RPATH "@executable_path/../Frameworks;@executable_path")
+elseif(UNIX)
+  set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+endif()
+set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
+
+# ---------------------------------------------------------------- CLI
+add_executable(easypdf-cli src/cli/main.cpp)
+target_link_libraries(easypdf-cli PRIVATE easypdf_core)
+
+# ---------------------------------------------------------------- GUI
+if(EASYPDF_BUILD_GUI)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets)
+  qt_standard_project_setup()
+  qt_add_executable(easypdf
+    src/app/main.cpp
+    src/app/mainwindow.cpp src/app/mainwindow.h
+    src/app/pageview.cpp src/app/pageview.h
+    src/app/sidebar.cpp src/app/sidebar.h
+    src/app/icons.cpp src/app/icons.h)
+  target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets)
+  set_target_properties(easypdf PROPERTIES
+    OUTPUT_NAME "EasyPdfEditor"
+    WIN32_EXECUTABLE ON
+    MACOSX_BUNDLE ON
+    MACOSX_BUNDLE_BUNDLE_NAME "EasyPdf Editor"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "ca.easypdf.editor"
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+  if(MSVC)
+    target_compile_options(easypdf PRIVATE /utf-8)
+  endif()
+  install(TARGETS easypdf easypdf-cli
+    BUNDLE DESTINATION .
+    RUNTIME DESTINATION bin)
+else()
+  install(TARGETS easypdf-cli RUNTIME DESTINATION bin)
+endif()
+
+if(WIN32)
+  install(FILES "${PDFIUM_DIR}/bin/pdfium.dll" DESTINATION bin)
+elseif(NOT APPLE)
+  install(FILES "${PDFIUM_DIR}/lib/libpdfium.so" DESTINATION lib)
+endif()
+install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/doc/easypdf OPTIONAL)
+
+# ---------------------------------------------------------------- tests
+if(EASYPDF_BUILD_TESTS)
+  enable_testing()
+  add_executable(core_tests tests/core_tests.cpp)
+  target_link_libraries(core_tests PRIVATE easypdf_core)
+  target_compile_definitions(core_tests PRIVATE
+    EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>)
+  add_test(NAME core_tests COMMAND core_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endif()
