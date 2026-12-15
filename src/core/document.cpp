@@ -19,6 +19,11 @@
 #include <mutex>
 #include <set>
 
+#ifdef EASYPDF_WITH_HARFBUZZ
+#include <hb-subset.h>
+#include <hb.h>
+#endif
+
 #ifdef EASYPDF_WITH_QPDF
 #include <qpdf/QPDF.hh>
 #include <qpdf/Pl_Flate.hh>
@@ -945,6 +950,67 @@ static bool isAsciiLatin(const std::u16string& s) {
   return true;
 }
 
+// Reduce a TrueType font (or the first face of a .ttc collection) to the glyphs
+// needed for `text`. Without this a single CJK label would embed a 5-20 MB font.
+static bool prepareFont(std::vector<uint8_t>* data, const std::u16string& text,
+                        std::string* error) {
+#ifdef EASYPDF_WITH_HARFBUZZ
+  hb_blob_t* blob = hb_blob_create(reinterpret_cast<const char*>(data->data()),
+                                   static_cast<unsigned>(data->size()), HB_MEMORY_MODE_READONLY,
+                                   nullptr, nullptr);
+  hb_face_t* face = hb_face_create(blob, 0);
+  hb_blob_destroy(blob);
+  if (hb_face_get_glyph_count(face) == 0) {
+    hb_face_destroy(face);
+    if (error) *error = "not a valid font file";
+    return false;
+  }
+  hb_blob_t* glyf = hb_face_reference_table(face, HB_TAG('g', 'l', 'y', 'f'));
+  bool hasGlyf = hb_blob_get_length(glyf) > 0;
+  hb_blob_destroy(glyf);
+  if (!hasGlyf) {
+    hb_face_destroy(face);
+    if (error)
+      *error = "PostScript-flavoured (CFF) OpenType fonts are not supported yet; "
+               "choose a TrueType (.ttf/.ttc) font";
+    return false;
+  }
+  hb_subset_input_t* in = hb_subset_input_create_or_fail();
+  hb_set_t* uni = hb_subset_input_unicode_set(in);
+  for (size_t i = 0; i < text.size(); ++i) {
+    uint32_t c = text[i];
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < text.size()) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (text[i + 1] - 0xDC00);
+      ++i;
+    }
+    hb_set_add(uni, c);
+  }
+  hb_set_add(uni, ' ');
+  // Layout tables are useless for PDF embedding.
+  hb_set_t* drop = hb_subset_input_set(in, HB_SUBSET_SETS_DROP_TABLE_TAG);
+  for (hb_tag_t t : {HB_TAG('G', 'S', 'U', 'B'), HB_TAG('G', 'P', 'O', 'S'),
+                     HB_TAG('G', 'D', 'E', 'F'), HB_TAG('B', 'A', 'S', 'E'),
+                     HB_TAG('J', 'S', 'T', 'F'), HB_TAG('D', 'S', 'I', 'G')})
+    hb_set_add(drop, t);
+  hb_face_t* sub = hb_subset_or_fail(face, in);
+  hb_subset_input_destroy(in);
+  hb_face_destroy(face);
+  if (!sub) return true;  // fall back to embedding the whole font
+  hb_blob_t* out = hb_face_reference_blob(sub);
+  unsigned len = 0;
+  const char* bytes = hb_blob_get_data(out, &len);
+  if (len > 0) data->assign(bytes, bytes + len);
+  hb_blob_destroy(out);
+  hb_face_destroy(sub);
+  return true;
+#else
+  (void)data;
+  (void)text;
+  (void)error;
+  return true;
+#endif
+}
+
 // Creates a text object; returns nullptr on failure.
 static FPDF_PAGEOBJECT makeText(FPDF_DOCUMENT doc, const std::string& utf8, float size, Color c,
                                 const std::string& fontFile, std::string* error) {
@@ -962,6 +1028,7 @@ static FPDF_PAGEOBJECT makeText(FPDF_DOCUMENT doc, const std::string& utf8, floa
       if (error) *error = "cannot read font file " + fontFile;
       return nullptr;
     }
+    if (!prepareFont(&data, w, error)) return nullptr;
     font = FPDFText_LoadFont(doc, data.data(), static_cast<uint32_t>(data.size()),
                              FPDF_FONT_TRUETYPE, /*cid=*/1);
   }

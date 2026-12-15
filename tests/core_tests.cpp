@@ -285,8 +285,8 @@ TEST(content_text_image) {
 }
 
 TEST(cjk_text_with_font) {
-  const char* candidates[] = {"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-                              "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+  const char* candidates[] = {"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                              "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
                               "C:/Windows/Fonts/simhei.ttf"};
   std::string font;
   for (auto c : candidates)
@@ -303,6 +303,8 @@ TEST(cjk_text_with_font) {
   CHECK(d->addText(0, {72, 500}, "你好，世界 EasyPdf", 20, {0, 0, 0, 255}, font, 0, &err));
   auto r = roundTrip(*d);
   CHECK(r->pageText(0).find("你好") != std::string::npos);
+  // The font must have been subset: whole CJK fonts are several MB.
+  CHECK(r->saveToMemory().size() < 200 * 1024);
 }
 
 TEST(watermark_and_page_numbers) {
