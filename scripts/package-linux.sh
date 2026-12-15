@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Build a portable Linux x86-64 bundle of EasyPdf Editor:
+#   dist/EasyPdfEditor-<ver>-linux-x86_64/   (run ./easypdf)
+#   dist/EasyPdfEditor-<ver>-linux-x86_64.tar.xz
+#
+# Usage: scripts/package-linux.sh [build-dir]        (default: build)
+#        BUNDLE_QT=0 scripts/package-linux.sh        app only, uses the system's Qt 6
+#
+# With BUNDLE_QT=1 (default) the Qt, ICU, qpdf and HarfBuzz libraries the
+# binaries link against are copied in, plus the xcb platform plugin and the
+# input-method plugins (needed for typing Chinese with ibus/fcitx).
+# Basic system libraries (glibc, X11/xcb, fontconfig, freetype, GL, dbus) are
+# expected on the target, as with any AppImage.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BUILD=${1:-build}
+BUNDLE_QT=${BUNDLE_QT:-1}
+VER=$(sed -n 's/^project(EasyPdfEditor VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+NAME=EasyPdfEditor-$VER-linux-x86_64
+OUT=dist/$NAME
+rm -rf "$OUT" "dist/$NAME.tar.xz"
+mkdir -p "$OUT"
+
+cmake --install "$BUILD" --prefix "$OUT" --strip >/dev/null
+strip --strip-unneeded "$OUT/lib/libpdfium.so" 2>/dev/null || true
+
+cat > "$OUT/easypdf" <<'EOF'
+#!/bin/sh
+HERE=$(dirname "$(readlink -f "$0")")
+export LD_LIBRARY_PATH="$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+[ -d "$HERE/plugins" ] && export QT_PLUGIN_PATH="$HERE/plugins"
+exec "$HERE/bin/EasyPdfEditor" "$@"
+EOF
+chmod +x "$OUT/easypdf"
+
+if [ "$BUNDLE_QT" = 1 ]; then
+  QTPLUG=$(qtpaths6 --query QT_INSTALL_PLUGINS 2>/dev/null || echo /usr/lib/x86_64-linux-gnu/qt6/plugins)
+  QTTR=$(qtpaths6 --query QT_INSTALL_TRANSLATIONS 2>/dev/null || echo /usr/share/qt6/translations)
+  mkdir -p "$OUT/plugins/platforms" "$OUT/plugins/platforminputcontexts" "$OUT/plugins/xcbglintegrations" \
+           "$OUT/bin/translations"
+  cp "$QTPLUG/platforms/libqxcb.so" "$OUT/plugins/platforms/"
+  cp "$QTPLUG"/platforminputcontexts/*.so "$OUT/plugins/platforminputcontexts/"
+  cp "$QTPLUG"/xcbglintegrations/libqxcb-glx-integration.so "$OUT/plugins/xcbglintegrations/" 2>/dev/null || true
+  cp "$QTTR/qtbase_zh_CN.qm" "$OUT/bin/translations/" 2>/dev/null || true
+  # Libraries to carry: Qt, ICU, qpdf (+ its crypto), HarfBuzz subset, double-conversion, md4c, pcre2-16.
+  keep='libQt6|libicu|libqpdf|libharfbuzz|libdouble-conversion|libmd4c|libpcre2-16|libb2|libjpeg|libgnutls|libnettle|libhogweed|libgmp|libtasn1|libp11-kit|libunistring|libidn2|libxkbcommon|libxcb-(icccm|image|keysyms|render-util|cursor|xkb)|libgraphite2|libts'
+  for f in "$OUT"/bin/* "$OUT"/plugins/*/*.so; do
+    [ -x "$f" ] || [ "${f##*.}" = so ] || continue
+    { LD_LIBRARY_PATH="$OUT/lib" ldd "$f" 2>/dev/null || true; } | awk '/=> \//{print $3}'
+  done | sort -u | { grep -E "/($keep)" || true; } | while read -r lib; do
+    cp -Ln "$lib" "$OUT/lib/" 2>/dev/null || true
+  done
+  strip --strip-unneeded "$OUT"/lib/*.so* "$OUT"/plugins/*/*.so 2>/dev/null || true
+fi
+
+tar -C dist -cJf "dist/$NAME.tar.xz" "$NAME"
+echo "bundle:    $OUT ($(du -sh "$OUT" | cut -f1))"
+echo "  of which: app $(du -ch "$OUT"/bin/EasyPdfEditor "$OUT"/bin/easypdf-cli | tail -1 | cut -f1), PDFium $(du -h "$OUT/lib/libpdfium.so" | cut -f1)"
+echo "archive:   dist/$NAME.tar.xz ($(du -h "dist/$NAME.tar.xz" | cut -f1))"

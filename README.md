@@ -1,0 +1,26 @@
+# EasyPdf Editor
+
+小巧、快速的跨平台 PDF 编辑器（Windows / macOS / Linux）。目标是覆盖 Foxit PDF Editor、Adobe Acrobat 的常用功能，而安装体积只有它们的几十分之一。
+
+![界面截图](docs/screenshot-zh_CN.png)
+
+- **阅读**：连续滚动、缩放、缩略图、书签、全文搜索、选字复制、打印
+- **批注**：高亮、下划线、删除线、画笔、矩形、椭圆、便签，可删除、可改内容
+- **页面**：旋转、删除、插入空白页、拖动排序、插入其他 PDF、导出部分页面
+- **内容**：添加文字（支持中文）、插入图片、放置签名图片、水印、页码、扁平化
+- **表单**：填写 AcroForm 表单
+- **文档**：AES-256 加密、移除密码、压缩优化、图片转 PDF
+- **命令行**：`easypdf-cli` 可批量完成以上大多数操作（`easypdf-cli` 不带参数可看用法）
+
+技术栈：C++17 + PDFium（BSD/Apache）+ Qt 6 Widgets（LGPL，动态链接）+ qpdf（Apache）+ HarfBuzz（MIT），全部可用于商业产品。
+
+- 功能规划与开发计划：[docs/PLAN.md](docs/PLAN.md)
+- 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
+- 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+快速构建（Linux）：
+
+```bash
+scripts/fetch-pdfium.sh && cmake -S . -B build -G Ninja && cmake --build build && (cd build && ctest)
+./build/EasyPdfEditor
+```

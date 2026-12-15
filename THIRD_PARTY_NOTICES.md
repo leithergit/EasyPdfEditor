@@ -8,7 +8,12 @@ texts must be distributed with the application.
 | PDFium (https://pdfium.googlesource.com/pdfium) | BSD-3-Clause / Apache-2.0 | PDF rendering and editing engine (shared library) |
 | Qt 6 (https://www.qt.io) | LGPL-3.0 (dynamically linked) | User interface |
 | qpdf (https://qpdf.sourceforge.io) | Apache-2.0 | Encryption, decryption, stream compression |
+| HarfBuzz hb-subset (https://harfbuzz.github.io) | MIT | Subsetting fonts embedded for CJK text |
 | stb_image / stb_image_write (https://github.com/nothings/stb) | Public domain / MIT | Image decoding/encoding |
 
 PDFium itself bundles FreeType (FTL), libjpeg-turbo, libopenjpeg, libpng, zlib, lcms2 and
 abseil; see the LICENSE files shipped inside the pdfium-binaries archive.
+
+Linux bundles built with scripts/package-linux.sh also carry the system copies of ICU
+(Unicode licence), GnuTLS and its helpers (LGPL-2.1+), libjpeg-turbo, double-conversion,
+md4c, PCRE2 and xkbcommon that Qt and qpdf link against.
