@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Download a prebuilt PDFium (BSD-3/Apache-2.0) from github.com/bblanchon/pdfium-binaries
 # into third_party/pdfium. Usage: scripts/fetch-pdfium.sh [platform]
-#   platform: linux-x64 (default on Linux), mac-univ (default on macOS), mac-arm64, mac-x64
+#   platform: linux-x64 (default on Linux), mac-univ (default on macOS), mac-arm64, mac-x64,
+#             win-x64 (for the mingw cross build; set PDFIUM_DEST=third_party/pdfium-win)
 # Set PDFIUM_RELEASE=chromium/7350 (for example) to pin a release instead of "latest".
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +16,8 @@ if [ -n "${PDFIUM_RELEASE:-}" ]; then
 else
   URL="https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-${PLAT}.tgz"
 fi
-rm -rf third_party/pdfium && mkdir -p third_party/pdfium
+DEST=${PDFIUM_DEST:-third_party/pdfium}
+rm -rf "$DEST" && mkdir -p "$DEST"
 echo "Downloading $URL"
-curl -fL "$URL" | tar -xz -C third_party/pdfium
-ls third_party/pdfium/include/fpdfview.h >/dev/null && echo "PDFium ready in third_party/pdfium"
+curl -fL "$URL" | tar -xz -C "$DEST"
+ls "$DEST/include/fpdfview.h" >/dev/null && echo "PDFium ready in $DEST"

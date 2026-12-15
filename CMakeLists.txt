@@ -103,7 +103,7 @@ endif()
 
 # ---------------------------------------------------------------- GUI
 if(EASYPDF_BUILD_GUI)
-  find_package(Qt6 REQUIRED COMPONENTS Widgets PrintSupport)
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets PrintSupport)
   qt_standard_project_setup()
   qt_add_executable(easypdf
     src/app/main.cpp
@@ -118,7 +118,21 @@ if(EASYPDF_BUILD_GUI)
   if(Qt6LinguistTools_FOUND)
     qt_add_translations(easypdf TS_FILES translations/easypdf_zh_CN.ts RESOURCE_PREFIX /i18n)
   else()
-    message(STATUS "Qt LinguistTools not found: building without the Chinese UI translation")
+    # Cross builds (e.g. mingw from Linux) often have no LinguistTools package
+    # for the target Qt; the host's lrelease works just as well.
+    find_program(EASYPDF_LRELEASE NAMES lrelease lrelease-qt6
+      HINTS "${QT_HOST_PATH}/bin" "${QT_HOST_PATH}/libexec" NO_CMAKE_FIND_ROOT_PATH)
+    if(EASYPDF_LRELEASE)
+      set(_qm "${CMAKE_CURRENT_BINARY_DIR}/i18n/easypdf_zh_CN.qm")
+      add_custom_command(OUTPUT "${_qm}"
+        COMMAND "${EASYPDF_LRELEASE}" -silent "${CMAKE_CURRENT_SOURCE_DIR}/translations/easypdf_zh_CN.ts" -qm "${_qm}"
+        DEPENDS translations/easypdf_zh_CN.ts VERBATIM)
+      set_source_files_properties("${_qm}" PROPERTIES GENERATED TRUE)
+      qt_add_resources(easypdf easypdf_i18n PREFIX /i18n BASE "${CMAKE_CURRENT_BINARY_DIR}/i18n" FILES "${_qm}")
+      message(STATUS "Chinese UI translation built with ${EASYPDF_LRELEASE}")
+    else()
+      message(STATUS "Qt LinguistTools not found: building without the Chinese UI translation")
+    endif()
   endif()
   set_target_properties(easypdf PROPERTIES
     OUTPUT_NAME "EasyPdfEditor"

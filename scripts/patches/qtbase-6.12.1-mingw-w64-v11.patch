@@ -1,0 +1,15 @@
+diff --git a/src/corelib/global/qlogging.cpp b/src/corelib/global/qlogging.cpp
+index 714005f4..464bf014 100644
+--- a/src/corelib/global/qlogging.cpp
++++ b/src/corelib/global/qlogging.cpp
+@@ -221,6 +221,10 @@ static bool qt_append_thread_name_to(QString &message)
+     return false;
+ }
+ #elif defined(Q_OS_WIN)
++#if defined(Q_CC_MINGW)
++// Older mingw-w64 headers (e.g. v11 in Ubuntu 24.04) lack this declaration.
++extern "C" WINBASEAPI HRESULT WINAPI GetThreadDescription(HANDLE hThread, PWSTR *ppszThreadDescription);
++#endif
+ static bool qt_append_thread_name_to(QString &message)
+ {
+     PWSTR description = nullptr;

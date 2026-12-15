@@ -34,19 +34,25 @@ EOF
 chmod +x "$OUT/easypdf"
 
 if [ "$BUNDLE_QT" = 1 ]; then
-  QTPLUG=$(qtpaths6 --query QT_INSTALL_PLUGINS 2>/dev/null || echo /usr/lib/x86_64-linux-gnu/qt6/plugins)
-  QTTR=$(qtpaths6 --query QT_INSTALL_TRANSLATIONS 2>/dev/null || echo /usr/share/qt6/translations)
+  # Use the Qt the build was configured with (Qt6_DIR in the cache), else the system's.
+  QTPATHS=qtpaths6
+  qtdir=$(sed -n 's/^Qt6_DIR:[A-Z]*=//p' "$BUILD/CMakeCache.txt" 2>/dev/null)
+  if [ -n "$qtdir" ] && [ -x "$qtdir/../../../bin/qtpaths" ]; then QTPATHS="$qtdir/../../../bin/qtpaths"; fi
+  QTPLUG=$($QTPATHS --query QT_INSTALL_PLUGINS 2>/dev/null || echo /usr/lib/x86_64-linux-gnu/qt6/plugins)
+  QTTR=$($QTPATHS --query QT_INSTALL_TRANSLATIONS 2>/dev/null || echo /usr/share/qt6/translations)
+  QTLIBS=$($QTPATHS --query QT_INSTALL_LIBS 2>/dev/null || echo /usr/lib/x86_64-linux-gnu)
   mkdir -p "$OUT/plugins/platforms" "$OUT/plugins/platforminputcontexts" "$OUT/plugins/xcbglintegrations" \
            "$OUT/bin/translations"
   cp "$QTPLUG/platforms/libqxcb.so" "$OUT/plugins/platforms/"
   cp "$QTPLUG"/platforminputcontexts/*.so "$OUT/plugins/platforminputcontexts/"
   cp "$QTPLUG"/xcbglintegrations/libqxcb-glx-integration.so "$OUT/plugins/xcbglintegrations/" 2>/dev/null || true
-  cp "$QTTR/qtbase_zh_CN.qm" "$OUT/bin/translations/" 2>/dev/null || true
+  # QTBASE_QM overrides, for a Qt built without the qttranslations module.
+  cp "${QTBASE_QM:-$QTTR/qtbase_zh_CN.qm}" "$OUT/bin/translations/qtbase_zh_CN.qm" 2>/dev/null || true
   # Libraries to carry: Qt, ICU, qpdf (+ its crypto), HarfBuzz subset, double-conversion, md4c, pcre2-16.
   keep='libQt6|libicu|libqpdf|libharfbuzz|libdouble-conversion|libmd4c|libpcre2-16|libb2|libjpeg|libgnutls|libnettle|libhogweed|libgmp|libtasn1|libp11-kit|libunistring|libidn2|libxkbcommon|libxcb-(icccm|image|keysyms|render-util|cursor|xkb)|libgraphite2|libts'
   for f in "$OUT"/bin/* "$OUT"/plugins/*/*.so; do
     [ -x "$f" ] || [ "${f##*.}" = so ] || continue
-    { LD_LIBRARY_PATH="$OUT/lib" ldd "$f" 2>/dev/null || true; } | awk '/=> \//{print $3}'
+    { LD_LIBRARY_PATH="$OUT/lib:$QTLIBS" ldd "$f" 2>/dev/null || true; } | awk '/=> \//{print $3}'
   done | sort -u | { grep -E "/($keep)" || true; } | while read -r lib; do
     cp -Ln "$lib" "$OUT/lib/" 2>/dev/null || true
   done
