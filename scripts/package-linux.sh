@@ -59,7 +59,18 @@ if [ "$BUNDLE_QT" = 1 ]; then
   strip --strip-unneeded "$OUT"/lib/*.so* "$OUT"/plugins/*/*.so 2>/dev/null || true
 fi
 
+# Optional plugins: each is a folder of its own next to the program (bin/plugins/<id>),
+# found at run time; deleting the folder removes the feature.
+for d in "$BUILD"/plugins/*/; do
+  [ -d "$d" ] || continue
+  id=$(basename "$d")
+  mkdir -p "$OUT/bin/plugins/$id"
+  cp -r "$d". "$OUT/bin/plugins/$id/"
+  strip --strip-unneeded "$OUT/bin/plugins/$id"/*.so 2>/dev/null || true
+done
+
 tar -C dist -cJf "dist/$NAME.tar.xz" "$NAME"
 echo "bundle:    $OUT ($(du -sh "$OUT" | cut -f1))"
 echo "  of which: app $(du -ch "$OUT"/bin/EasyPdfEditor "$OUT"/bin/easypdf-cli | tail -1 | cut -f1), PDFium $(du -h "$OUT/lib/libpdfium.so" | cut -f1)"
+for d in "$OUT"/bin/plugins/*/; do [ -d "$d" ] && echo "  plugin $(basename "$d"): $(du -sh "$d" | cut -f1)"; done
 echo "archive:   dist/$NAME.tar.xz ($(du -h "dist/$NAME.tar.xz" | cut -f1))"

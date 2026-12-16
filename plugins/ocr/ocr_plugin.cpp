@@ -326,13 +326,6 @@ bool loadNet(ncnn::Net& net, const std::string& base, std::vector<unsigned char>
   net.opt.use_vulkan_compute = false;
   net.opt.num_threads = 1;
   net.opt.lightmode = true;
-  if (const char* t = std::getenv("EASYPDF_OCR_NCNN")) {  // tuning experiments: f=fp16 off, w=winograd off, s=sgemm off, p=packing off
-    std::string o = t;
-    if (o.find('f') != std::string::npos) net.opt.use_fp16_storage = net.opt.use_fp16_packed = net.opt.use_fp16_arithmetic = false;
-    if (o.find('w') != std::string::npos) net.opt.use_winograd_convolution = false;
-    if (o.find('s') != std::string::npos) net.opt.use_sgemm_convolution = false;
-    if (o.find('p') != std::string::npos) net.opt.use_packing_layout = false;
-  }
   if (net.load_param_mem((const char*)param.data()) != 0) {
     *err = "cannot read " + base + ".param";
     return false;
@@ -399,10 +392,6 @@ void* ocrOpen(const char* lang, char* err, int errLen) {
   unsigned hw = std::thread::hardware_concurrency();
   e->threads = (int)std::max(1u, std::min(hw ? hw : 1u, 4u));
   if (const char* t = std::getenv("EASYPDF_OCR_THREADS")) e->threads = std::max(1, std::atoi(t));
-  if (const char* t = std::getenv("EASYPDF_OCR_DET_DPI")) e->detDpi = (float)std::atof(t);
-  if (const char* t = std::getenv("EASYPDF_OCR_UNCLIP")) e->unclip = (float)std::atof(t);
-  if (const char* t = std::getenv("EASYPDF_OCR_THRESH")) e->thresh = (float)std::atof(t);
-  if (const char* t = std::getenv("EASYPDF_OCR_BOX_THRESH")) e->boxThresh = (float)std::atof(t);
   return e;
 }
 

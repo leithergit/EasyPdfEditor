@@ -1,0 +1,12 @@
+EasyPdf Editor OCR plugin
+
+This folder contains:
+
+- easypdf-ocr.dll / libeasypdf-ocr.so: the plugin. It statically links ncnn
+  (https://github.com/Tencent/ncnn), Copyright (C) 2017 Tencent, BSD 3-Clause
+  License; see ncnn-LICENSE.txt.
+- det.param, det.bin, rec.param, rec.bin, keys.txt: the PP-OCRv6 tiny text
+  detection and recognition models and character list from PaddleOCR
+  (https://github.com/PaddlePaddle/PaddleOCR), taken from the ONNX copies in the
+  onnxocr package (https://github.com/jingsongliujing/OnnxOCR) and converted to
+  ncnn format with 16-bit weights. Apache License 2.0; see Apache-2.0.txt.

@@ -1574,6 +1574,137 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
     </message>
 </context>
 <context>
+    <name>Ocr</name>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="33"/>
+        <source>Chinese (Simplified)</source>
+        <translation>简体中文</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="34"/>
+        <source>English</source>
+        <translation>英文</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="43"/>
+        <source>The OCR plugin could not be loaded:
+%1</source>
+        <translation>无法加载 OCR 插件：
+%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="48"/>
+        <source>Pages:</source>
+        <translation>页面：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="49"/>
+        <source>e.g. 1-3,7</source>
+        <translation>例如 1-3,7</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="55"/>
+        <source>Language:</source>
+        <translation>语言：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="59"/>
+        <source>Resolution:</source>
+        <translation>分辨率：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="60"/>
+        <source>Also pages that already have text</source>
+        <translation>已有文字的页面也重新识别</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="61"/>
+        <source>Recognises scanned pages and adds invisible text, so they can be searched and the text copied. The pages look exactly as before.</source>
+        <translation>识别扫描页面并添加不可见的文字层，之后即可搜索和复制文字。页面外观保持不变。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="63"/>
+        <source>Current Page</source>
+        <translation>当前页</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="68"/>
+        <source>Invalid page range.</source>
+        <translation>页码范围无效。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="79"/>
+        <source>Recognising text...</source>
+        <translation>正在识别文字...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="79"/>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="90"/>
+        <source>Recognising text: page %1 of %2...</source>
+        <translation>正在识别文字：第 %1 页，共 %2 页...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="106"/>
+        <source>OCR</source>
+        <translation>OCR</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="107"/>
+        <source>The OCR plugin is not installed. To add it, copy the &quot;ocr&quot; folder from the plugins folder of the EasyPdf Editor download into %1 and try again.</source>
+        <translation>未安装 OCR 插件。请把 EasyPdf Editor 下载包 plugins 文件夹中的“ocr”文件夹复制到 %1，然后重试。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="115"/>
+        <source>Recognise Text (OCR)</source>
+        <translation>识别文字 (OCR)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="133"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="153"/>
+        <source>The operation failed.</source>
+        <translation>操作失败。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="137"/>
+        <source>OCR: %1 page(s) recognised, %2 word(s); %3 page(s) with text skipped</source>
+        <translation>OCR：已识别 %1 页，%2 个词；跳过 %3 个已有文字的页面</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="143"/>
+        <source>OCR to Text</source>
+        <translation>OCR 识别为文本</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="165"/>
+        <source>Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="166"/>
+        <source>Save...</source>
+        <translation>保存...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="170"/>
+        <source>Save Text</source>
+        <translation>保存文本</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="170"/>
+        <source>Text files (*.txt)</source>
+        <translation>文本文件 (*.txt)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="174"/>
+        <source>Cannot write %1</source>
+        <translation>无法写入 %1</translation>
+    </message>
+</context>
+<context>
     <name>PageView</name>
     <message>
         <location filename="../src/app/pageview.cpp" line="304"/>

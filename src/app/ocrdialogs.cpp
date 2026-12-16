@@ -25,11 +25,13 @@
 using namespace easypdf;
 
 namespace {
-QString tr(const char* s) { return QCoreApplication::translate("Ocr", s); }
+struct Ocr {  // translation context "Ocr" (these are free functions, not a QObject)
+  Q_DECLARE_TR_FUNCTIONS(Ocr)
+};
 
 QString languageName(const QString& code) {
-  if (code == "zh") return tr("Chinese (Simplified)");
-  if (code == "en") return tr("English");
+  if (code == "zh") return Ocr::tr("Chinese (Simplified)");
+  if (code == "en") return Ocr::tr("English");
   return code;
 }
 
@@ -38,32 +40,32 @@ bool askOptions(QWidget* parent, Document& doc, int currentPage, const QString& 
   std::string err;
   QStringList codes = QString::fromStdString(ocrLanguages(&err)).split(',', Qt::SkipEmptyParts);
   if (codes.isEmpty()) {
-    QMessageBox::warning(parent, title, tr("The OCR plugin could not be loaded:\n%1").arg(QString::fromStdString(err)));
+    QMessageBox::warning(parent, title, Ocr::tr("The OCR plugin could not be loaded:\n%1").arg(QString::fromStdString(err)));
     return false;
   }
   FormDialog dlg(parent, title);
   const int n = doc.pageCount();
-  auto* pages = dlg.addText(tr("Pages:"), n > 1 ? QStringLiteral("1-%1").arg(n) : QStringLiteral("1"));
-  pages->setPlaceholderText(tr("e.g. 1-3,7"));
+  auto* pages = dlg.addText(Ocr::tr("Pages:"), n > 1 ? QStringLiteral("1-%1").arg(n) : QStringLiteral("1"));
+  pages->setPlaceholderText(Ocr::tr("e.g. 1-3,7"));
   auto* lang = new QComboBox;
   QStringList names;
   for (const QString& c : codes) names << languageName(c);
   if (codes.size() > 1) lang->addItem(names.join(" + "), codes.join('+'));  // default: all of them
   for (int i = 0; i < codes.size(); ++i) lang->addItem(names[i], codes[i]);
-  dlg.form()->addRow(tr("Language:"), lang);
+  dlg.form()->addRow(Ocr::tr("Language:"), lang);
   auto* dpi = new QComboBox;
   for (int d : {150, 200, 300, 400}) dpi->addItem(QStringLiteral("%1 dpi").arg(d), d);
   dpi->setCurrentIndex(2);
-  dlg.form()->addRow(tr("Resolution:"), dpi);
-  auto* force = dlg.addCheck(tr("Also pages that already have text"), false);
-  dlg.addNote(tr("Recognises scanned pages and adds invisible text, so they can be searched and the "
+  dlg.form()->addRow(Ocr::tr("Resolution:"), dpi);
+  auto* force = dlg.addCheck(Ocr::tr("Also pages that already have text"), false);
+  dlg.addNote(Ocr::tr("Recognises scanned pages and adds invisible text, so they can be searched and the "
                  "text copied. The pages look exactly as before."));
-  auto* current = new QPushButton(tr("Current Page"));
+  auto* current = new QPushButton(Ocr::tr("Current Page"));
   QObject::connect(current, &QPushButton::clicked, [&] { pages->setText(QString::number(currentPage + 1)); });
   dlg.form()->addRow(QString(), current);
   if (!dlg.run()) return false;
   if (!parsePageRange(pages->text().trimmed().toStdString(), n, &o->pages) || o->pages.empty()) {
-    QMessageBox::warning(parent, title, tr("Invalid page range."));
+    QMessageBox::warning(parent, title, Ocr::tr("Invalid page range."));
     return askOptions(parent, doc, currentPage, title, o);  // ask again
   }
   o->lang = lang->currentData().toString().toStdString();
@@ -74,7 +76,7 @@ bool askOptions(QWidget* parent, Document& doc, int currentPage, const QString& 
 
 // Runs `work` with a modal progress dialog wired to opt.progress (cancel stops the work).
 bool withProgress(QWidget* parent, const QString& title, OcrOptions* o, const std::function<bool()>& work) {
-  QProgressDialog pd(tr("Recognising text..."), tr("Cancel"), 0, int(o->pages.size()) * 100, parent);
+  QProgressDialog pd(Ocr::tr("Recognising text..."), Ocr::tr("Cancel"), 0, int(o->pages.size()) * 100, parent);
   pd.setWindowTitle(title);
   pd.setWindowModality(Qt::WindowModal);
   pd.setMinimumDuration(0);
@@ -85,7 +87,7 @@ bool withProgress(QWidget* parent, const QString& title, OcrOptions* o, const st
     pd.setMaximum(total);
     pd.setValue(done);
     int page = std::min(pages, done / 100 + 1);
-    pd.setLabelText(tr("Recognising text: page %1 of %2...").arg(page).arg(pages));
+    pd.setLabelText(Ocr::tr("Recognising text: page %1 of %2...").arg(page).arg(pages));
     QCoreApplication::processEvents();
     return !pd.wasCanceled();
   };
@@ -101,8 +103,8 @@ bool ocrPluginCheck(QWidget* parent) {
   if (ocrAvailable()) return true;
   if (parent) {
     QString dir = QDir::toNativeSeparators(QString::fromStdString(executableDir()) + "/plugins");
-    QMessageBox::information(parent, tr("OCR"),
-        tr("The OCR plugin is not installed. To add it, copy the \"ocr\" folder from the plugins "
+    QMessageBox::information(parent, Ocr::tr("OCR"),
+        Ocr::tr("The OCR plugin is not installed. To add it, copy the \"ocr\" folder from the plugins "
            "folder of the EasyPdf Editor download into %1 and try again.").arg(dir));
   }
   return false;
@@ -110,7 +112,7 @@ bool ocrPluginCheck(QWidget* parent) {
 
 std::unique_ptr<Document> ocrDialog(QWidget* parent, Document& doc, int currentPage, std::vector<uint8_t>* before,
                                     QString* summary) {
-  const QString title = tr("Recognise Text (OCR)");
+  const QString title = Ocr::tr("Recognise Text (OCR)");
   if (!ocrPluginCheck(parent)) return nullptr;
   OcrOptions o;
   if (!askOptions(parent, doc, currentPage, title, &o)) return nullptr;
@@ -128,17 +130,17 @@ std::unique_ptr<Document> ocrDialog(QWidget* parent, Document& doc, int currentP
   });
   if (!nd) {
     if (err != "cancelled")
-      QMessageBox::warning(parent, title, err.empty() ? tr("The operation failed.") : QString::fromStdString(err));
+      QMessageBox::warning(parent, title, err.empty() ? Ocr::tr("The operation failed.") : QString::fromStdString(err));
     return nullptr;
   }
   if (summary)
-    *summary = tr("OCR: %1 page(s) recognised, %2 word(s); %3 page(s) with text skipped")
+    *summary = Ocr::tr("OCR: %1 page(s) recognised, %2 word(s); %3 page(s) with text skipped")
                    .arg(rep.recognised).arg(rep.words).arg(rep.skipped);
   return nd;
 }
 
 void ocrTextDialog(QWidget* parent, Document& doc, int currentPage) {
-  const QString title = tr("OCR to Text");
+  const QString title = Ocr::tr("OCR to Text");
   if (!ocrPluginCheck(parent)) return;
   OcrOptions o;
   if (!askOptions(parent, doc, currentPage, title, &o)) return;
@@ -148,7 +150,7 @@ void ocrTextDialog(QWidget* parent, Document& doc, int currentPage) {
   bool ok = withProgress(parent, title, &o, [&] { return ocrRecognize(doc, o, &res, &err); });
   if (!ok) {
     if (err != "cancelled")
-      QMessageBox::warning(parent, title, err.empty() ? tr("The operation failed.") : QString::fromStdString(err));
+      QMessageBox::warning(parent, title, err.empty() ? Ocr::tr("The operation failed.") : QString::fromStdString(err));
     return;
   }
   const QString text = QString::fromStdString(ocrResultText(res)).replace('\f', "\n\n");
@@ -160,16 +162,16 @@ void ocrTextDialog(QWidget* parent, Document& doc, int currentPage) {
   edit->setMinimumSize(520, 420);
   lay->addWidget(edit);
   auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
-  auto* copy = bb->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
-  auto* save = bb->addButton(tr("Save..."), QDialogButtonBox::ActionRole);
+  auto* copy = bb->addButton(Ocr::tr("Copy"), QDialogButtonBox::ActionRole);
+  auto* save = bb->addButton(Ocr::tr("Save..."), QDialogButtonBox::ActionRole);
   QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
   QObject::connect(copy, &QPushButton::clicked, [&] { QApplication::clipboard()->setText(text); });
   QObject::connect(save, &QPushButton::clicked, [&] {
-    QString path = QFileDialog::getSaveFileName(&dlg, tr("Save Text"), QString(), tr("Text files (*.txt)"));
+    QString path = QFileDialog::getSaveFileName(&dlg, Ocr::tr("Save Text"), QString(), Ocr::tr("Text files (*.txt)"));
     if (path.isEmpty()) return;
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0)
-      QMessageBox::warning(&dlg, title, tr("Cannot write %1").arg(path));
+      QMessageBox::warning(&dlg, title, Ocr::tr("Cannot write %1").arg(path));
   });
   lay->addWidget(bb);
   dlg.exec();
