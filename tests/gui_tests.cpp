@@ -11,6 +11,7 @@
 #include <QTest>
 #include <QTimer>
 
+#include "../src/app/convertdialogs.h"
 #include "../src/app/dialogs.h"
 #include "../src/app/pageview.h"
 #include "../src/app/sidebar.h"
@@ -510,6 +511,23 @@ TEST(gui_sidebar_tags_panel) {
     }
   }
   sb.setDocument(nullptr);
+}
+
+TEST(gui_xfa_notice) {
+  auto plain = makeTextDoc(1);
+  CHECK(xfaNotice(*plain).isEmpty());
+  // A dynamic XFA form (NeedsRendering + XDP stream, no AcroForm fields).
+  const std::string xdp =
+      "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">"
+      "<subform name=\"form1\"><field name=\"Name\"/></subform></template></xdp:xdp>";
+  const std::string pdf = buildPdf({"<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R/NeedsRendering true>>",
+                                    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                                    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>",
+                                    "<</Fields[]/XFA 5 0 R>>",
+                                    "<</Length " + std::to_string(xdp.size()) + ">>stream\n" + xdp + "\nendstream"});
+  auto d = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(d);
+  if (d) CHECK(xfaNotice(*d).contains("dynamic XFA"));
 }
 
 int main(int argc, char** argv) {

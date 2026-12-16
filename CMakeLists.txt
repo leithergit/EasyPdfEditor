@@ -53,8 +53,13 @@ endif()
 
 # ---------------------------------------------------------------- core
 add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp
-  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp)
+  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
+  src/core/convert.cpp src/core/xfa.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
+if(NOT MSVC)
+  # Rarely used, never on a hot path: optimise these for size.
+  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp PROPERTIES COMPILE_OPTIONS -Os)
+endif()
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
 if(EASYPDF_WITH_QPDF)
@@ -122,11 +127,15 @@ if(EASYPDF_BUILD_GUI)
   qt_add_executable(easypdf
     src/app/main.cpp
     src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
+    src/app/convertdialogs.cpp src/app/convertdialogs.h
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
     src/app/icons.cpp src/app/icons.h
     src/app/theme.cpp src/app/theme.h src/app/appicon.h)
   easypdf_add_app_icon(easypdf)
+  if(NOT MSVC)
+    set_source_files_properties(src/app/convertdialogs.cpp PROPERTIES COMPILE_OPTIONS -Os)
+  endif()
   target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
   target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
   # Simplified Chinese UI, embedded as a resource (:/i18n/easypdf_zh_CN.qm).
@@ -183,6 +192,69 @@ elseif(NOT APPLE)
 endif()
 install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/doc/easypdf OPTIONAL)
 
+# ---------------------------------------------------------------- plugins
+# Optional features as plugin folders (plugins/<id>/), loaded only when first used.
+option(EASYPDF_BUILD_PLUGINS "Build the optional plugins" ON)
+if(WIN32)
+  set(EASYPDF_PLUGIN_INSTALL_DIR bin/plugins)
+else()
+  set(EASYPDF_PLUGIN_INSTALL_DIR lib/easypdf/plugins)
+endif()
+# easypdf_add_plugin(<id> sources...): target easypdf-<id>, built into <build>/plugins/<id>/.
+function(easypdf_add_plugin id)
+  add_library(easypdf-${id} MODULE ${ARGN})
+  set(_dir "${CMAKE_BINARY_DIR}/plugins/${id}")
+  set_target_properties(easypdf-${id} PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${_dir}" RUNTIME_OUTPUT_DIRECTORY "${_dir}"
+    C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
+  if(WIN32)
+    set_target_properties(easypdf-${id} PROPERTIES PREFIX "" SUFFIX ".dll")
+  else()
+    set_target_properties(easypdf-${id} PROPERTIES PREFIX "lib")
+    if(APPLE)
+      set_target_properties(easypdf-${id} PROPERTIES SUFFIX ".dylib")
+    endif()
+  endif()
+  if(NOT MSVC)
+    target_compile_options(easypdf-${id} PRIVATE -Os)
+  endif()
+  install(TARGETS easypdf-${id} LIBRARY DESTINATION ${EASYPDF_PLUGIN_INSTALL_DIR}/${id}
+          RUNTIME DESTINATION ${EASYPDF_PLUGIN_INSTALL_DIR}/${id})
+endfunction()
+
+if(EASYPDF_BUILD_PLUGINS)
+  # Office <-> PDF: Office/WPS/LibreOffice already on the machine for -> PDF; own exporters
+  # for PDF -> DOCX/XLSX/PPTX/RTF/HTML/TXT (uses the app's PDFium, no other library).
+  easypdf_add_plugin(office src/plugins/office/plugin.cpp src/plugins/office/engines.cpp
+    src/plugins/office/layout.cpp src/plugins/office/writers.cpp)
+  target_include_directories(easypdf-office PRIVATE third_party/stb)
+  target_link_libraries(easypdf-office PRIVATE pdfium)
+  if(WIN32)
+    target_link_libraries(easypdf-office PRIVATE ole32 oleaut32 uuid)
+  endif()
+
+  # Dynamic XFA forms: the plugin only starts easypdf-xfa-helper, which loads an XFA-enabled
+  # PDFium (V8 build, 30-45 MB, fetched by scripts/fetch-pdfium-xfa.*) from its own folder at run
+  # time. Nothing here links against it, so the build needs only PDFium's headers.
+  easypdf_add_plugin(xfa src/plugins/xfa/plugin.cpp)
+  add_executable(easypdf-xfa-helper src/plugins/xfa/helper.cpp)
+  set_target_properties(easypdf-xfa-helper PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/xfa")
+  target_include_directories(easypdf-xfa-helper PRIVATE third_party/stb
+    $<TARGET_PROPERTY:pdfium,INTERFACE_INCLUDE_DIRECTORIES>)
+  if(NOT MSVC)
+    target_compile_options(easypdf-xfa-helper PRIVATE -Os)
+  endif()
+  if(MINGW)
+    # Its own process in plugins/xfa/: it cannot see the app's libstdc++/libgcc DLLs.
+    target_link_options(easypdf-xfa-helper PRIVATE -static)
+  elseif(UNIX AND NOT APPLE)
+    target_link_libraries(easypdf-xfa-helper PRIVATE ${CMAKE_DL_LIBS})
+  endif()
+  install(TARGETS easypdf-xfa-helper RUNTIME DESTINATION ${EASYPDF_PLUGIN_INSTALL_DIR}/xfa)
+  add_dependencies(easypdf-xfa easypdf-xfa-helper)
+endif()
+
 # ---------------------------------------------------------------- tests
 if(EASYPDF_BUILD_TESTS)
   enable_testing()
@@ -200,7 +272,7 @@ if(EASYPDF_BUILD_TESTS)
   endif()
   if(EASYPDF_BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    qt_add_executable(gui_tests tests/gui_tests.cpp
+    qt_add_executable(gui_tests tests/gui_tests.cpp src/app/convertdialogs.cpp src/app/convertdialogs.h
       src/app/pageview.cpp src/app/pageview.h src/app/sidebar.cpp src/app/sidebar.h
       src/app/icons.cpp src/app/icons.h
       src/app/theme.cpp src/app/theme.h)

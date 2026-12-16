@@ -136,6 +136,20 @@ typedef struct EpConvertApi {
                  const EpHost* host, char* err, int errLen);
 } EpConvertApi;
 
+
+/* ------------------------------------------------------------------- XFA */
+/* Appended for the "xfa" plugin (an XFA-capable PDFium, run in a helper process so V8 never
+ * loads into the app). */
+typedef struct EpXfaApi {
+  /* Lays out the XFA form in inPath with its current data and writes a static PDF to
+   * outPath: one page image per XFA page at dpi (72..600). password may be "" .
+   * host->progress(ctx, done, total) is called per page. Returns 0 on success. */
+  int (*flatten)(const char* inPath, const char* password, const char* outPath, int dpi,
+                 const EpHost* host, char* err, int errLen);
+  /* Pages of the XFA layout, or -1 with err set. */
+  int (*pageCount)(const char* inPath, const char* password, char* err, int errLen);
+} EpXfaApi;
+
 #ifdef __cplusplus
 }
 #endif

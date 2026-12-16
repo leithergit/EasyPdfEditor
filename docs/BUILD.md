@@ -132,3 +132,13 @@ python3 tools/make-icons/pack_icons.py assets/icon
 ```
 
 `cmake/AppIcon.cmake` 负责接入：所有平台把 16–256 的 PNG 编进程序作窗口图标；Windows 把 .ico 和版本信息写进 exe；macOS 放进 app 包；Linux 安装到 `share/icons/hicolor` 并安装 `easypdf-editor.desktop`。
+
+## Plugins
+
+`-DEASYPDF_BUILD_PLUGINS=ON` (default) builds the optional plugins into `<build>/plugins/<id>/`
+(see docs/PLUGINS.md): `office` (Office <-> PDF) and `xfa` (dynamic XFA forms; its engine is
+fetched separately with `scripts/fetch-pdfium-xfa.sh <build>/plugins/xfa` or set
+`EASYPDF_XFA_PDFIUM`). The packaging scripts put each plugin in its own archive and leave them
+out of the app archive unless `BUNDLE_PLUGINS=1`. Tests find them through
+`EASYPDF_PLUGIN_PATH`; `tests/cli_tests.sh` sets it itself, and uses `EASYPDF_TEST_PYTHON`
+(a Python with python-docx, openpyxl and python-pptx) and LibreOffice when they are there.

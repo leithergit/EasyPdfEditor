@@ -59,7 +59,22 @@ if [ "$BUNDLE_QT" = 1 ]; then
   strip --strip-unneeded "$OUT"/lib/*.so* "$OUT"/plugins/*/*.so 2>/dev/null || true
 fi
 
-tar -C dist -cJf "dist/$NAME.tar.xz" "$NAME"
+# Optional plugins (lib/easypdf/plugins/<id>/, put there by cmake --install): left out of the
+# app archive unless BUNDLE_PLUGINS=1; each gets its own archive to unpack into the app folder.
+# A developer's fetched XFA engine (libpdfium.so in plugins/xfa) is not shipped.
+PDIR=lib/easypdf/plugins
+rm -f "$OUT/$PDIR/xfa/libpdfium.so"
+[ -d "$OUT/$PDIR/xfa" ] && cp scripts/fetch-pdfium-xfa.sh "$OUT/$PDIR/xfa/"
+exclude=()
+[ "${BUNDLE_PLUGINS:-0}" = 1 ] || exclude=(--exclude="$NAME/$PDIR")
+tar -C dist "${exclude[@]}" -cJf "dist/$NAME.tar.xz" "$NAME"
+for d in "$OUT/$PDIR"/*/; do
+  [ -d "$d" ] || continue
+  id=$(basename "$d")
+  pt=EasyPdfEditor-$VER-plugin-$id-linux-x86_64.tar.xz
+  tar -C "$OUT" -cJf "dist/$pt" "$PDIR/$id"
+  echo "plugin $id:  $(du -sh "$d" | cut -f1) unpacked, dist/$pt ($(du -h "dist/$pt" | cut -f1))"
+done
 echo "bundle:    $OUT ($(du -sh "$OUT" | cut -f1))"
 echo "  of which: app $(du -ch "$OUT"/bin/EasyPdfEditor "$OUT"/bin/easypdf-cli | tail -1 | cut -f1), PDFium $(du -h "$OUT/lib/libpdfium.so" | cut -f1)"
 echo "archive:   dist/$NAME.tar.xz ($(du -h "dist/$NAME.tar.xz" | cut -f1))"

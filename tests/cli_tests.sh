@@ -217,5 +217,132 @@ has "meta encrypted result" "Title: Locked" meta menc.pdf --password pw1
 has "still encrypted" "encrypted: yes" info menc.pdf --password pw1
 rc "wrong password" 1 meta enc.pdf bad.pdf --set Title=x --password nope
 
+# ---- XFA forms (core, no XFA engine) --------------------------------------------------------
+# Small neutral XFA forms written by hand: a static one (XFA + AcroForm fields) and a dynamic one.
+xobj() { printf '%s 0 obj\n%s\nendobj\n' "$1" "$2"; }
+xsobj() { printf '%s 0 obj\n<</Length %d>>stream\n%s\nendstream\nendobj\n' "$1" "${#2}" "$2"; }
+TPL='<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/"><subform name="form1" layout="tb" locale="en_US"><pageSet><pageArea name="Page1" id="Page1"><contentArea x="0.25in" y="0.25in" w="8in" h="10.5in"/><medium stock="letter" short="8.5in" long="11in"/></pageArea></pageSet><subform w="8in" h="10in"><draw name="Title" x="1in" y="0.5in" w="5in" h="0.5in"><value><text>Hello World</text></value><font typeface="Arial" size="18pt"/></draw><field name="Name" x="1in" y="1.5in" w="4in" h="0.4in"><ui><textEdit/></ui><font typeface="Arial" size="12pt"/><caption reserve="1in"><value><text>Name</text></value></caption></field><field name="Agree" x="1in" y="2.5in" w="2in" h="0.3in"><ui><checkButton/></ui><items><integer>1</integer><integer>0</integer></items><caption reserve="1in"><value><text>Agree</text></value></caption></field></subform></subform></template>'
+DS='<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><form1><Name>Alice 123</Name><Agree>0</Agree></form1></xfa:data></xfa:datasets>'
+{
+  printf '%%PDF-1.7\n'
+  xobj 1 '<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R>>'
+  xobj 2 '<</Type/Pages/Kids[3 0 R]/Count 1>>'
+  xobj 3 '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Annots[7 0 R 8 0 R]/Contents 12 0 R/Resources<</Font<</F1 13 0 R>>>>>>'
+  xobj 4 '<</Fields[5 0 R]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 13 0 R>>>>/XFA[(template)10 0 R(datasets)11 0 R]>>'
+  xobj 5 '<</T(form1[0])/Kids[6 0 R]>>'
+  xobj 6 '<</T(#subform[0])/Parent 5 0 R/Kids[7 0 R 8 0 R]>>'
+  xobj 7 '<</Type/Annot/Subtype/Widget/FT/Tx/T(Name[0])/Parent 6 0 R/Rect[144 630 432 660]/P 3 0 R/F 4/DA(/Helv 12 Tf 0 g)/V(Alice 123)>>'
+  xobj 8 '<</Type/Annot/Subtype/Widget/FT/Btn/T(Agree[0])/Parent 6 0 R/Rect[144 560 164 580]/P 3 0 R/F 4/V/Off/AS/Off/AP<</N<</1 14 0 R/Off 15 0 R>>>>>>'
+  xsobj 10 "$TPL"
+  xsobj 11 "$DS"
+  xsobj 12 'BT /F1 18 Tf 72 720 Td (Hello World) Tj ET'
+  xobj 13 '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>'
+  xsobj 14 '0 g 4 4 12 12 re f 0 0 20 20 re S'
+  xsobj 15 '0 0 20 20 re S'
+  printf 'trailer\n<</Root 1 0 R>>\n%%%%EOF\n'
+} >xs.pdf
+XDP="<?xml version=\"1.0\" encoding=\"UTF-8\"?><xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><config xmlns=\"http://www.xfa.org/schema/xci/3.0/\"><acrobat><acrobat7><dynamicRender>required</dynamicRender></acrobat7></acrobat></config>$TPL$DS</xdp:xdp>"
+{
+  printf '%%PDF-1.7\n'
+  xobj 1 '<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R/NeedsRendering true>>'
+  xobj 2 '<</Type/Pages/Kids[3 0 R]/Count 1>>'
+  xobj 3 '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 5 0 R/Resources<</Font<</F1 6 0 R>>>>>>'
+  xobj 4 '<</Fields[]/XFA 7 0 R>>'
+  xsobj 5 'BT /F1 18 Tf 72 720 Td (Please wait) Tj ET'
+  xobj 6 '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'
+  xsobj 7 "$XDP"
+  printf 'trailer\n<</Root 1 0 R>>\n%%%%EOF\n'
+} >xd.pdf
+has "xfa-info static" "static" xfa-info xs.pdf
+has "xfa-info static fields" "acroform fields: 2" xfa-info xs.pdf
+has "xfa-info dynamic" "dynamic" xfa-info xd.pdf
+has "xfa-info none" "xfa:       none" xfa-info d.pdf
+ok "xfa-export-data" xfa-export-data xs.pdf xs.xml
+if grep -q "Alice 123" xs.xml; then pass=$((pass + 1)); else : >out.log; bad "xfa data exported"; fi
+printf '<form1><Name>Carol &amp; 789</Name><Agree>1</Agree></form1>' >new.xml
+has "xfa-import-data static" "filled 2 AcroForm field(s)" xfa-import-data xs.pdf new.xml xs2.pdf
+has "xfa-import fills text field" 'Carol & 789' fields xs2.pdf
+ok "xfa-export after import" xfa-export-data xs2.pdf xs2.xml
+if grep -q "Carol &amp; 789" xs2.xml && ! grep -q "Alice" xs2.xml; then pass=$((pass + 1)); else : >out.log; bad "xfa data replaced"; fi
+ok "fill static xfa" fill xs.pdf xs3.pdf "form1[0].#subform[0].Name[0]=Bob 456"
+has "xfa-sync" "wrote 2 value(s)" xfa-sync xs3.pdf xs4.pdf
+ok "xfa-export after sync" xfa-export-data xs4.pdf xs4.xml
+if grep -q "Bob 456" xs4.xml; then pass=$((pass + 1)); else : >out.log; bad "xfa sync wrote the value"; fi
+has "xfa-import-data dynamic" "filled 0 AcroForm field(s)" xfa-import-data xd.pdf new.xml xd2.pdf
+ok "xfa-export dynamic" xfa-export-data xd2.pdf xd2.xml
+if grep -q "Carol" xd2.xml; then pass=$((pass + 1)); else : >out.log; bad "dynamic xfa data replaced"; fi
+ok "xfa-drop static" xfa-drop xs2.pdf xs5.pdf
+has "xfa-drop removed xfa" "xfa:       none" xfa-info xs5.pdf
+rc "xfa-drop refuses dynamic" 1 xfa-drop xd.pdf bad.pdf
+echo "<form1><Name>x</Nam" >badx.xml
+rc "xfa-import bad xml" 1 xfa-import-data xs.pdf badx.xml bad.pdf
+
+# ---- optional plugins (built into BUILD/plugins/<id>) --------------------------------------------
+PLUG="$(dirname "$B")/plugins"
+if [ -d "$PLUG/office" ]; then
+  export EASYPDF_PLUGIN_PATH="$PLUG"
+  ok "o: seed" insert-blank seed.pdf 0 o1.pdf
+  ok "o: title" add-text o1.pdf 1 72 760 "Hello World" o1.pdf --size 24
+  ok "o: body" add-text o1.pdf 1 72 720 "Alice 123 has a first body line." o1.pdf
+  y=640
+  for row in "Name Qty Price" "Apple 3 1.50" "Banana 12 0.25" "Cherry 100 9.99"; do
+    read -r c1 c2 c3 <<<"$row"
+    ok "o: cell $c1" add-text o1.pdf 1 72 $y "$c1" o1.pdf
+    ok "o: cell $c2" add-text o1.pdf 1 250 $y "$c2" o1.pdf
+    ok "o: cell $c3" add-text o1.pdf 1 400 $y "$c3" o1.pdf
+    y=$((y - 20))
+  done
+  has "formats lists pdf>docx" "pdf>docx" formats
+  for f in docx xlsx pptx rtf html txt; do ok "convert pdf>$f" convert o1.pdf o1.$f; done
+  if grep -q "Hello World" o1.txt && grep -q "$(printf 'Banana\t12\t0.25')" o1.txt; then pass=$((pass + 1)); else : >out.log; bad "txt export has text and table rows"; fi
+  if grep -q "Alice 123" o1.html && grep -q "{\\\\rtf1" o1.rtf; then pass=$((pass + 1)); else : >out.log; bad "html/rtf export"; fi
+  rc "convert unknown target" 1 convert o1.pdf o1.xyz
+  # Structural checks with python-docx/openpyxl/python-pptx when they are importable.
+  PY=${EASYPDF_TEST_PYTHON:-python3}
+  if "$PY" -I -c "import docx, openpyxl, pptx" 2>/dev/null; then
+    "$PY" -I - o1.docx o1.xlsx o1.pptx >py.log 2>&1 <<'EOF' || true
+import sys, docx, openpyxl, pptx
+d = docx.Document(sys.argv[1])
+assert any("Hello World" in p.text for p in d.paragraphs), "docx paragraph"
+assert d.tables and [c.text for c in d.tables[0].rows[2].cells] == ["Banana", "12", "0.25"], "docx table"
+ws = openpyxl.load_workbook(sys.argv[2]).worksheets[0]
+rows = [[c for c in r if c is not None] for r in ws.iter_rows(values_only=True)]
+assert ["Cherry", 100, 9.99] in rows, rows
+s = pptx.Presentation(sys.argv[3]).slides[0]
+assert any(sh.has_text_frame and "Hello World" in sh.text_frame.text for sh in s.shapes), "pptx text"
+print("python checks ok")
+EOF
+    if grep -q "python checks ok" py.log; then pass=$((pass + 1)); else cp py.log out.log; bad "python-docx/openpyxl/python-pptx checks"; fi
+  else
+    echo "skip: python-docx/openpyxl/python-pptx not importable (set EASYPDF_TEST_PYTHON)"
+  fi
+  # (On Linux there is no Microsoft Office, so engine "ms" finds no program.)
+  # Office -> PDF needs LibreOffice here (no Office on Linux).
+  if command -v soffice >/dev/null || command -v libreoffice >/dev/null; then
+    has "convert docx>pdf with LibreOffice" "converted with LibreOffice" convert o1.docx o2.pdf
+    has "docx>pdf text" "Hello World" text o2.pdf
+    has "convert xlsx>pdf" "saved" convert o1.xlsx o3.pdf
+    has "xlsx>pdf text" "Cherry" text o3.pdf
+  else
+    echo "skip: no LibreOffice for Office -> PDF"
+  fi
+  EASYPDF_OFFICE_ENGINE=ms "$B" convert o1.docx bad.pdf >out.log 2>&1 || true
+  if grep -q "no program for this conversion" out.log; then pass=$((pass + 1)); else bad "office->pdf without a program explains"; fi
+fi
+if [ -d "$PLUG/xfa" ]; then
+  export EASYPDF_PLUGIN_PATH="$PLUG"
+  if [ -n "${EASYPDF_XFA_PDFIUM:-}" ] || [ -f "$PLUG/xfa/libpdfium.so" ]; then
+    has "xfa engine present" "engine present" xfa-info xd.pdf
+    ok "xfa-flatten dynamic" xfa-flatten xd2.pdf xf.pdf --dpi 100
+    has "flattened has 1 page" "pages:     1" info xf.pdf
+    has "flattened has no xfa" "xfa:       none" xfa-info xf.pdf
+    ok "xfa-flatten static" xfa-flatten xs.pdf xf2.pdf --dpi 72
+  else
+    has "xfa engine missing reported" "engine missing" xfa-info xd.pdf
+    rc "xfa-flatten without engine" 1 xfa-flatten xd.pdf bad.pdf
+    echo "skip: no XFA engine (set EASYPDF_XFA_PDFIUM or run scripts/fetch-pdfium-xfa.sh $PLUG/xfa)"
+  fi
+fi
+
 echo "cli_tests: $pass passed, $fails failed"
 [ "$fails" = 0 ]

@@ -38,6 +38,18 @@ for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
   cp "$found" "$OUT/"
 done
 
+# Optional plugins: one folder each, <app>/plugins/<id>/, copied in or deleted as a whole.
+# A developer's fetched XFA engine (pdfium.dll in plugins/xfa) is not shipped: users fetch it.
+PLUGINS=()
+for d in "$BUILD"/plugins/*/; do
+  [ -d "$d" ] || continue
+  id=$(basename "$d")
+  mkdir -p "$OUT/plugins/$id"
+  find "$d" -maxdepth 1 \( -name '*.dll' -o -name '*.exe' \) ! -name pdfium.dll -exec cp {} "$OUT/plugins/$id/" \;
+  [ "$id" = xfa ] && cp scripts/fetch-pdfium-xfa.ps1 "$OUT/plugins/$id/"
+  PLUGINS+=("$id")
+done
+
 [ -n "$QM" ] && cp "$QM" "$OUT/translations/qtbase_zh_CN.qm"
 cat > "$OUT/qt.conf" <<'EOF'
 [Paths]
@@ -48,7 +60,8 @@ cp LICENSE THIRD_PARTY_NOTICES.md "$OUT/" 2>/dev/null || true
 
 # Every DLL that an exe or DLL in the package imports must be in the package
 # or be part of Windows itself.
-missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll; do
+missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll "$OUT"/plugins/*/*.dll "$OUT"/plugins/*/*.exe; do
+  [ -f "$f" ] || continue
   $CROSS-objdump -p "$f" | sed -n 's/^\s*DLL Name: //p'
 done | sort -u | while read -r d; do
   if [ ! -f "$OUT/$d" ] && ! ls "$OUT/$d" >/dev/null 2>&1; then
@@ -67,6 +80,15 @@ done)
 if [ -n "$missing" ]; then echo "Missing DLLs: $missing" >&2; exit 1; fi
 
 find "$OUT" \( -name '*.exe' -o -name '*.dll' \) -exec $CROSS-strip --strip-unneeded {} +
-(cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME")
+# The app zip leaves the plugins out (BUNDLE_PLUGINS=1 keeps them in); each plugin gets its own
+# zip holding plugins/<id>/, to unzip into the app folder.
+exclude=()
+[ "${BUNDLE_PLUGINS:-0}" = 1 ] || exclude=(-x "$NAME/plugins/*")
+(cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME" "${exclude[@]}")
 echo "Unpacked: $(du -sb "$OUT" | cut -f1) bytes"
 echo "Zip:      $(stat -c %s "dist/$NAME.zip") bytes  -> dist/$NAME.zip"
+for id in "${PLUGINS[@]}"; do
+  pz=EasyPdfEditor-${VERSION}-plugin-$id-windows-x64.zip
+  (cd "$OUT" && rm -f "../$pz" && zip -qr9 "../$pz" "plugins/$id")
+  echo "Plugin $id: $(du -sb "$OUT/plugins/$id" | cut -f1) bytes unpacked, zip $(stat -c %s "dist/$pz") bytes -> dist/$pz"
+done

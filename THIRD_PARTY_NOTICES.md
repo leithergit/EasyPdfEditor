@@ -11,6 +11,13 @@ texts must be distributed with the application.
 | HarfBuzz hb-subset (https://harfbuzz.github.io) | MIT | Subsetting fonts embedded for CJK text |
 | stb_image / stb_image_write (https://github.com/nothings/stb) | Public domain / MIT | Image decoding/encoding |
 
+Optional plugins (separate folders under `plugins/`, see docs/PLUGINS.md):
+
+| Plugin | Component | Licence | Use |
+|---|---|---|---|
+| office | stb_image_write (above), own code | Public domain / MIT | PDF -> DOCX/XLSX/PPTX/RTF/HTML/TXT. Office -> PDF calls the Microsoft Office, WPS Office or LibreOffice already on the computer; none of them is shipped |
+| xfa | PDFium V8/XFA build from pdfium-binaries (https://github.com/bblanchon/pdfium-binaries), not shipped: downloaded into `plugins/xfa/` by `fetch-pdfium-xfa.*` on request | PDFium BSD-3-Clause / Apache-2.0; V8 BSD-3-Clause; packaging Apache-2.0 | Lays out dynamic XFA forms, in a separate helper process |
+
 PDFium itself bundles FreeType (FTL), libjpeg-turbo, libopenjpeg, libpng, zlib, lcms2 and
 abseil; see the LICENSE files shipped inside the pdfium-binaries archive.
 
