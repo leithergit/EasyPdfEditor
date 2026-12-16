@@ -43,8 +43,8 @@ scripts/cross-build-windows.sh          # 结果：dist/EasyPdfEditor-<版本>-w
 脚本依次做这几件事（工作目录默认 `~/easypdf-win`，可用 `WORK=` 改）：
 
 1. 用 mingw 编译 zlib、libjpeg-turbo、HarfBuzz、qpdf 的静态库，静态链接进程序，所以不会多出 DLL。
-2. 编译 Linux 端的 Qt 6.12.1（只用它的 moc、rcc、lrelease 等工具），再交叉编译 Windows 端的 Qt 6.12.1（只要 Core、Gui、Widgets、PrintSupport）。Ubuntu 24.04 的 mingw-w64 头文件版本较旧，脚本会先打 `scripts/patches/` 里的一个一行补丁。
-3. 编译 EasyPdf Editor，再用 `scripts/package-windows-mingw.sh` 把程序、Qt DLL、平台插件、样式插件、GCC 运行库、PDFium、Qt 中文翻译放进一个目录并压成 zip。脚本会检查每个 exe 和 DLL 依赖的 DLL 要么在包里，要么是 Windows 自带的。
+2. 编译 Linux 端的 Qt 6.12.1（只用它的 moc、rcc、lrelease 等工具），再交叉编译 Windows 端的 Qt 6.12.1（只要 Core、Gui、Widgets、PrintSupport，按体积优化并去掉用不到的功能，见“启动速度”）。Ubuntu 24.04 的 mingw-w64 头文件版本较旧，脚本会先打 `scripts/patches/` 里的一个一行补丁。
+3. 编译 EasyPdf Editor，再用 `scripts/package-windows-mingw.sh` 把程序、easypdf-core.dll、Qt DLL、平台插件、GCC 运行库、PDFium、Qt 中文翻译放进一个目录并压成 zip。脚本会检查每个 exe 和 DLL 依赖的 DLL（包括推迟加载的）要么在包里，要么是 Windows 自带的。
 
 已经编好依赖或 Qt 时，可以用 `SKIP_DEPS=1`、`SKIP_QT=1` 跳过对应步骤。编 Qt 在 4 核机器上大约要一小时。
 
@@ -97,16 +97,62 @@ Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可�
 | Linux：图形界面程序 EasyPdfEditor + 命令行工具（已 strip） | 1.8 MB（0.1 版 1.1 MB） |
 | Linux：PDFium 动态库 | 6.8 MB |
 | Linux：只含本程序 + PDFium 的包（系统已有 Qt 时） | 约 8 MB，tar.xz 约 3 MB |
-| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.2 MB / 16.28 MB（0.1 版 53.5 / 16.04） |
-| Windows x64：解压后 / zip | 53.5 MB / 22.58 MB（0.1 版 52.6 / 22.13） |
+| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.2 MB / 16.29 MB（0.1 版 53.5 / 16.04） |
+| Windows x64：解压后 / zip | 35.1 MB / 15.28 MB（0.3 版启动优化前 53.5 / 22.58，0.1 版 52.6 / 22.13） |
 
-Windows 包里各部分的大小（已 strip）：Qt 的 4 个 DLL 共 30.4 MB（Core 11.5、Gui 11.1、Widgets 7.4、PrintSupport 0.5），pdfium.dll 7.8 MB，EasyPdfEditor.exe 5.8 MB，easypdf-cli.exe 5.4 MB（两个程序都静态链接了 qpdf 和 HarfBuzz，所以比 Linux 上大），GCC 运行库 2.4 MB，Windows 平台插件和样式插件 1.6 MB。不需要命令行工具的话可以删掉 easypdf-cli.exe，省 5 MB。
+Windows 包里各部分的大小（全部 strip，Qt 按下文“启动速度”精简编译）：Qt 的 4 个 DLL 共 18.0 MB（Core 5.1、Gui 7.0、Widgets 5.5、PrintSupport 0.3），pdfium.dll 7.8 MB，easypdf-core.dll 5.3 MB（核心代码加 qpdf、HarfBuzz，图形界面和命令行共用），EasyPdfEditor.exe 0.5 MB，easypdf-cli.exe 0.14 MB，GCC 运行库 2.4 MB，Windows 平台插件 0.8 MB。不再带样式插件。
 
 0.2 版（对照 Foxit 补功能、自动标签、Apple 风格）让两个程序合计多了约 0.75 MB（Linux）/ 0.87 MB（Windows）。为控制体积，界面代码、命令行和自动标签模块按 `-Os` 编译（自动标签 300 页约 45 ms，和 `-O3` 一样快），渲染、页面视图和其余核心代码仍按 `-O3`；图标全部用代码绘制，只有应用图标的 7 张 PNG（约 30 KB）放进程序。
 
 和上一版相比，Linux 包从 78 MB（tar.xz 23 MB）降到 53 MB（tar.xz 16 MB），主要是因为自己编的 Qt 6.12.1 不依赖 ICU，少了约 35 MB。Linux 包里还有约 7 MB 是 Ubuntu 的 qpdf 用到的 GnuTLS。
 
 macOS 还没有实际打包，按各组件大小估算：只支持 Apple 芯片时约 35–40 MB，通用版（Intel + Apple 芯片）大约翻倍。作为对比，Adobe Acrobat 和 Foxit PDF Editor 安装后通常是 1 GB 左右。
+
+## 启动速度（2026-12-16）
+
+### 启动计时开关
+
+设置环境变量 `EASYPDF_STARTUP_TRACE=1`（或加参数 `--startup-trace`）后，程序把启动各阶段距离**进程创建**的毫秒数写到标准错误输出，并追加到临时目录里的 `easypdf-startup.log`（Windows 是 `%TEMP%\easypdf-startup.log`）。不开时几乎没有开销。Windows 上用 PowerShell：
+
+```powershell
+$env:EASYPDF_STARTUP_TRACE=1
+.\EasyPdfEditor.exe 某个文件.pdf        # 窗口出来、第一页画好后即写入日志，可直接关掉
+Get-Content $env:TEMP\easypdf-startup.log
+```
+
+日志每次启动一段，各行依次是：DLL 加载完、`main()` 开始、QApplication 建好、主题、翻译、主窗口建好、窗口显示、文件打开、第一次绘制、第一页画好（括号里是和上一行的差）。第一行“DLLs loaded”包括 Windows 加载程序依赖的全部 DLL 的时间（第一次运行时杀毒软件扫描这些 DLL 的时间也算在里面）。
+
+进程创建**之前**的时间不在日志里：SmartScreen 检查和杀毒软件扫描 EasyPdfEditor.exe 本身。要量从“双击”到“窗口可用”的总时间，可在程序目录里运行：
+
+```powershell
+$s=[Diagnostics.Stopwatch]::StartNew(); $p=Start-Process .\EasyPdfEditor.exe -PassThru; $null=$p.WaitForInputIdle(60000); $s.ElapsedMilliseconds
+```
+
+建议这样比较：把 zip 解压到一个新目录，量第一次，再量第二次。如果第一次比第二次慢很多，而且日志里“DLLs loaded”也慢很多，就是第一次运行时的文件扫描；如果总时间慢而日志里各项都不慢，时间花在进程创建之前（SmartScreen）。用 `Get-ChildItem -Recurse | Unblock-File` 去掉“来自网络”的标记后在新目录里再量一次，可以看出 SmartScreen 占多少。
+
+### 做了哪些优化
+
+Linux 上程序本身从启动到第一页画好只要约 50 ms（offscreen，本机），Wine 里约 0.2 秒，代码本身没有能解释 5–10 秒的地方。Windows 第一次启动慢，最可能的原因是 Defender/SmartScreen 对**没有签名、第一次见到**的 exe 和 DLL 逐个扫描（必要时还要联网查询），以及冷启动时从磁盘读文件，耗时大致和启动时要加载的文件个数、字节数成正比。所以这次主要减少启动时加载的字节数和文件数：
+
+1. **样式在 QApplication 之前设置**（`theme::installStyle()`）：Qt 不再先加载 Windows 默认样式插件（qmodernwindowsstyle.dll，它还会去找 Segoe Fluent Icons 字体）再丢掉。包里不再带 styles 目录。
+2. **推迟加载**（`cmake/DelayLoad.cmake`，MinGW 用 `dlltool --output-delaylib`，MSVC 用 `/DELAYLOAD`）：pdfium.dll、Qt6PrintSupport.dll 和新的 easypdf-core.dll 都在第一次用到时才加载，不带文件启动时不加载这 13.5 MB。PDFium 也改为第一次打开文档时才初始化。
+3. **核心库共用**：MinGW 构建默认把核心代码和 qpdf、HarfBuzz 编成一个 easypdf-core.dll（`-DEASYPDF_SHARED_CORE=OFF` 恢复静态链接），图形界面和命令行共用，少了一份 5 MB 的重复代码。
+4. **精简编译 Qt**（`scripts/cross-build-windows.sh`）：`-optimize-size`，去掉 QTimeZone（Qt6Core 里 4 MB 的时区名称表；QDateTime 的本地时间、UTC 和固定时差照常可用）、伊斯兰/波斯历法、Intel CET 标记（Windows 上不起作用）和 libstdc++ 调试断言，链接时去掉没用到的段。Qt 三个主要 DLL 从 29.6 MB 降到 17.6 MB。
+5. 打包时全部 `strip --strip-all`，并报告“不带文件启动时加载的字节数”。
+
+| 项目（Windows 包） | 优化前 | 优化后 |
+|---|---|---|
+| 解压后 / zip | 53.5 MB / 22.58 MB | 35.1 MB / 15.28 MB |
+| 不带文件启动时加载的 exe/DLL | 11 个，48.0 MB | 8 个，21.3 MB |
+| 打开文件后再加载 | 无 | easypdf-core.dll 5.3 MB、pdfium.dll 7.8 MB |
+| Wine 里到窗口画好（不带文件，中位数，热/冷） | 152 / 203 ms | 124 / 170 ms |
+| Wine 里到第一页画好（带文件，中位数，热/冷） | 191 / 331 ms | 176 / 245 ms |
+
+Wine 没有杀毒扫描和 SmartScreen，磁盘也很快，只能粗略代表 Windows；“冷”是清空 Linux 页缓存并把程序目录复制到新路径后的第一次运行。`-Os` 编译的 Qt 让建主窗口在 Wine 里慢了约 6 ms，换来 12 MB 更少的字节。
+
+### 我们改不了的
+
+没有数字签名的程序第一次从下载的 zip 里运行时，SmartScreen 和 Defender 的检查可能要几秒，这不在程序控制范围内。最有效的办法是**给所有 exe 和 DLL 做 Authenticode 签名**（OV 代码签名证书，或微软的 Trusted Signing），签名后信誉会随下载量积累，检查也快得多；其次就是继续减少启动时加载的字节数和文件数。
 
 ## 更新界面翻译
 

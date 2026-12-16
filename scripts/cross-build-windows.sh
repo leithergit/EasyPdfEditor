@@ -100,13 +100,25 @@ if [ -z "${SKIP_QT:-}" ]; then
       -DFEATURE_qtattributionsscanner=OFF -DFEATURE_qev=OFF -DFEATURE_qdbus=OFF &&
     cmake --build . --parallel "$JOBS" && cmake --install .)
   # Target Qt (Windows). Only what EasyPdf uses: Core, Gui, Widgets, PrintSupport.
+  # Built lean for start-up (docs/BUILD.md, "启动速度"): optimised for size,
+  # no QTimeZone (its CLDR name tables are 4 MB of Qt6Core; QDateTime keeps
+  # local time, UTC and offsets), no Hijri/Jalali/Islamic calendars, no Intel
+  # CET marks (no effect on Windows), no libstdc++ debug assertions, and unused
+  # sections dropped at link time. FreeType stays (0.5 MB): Windows draws text
+  # with DirectWrite, but the offscreen platform plugin used for the GUI tests
+  # under Wine needs it.
   mkdir -p "$WORK/build/qtbase-win" && (cd "$WORK/build/qtbase-win" &&
     PKG_CONFIG_LIBDIR=/nonexistent "$WORK/src/qtbase/configure" -prefix "$QT_WIN" \
       -xplatform win32-g++ -device-option CROSS_COMPILE=$CROSS- -qt-host-path "$QT_HOST" \
-      -release -opensource -confirm-license -nomake tests -nomake examples \
+      -release -optimize-size -opensource -confirm-license -nomake tests -nomake examples \
       -no-feature-sql -no-openssl -no-icu -no-opengl -no-dbus -qt-zlib -qt-libpng \
       -qt-libjpeg -qt-freetype -qt-harfbuzz -qt-pcre \
-      -- -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_FIND_ROOT_PATH=/usr/$CROSS &&
+      -no-feature-timezone -no-feature-hijricalendar -no-feature-jalalicalendar \
+      -no-feature-islamiccivilcalendar -no-feature-intelcet -no-feature-libstdcpp_assertions \
+      -- -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_FIND_ROOT_PATH=/usr/$CROSS \
+      -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" \
+      -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections" \
+      -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--gc-sections" -DCMAKE_MODULE_LINKER_FLAGS="-Wl,--gc-sections" &&
     cmake --build . --parallel "$JOBS" && cmake --install .)
 fi
 
