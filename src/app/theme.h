@@ -6,6 +6,12 @@ class QApplication;
 // No images, no fonts shipped; the platform UI font is kept.
 namespace theme {
 
+// Installs the application style. Call it before constructing QApplication:
+// Qt then never creates (and on Windows never loads the plugin for) its
+// default platform style, which would be thrown away by apply() anyway.
+// apply() installs it too when this was not called.
+void installStyle();
+
 // Apply (or re-apply at runtime) the light or dark look. Also switches the
 // line icons (setIconDarkMode) so existing QIcons from makeIcon() repaint.
 void apply(QApplication& app, bool dark);

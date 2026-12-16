@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(EasyPdfEditor VERSION 0.3.0 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
+include(cmake/DelayLoad.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,11 +53,31 @@ if(EASYPDF_WITH_QPDF)
 endif()
 
 # ---------------------------------------------------------------- core
-add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp
+# MinGW: one easypdf-core.dll (core + qpdf + HarfBuzz + libjpeg, ~5 MB) shared
+# by the GUI and the CLI instead of a copy inside each executable; the GUI
+# loads it (and PDFium) only when the first document is opened.
+if(MINGW)
+  set(_shared_core_default ON)
+else()
+  set(_shared_core_default OFF)
+endif()
+option(EASYPDF_SHARED_CORE "Windows/MinGW: build the core as easypdf-core.dll shared by GUI and CLI" ${_shared_core_default})
+if(EASYPDF_SHARED_CORE AND MINGW)
+  set(_core_kind SHARED)
+else()
+  set(_core_kind STATIC)
+endif()
+add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
   src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
+easypdf_delayload_pdfium(pdfium easypdf_core)
+if(_core_kind STREQUAL "SHARED")
+  # Export our own symbols only, not those of the static third-party libraries.
+  set_target_properties(easypdf_core PROPERTIES OUTPUT_NAME easypdf-core PREFIX "")
+  target_link_options(easypdf_core PRIVATE -Wl,--export-all-symbols -Wl,--exclude-libs,ALL)
+endif()
 if(EASYPDF_WITH_QPDF)
   target_compile_definitions(easypdf_core PRIVATE EASYPDF_WITH_QPDF=1 POINTERHOLDER_TRANSITION=4)
   target_link_libraries(easypdf_core PRIVATE ${EASYPDF_QPDF_TARGET})
@@ -102,7 +123,7 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # the release optimisation level.
 if(NOT MSVC)
   set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
-    src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp
+    src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
@@ -125,8 +146,12 @@ if(EASYPDF_BUILD_GUI)
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
     src/app/icons.cpp src/app/icons.h
-    src/app/theme.cpp src/app/theme.h src/app/appicon.h)
+    src/app/theme.cpp src/app/theme.h src/app/appicon.h
+    src/app/starttrace.cpp src/app/starttrace.h)
   easypdf_add_app_icon(easypdf)
+  # Delay-load libraries go first on the link line (cmake/DelayLoad.cmake).
+  easypdf_delayload_target(easypdf easypdf_core)
+  easypdf_delayload_qt(easypdf PrintSupport)
   target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
   target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
   # Simplified Chinese UI, embedded as a resource (:/i18n/easypdf_zh_CN.qm).

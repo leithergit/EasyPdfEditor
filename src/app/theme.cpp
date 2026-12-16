@@ -484,6 +484,15 @@ bool systemPrefersDark() {
 
 bool isDark() { return g_dark; }
 
+void installStyle() {
+  static bool installed = false;
+  if (installed) return;
+  installed = true;
+  // Before QApplication exists this only stores the style (documented Qt
+  // behaviour); QApplication's constructor then skips the default style.
+  QApplication::setStyle(new Style);
+}
+
 void apply(QApplication& app, bool dark) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
   // Ask the platform for the matching scheme so native title bars follow
@@ -501,11 +510,7 @@ void apply(QApplication& app, bool dark) {
     hints->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
   }
 #endif
-  static bool styled = false;
-  if (!styled) {
-    QApplication::setStyle(new Style);
-    styled = true;
-  }
+  installStyle();
   g_dark = dark;
   setIconDarkMode(dark);
   app.setPalette(palette(dark));

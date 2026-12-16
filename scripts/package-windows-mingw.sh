@@ -20,12 +20,17 @@ VERSION=$(sed -n 's/^project(EasyPdfEditor VERSION \([0-9.]*\).*/\1/p' CMakeList
 NAME=EasyPdfEditor-${VERSION}-windows-x64
 OUT=dist/$NAME
 rm -rf "$OUT" "dist/$NAME.zip"
-mkdir -p "$OUT/platforms" "$OUT/styles" "$OUT/translations"
+mkdir -p "$OUT/platforms" "$OUT/translations"
 
 cp "$BUILD/EasyPdfEditor.exe" "$BUILD/easypdf-cli.exe" "$BUILD/pdfium.dll" "$OUT/"
+# Shared core (EASYPDF_SHARED_CORE, the default for MinGW builds).
+[ -f "$BUILD/easypdf-core.dll" ] && cp "$BUILD/easypdf-core.dll" "$OUT/"
 for m in Core Gui Widgets PrintSupport; do cp "$QT/bin/Qt6$m.dll" "$OUT/"; done
+# Only the Windows platform plugin. No style plugin: the app installs its own
+# Fusion-based style before QApplication exists (theme::installStyle), so Qt
+# never loads plugins/styles. No image-format plugins: PNG is built into
+# Qt Gui and documents are rendered by PDFium.
 cp "$QT/plugins/platforms/qwindows.dll" "$OUT/platforms/"
-cp "$QT"/plugins/styles/*.dll "$OUT/styles/" 2>/dev/null || true
 
 # The GCC runtime that Qt and our executables were built against.
 gccdir=$(dirname "$($CROSS-g++-posix -print-libgcc-file-name 2>/dev/null || $CROSS-g++ -print-libgcc-file-name)")
@@ -65,8 +70,30 @@ done | sort -u | while read -r d; do
   fi
 done)
 if [ -n "$missing" ]; then echo "Missing DLLs: $missing" >&2; exit 1; fi
+# Delay-loaded DLLs (cmake/DelayLoad.cmake) are not in the import table above;
+# their names are in the executable's delay-load stubs.
+for d in pdfium.dll easypdf-core.dll Qt6PrintSupport.dll; do
+  if grep -aq "$d" "$OUT/EasyPdfEditor.exe" && [ ! -f "$OUT/$d" ]; then
+    echo "Missing delay-loaded DLL: $d" >&2; exit 1
+  fi
+done
 
-find "$OUT" \( -name '*.exe' -o -name '*.dll' \) -exec $CROSS-strip --strip-unneeded {} +
+# Strip everything (Qt's own DLLs are installed with symbols and debug info):
+# fewer bytes to unpack, to read at start-up and for a virus scanner to scan.
+find "$OUT" \( -name '*.exe' -o -name '*.dll' \) -exec $CROSS-strip --strip-all {} +
+# Report what a start without a file loads before the window appears.
+startup=0
+for f in EasyPdfEditor.exe Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll libstdc++-6.dll libgcc_s_seh-1.dll \
+         libwinpthread-1.dll platforms/qwindows.dll; do
+  startup=$((startup + $(stat -c %s "$OUT/$f")))
+done
+imports=$($CROSS-objdump -p "$OUT/EasyPdfEditor.exe")
+for d in pdfium.dll easypdf-core.dll Qt6PrintSupport.dll; do
+  if grep -q "DLL Name: $d" <<<"$imports"; then
+    startup=$((startup + $(stat -c %s "$OUT/$d")))
+  fi
+done
 (cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME")
 echo "Unpacked: $(du -sb "$OUT" | cut -f1) bytes"
+echo "Loaded at start-up (no file): $startup bytes"
 echo "Zip:      $(stat -c %s "dist/$NAME.zip") bytes  -> dist/$NAME.zip"
