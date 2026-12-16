@@ -373,7 +373,17 @@ EOF
   # (On Linux there is no Microsoft Office, so engine "ms" finds no program.)
   # Office -> PDF needs LibreOffice here (no Office on Linux).
   if command -v soffice >/dev/null || command -v libreoffice >/dev/null; then
+    # LibreOffice's profile and output folder live in a private per-user cache folder.
+    export XDG_CACHE_HOME="$T/xdg"
     has "convert docx>pdf with LibreOffice" "converted with LibreOffice" convert o1.docx o2.pdf
+    if [ "$(stat -c %a "$T/xdg/easypdf-office")" = 700 ] && [ -d "$T/xdg/easypdf-office/profile" ] &&
+       [ -z "$(ls -d "$T"/xdg/easypdf-office/job-* 2>/dev/null)" ]; then pass=$((pass + 1)); else
+      ls -la "$T/xdg/easypdf-office" >out.log 2>&1; bad "office work folder is private, job folder removed"; fi
+    mkdir -p "$T/xdg2/easypdf-office" && chmod 755 "$T/xdg2/easypdf-office"
+    XDG_CACHE_HOME="$T/xdg2" has "office refuses a folder open to others" "is not a private folder" convert o1.docx bad.pdf
+    mkdir -p "$T/xdg3" && ln -s "$T" "$T/xdg3/easypdf-office"
+    XDG_CACHE_HOME="$T/xdg3" has "office refuses a linked folder" "is not a private folder" convert o1.docx bad.pdf
+    XDG_CACHE_HOME="$T/none/deeper" has "office folder that cannot be made" "cannot create the folder" convert o1.docx bad.pdf
     has "docx>pdf text" "Hello World" text o2.pdf
     has "convert xlsx>pdf" "saved" convert o1.xlsx o3.pdf
     has "xlsx>pdf text" "Cherry" text o3.pdf

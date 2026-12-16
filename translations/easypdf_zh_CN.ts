@@ -4,50 +4,50 @@
 <context>
     <name>Convert</name>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="34"/>
+        <location filename="../src/app/convertdialogs.cpp" line="35"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="75"/>
+        <location filename="../src/app/convertdialogs.cpp" line="76"/>
         <source>Saved %1</source>
         <translation>已保存 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="77"/>
+        <location filename="../src/app/convertdialogs.cpp" line="78"/>
         <source>Open</source>
         <translation>打开</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="86"/>
+        <location filename="../src/app/convertdialogs.cpp" line="87"/>
         <source>Convert to PDF</source>
         <translation>转换为 PDF</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="88"/>
-        <location filename="../src/app/convertdialogs.cpp" line="134"/>
-        <source>The Office conversion plugin (plugins/office) is not installed.</source>
-        <translation>没有找到 Office 转换插件（plugins/office）。</translation>
+        <location filename="../src/app/convertdialogs.cpp" line="90"/>
+        <location filename="../src/app/convertdialogs.cpp" line="137"/>
+        <source>The Office conversion plugin is not installed.</source>
+        <translation>未安装 Office 转换插件。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="93"/>
+        <location filename="../src/app/convertdialogs.cpp" line="95"/>
         <source>Documents (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv *.et *.ppt *.pptx *.pps *.ppsx *.odp *.dps *.txt);;All files (*)</source>
         <translation>文档 (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv *.et *.ppt *.pptx *.pps *.ppsx *.odp *.dps *.txt);;所有文件 (*)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="98"/>
-        <location filename="../src/app/convertdialogs.cpp" line="208"/>
-        <location filename="../src/app/convertdialogs.cpp" line="242"/>
+        <location filename="../src/app/convertdialogs.cpp" line="100"/>
+        <location filename="../src/app/convertdialogs.cpp" line="211"/>
+        <location filename="../src/app/convertdialogs.cpp" line="246"/>
         <source>PDF files (*.pdf)</source>
         <translation>PDF 文件 (*.pdf)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="105"/>
+        <location filename="../src/app/convertdialogs.cpp" line="107"/>
         <source>Converting %1...</source>
         <translation>正在转换 %1...</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="116"/>
+        <location filename="../src/app/convertdialogs.cpp" line="118"/>
         <source>No program to convert this file was found. Microsoft Office, WPS Office or LibreOffice is needed; EasyPdf does not install anything.
 
 If you have a portable LibreOffice, choose its folder.</source>
@@ -56,124 +56,124 @@ If you have a portable LibreOffice, choose its folder.</source>
 如果你有绿色版 LibreOffice，请选择它所在的文件夹。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="120"/>
+        <location filename="../src/app/convertdialogs.cpp" line="122"/>
         <source>Choose LibreOffice Folder...</source>
         <translation>选择 LibreOffice 文件夹...</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="124"/>
+        <location filename="../src/app/convertdialogs.cpp" line="126"/>
         <source>LibreOffice folder</source>
         <translation>LibreOffice 文件夹</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="132"/>
+        <location filename="../src/app/convertdialogs.cpp" line="134"/>
         <source>Export to Office</source>
         <translation>导出为 Office 文档</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="138"/>
+        <location filename="../src/app/convertdialogs.cpp" line="141"/>
         <source>Save the document first.</source>
         <translation>请先保存文档。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="142"/>
+        <location filename="../src/app/convertdialogs.cpp" line="145"/>
         <source>Word document (*.docx)</source>
         <translation>Word 文档 (*.docx)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="142"/>
+        <location filename="../src/app/convertdialogs.cpp" line="145"/>
         <source>Excel workbook (*.xlsx)</source>
         <translation>Excel 工作簿 (*.xlsx)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="143"/>
+        <location filename="../src/app/convertdialogs.cpp" line="146"/>
         <source>PowerPoint presentation (*.pptx)</source>
         <translation>PowerPoint 演示文稿 (*.pptx)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="143"/>
+        <location filename="../src/app/convertdialogs.cpp" line="146"/>
         <source>Rich Text (*.rtf)</source>
         <translation>RTF 格式文本 (*.rtf)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="144"/>
+        <location filename="../src/app/convertdialogs.cpp" line="147"/>
         <source>Web page (*.html)</source>
         <translation>网页 (*.html)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="144"/>
+        <location filename="../src/app/convertdialogs.cpp" line="147"/>
         <source>Plain text (*.txt)</source>
         <translation>纯文本 (*.txt)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="159"/>
+        <location filename="../src/app/convertdialogs.cpp" line="162"/>
         <source>Exporting %1...</source>
         <translation>正在导出 %1...</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="172"/>
+        <location filename="../src/app/convertdialogs.cpp" line="175"/>
         <source>This is an XFA form. Its standard form fields are shown and can be filled; XFA data can be exported and imported.</source>
         <translation>这是 XFA 表单。这里显示并可填写它的标准表单域；XFA 数据可以导出和导入。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="178"/>
+        <location filename="../src/app/convertdialogs.cpp" line="181"/>
         <source>This is a dynamic XFA form: only its placeholder page is shown. Use &quot;Lay Out XFA Form&quot; to see it, or exchange its data.</source>
         <translation>这是动态 XFA 表单：这里只显示占位页。可用“排版 XFA 表单”查看，或导出、导入它的数据。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="180"/>
+        <location filename="../src/app/convertdialogs.cpp" line="183"/>
         <source>This is a dynamic XFA form: only its placeholder page is shown. Its data can be exported and imported; to see the form, add the XFA plugin.</source>
         <translation>这是动态 XFA 表单：这里只显示占位页。它的数据可以导出和导入；要查看表单，请添加 XFA 插件。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="185"/>
+        <location filename="../src/app/convertdialogs.cpp" line="188"/>
         <source>Export XFA Data</source>
         <translation>导出 XFA 数据</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="188"/>
+        <location filename="../src/app/convertdialogs.cpp" line="191"/>
         <source>Cannot read %1.</source>
         <translation>无法读取 %1。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="193"/>
-        <location filename="../src/app/convertdialogs.cpp" line="205"/>
+        <location filename="../src/app/convertdialogs.cpp" line="196"/>
+        <location filename="../src/app/convertdialogs.cpp" line="208"/>
         <source>XML files (*.xml)</source>
         <translation>XML 文件 (*.xml)</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="199"/>
-        <location filename="../src/app/convertdialogs.cpp" line="222"/>
+        <location filename="../src/app/convertdialogs.cpp" line="202"/>
+        <location filename="../src/app/convertdialogs.cpp" line="225"/>
         <source>Cannot write %1.</source>
         <translation>无法写入 %1。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="203"/>
+        <location filename="../src/app/convertdialogs.cpp" line="206"/>
         <source>Import XFA Data</source>
         <translation>导入 XFA 数据</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="212"/>
+        <location filename="../src/app/convertdialogs.cpp" line="215"/>
         <source>Cannot read the files.</source>
         <translation>无法读取这些文件。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="229"/>
+        <location filename="../src/app/convertdialogs.cpp" line="232"/>
         <source>Lay Out XFA Form</source>
         <translation>排版 XFA 表单</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="234"/>
+        <location filename="../src/app/convertdialogs.cpp" line="237"/>
         <source>The XFA engine is missing. Run fetch-pdfium-xfa in the plugins/xfa folder to download it (about 30 MB, nothing is installed).</source>
         <translation>缺少 XFA 引擎。请运行 plugins/xfa 文件夹里的 fetch-pdfium-xfa 下载（约 30 MB，不会安装任何东西）。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="236"/>
-        <source>Dynamic XFA forms need the XFA plugin (plugins/xfa) and its engine. Without them, the form data can still be exported and imported.</source>
-        <translation>动态 XFA 表单需要 XFA 插件（plugins/xfa）及其引擎。没有它们时，仍可导出和导入表单数据。</translation>
+        <location filename="../src/app/convertdialogs.cpp" line="239"/>
+        <source>Dynamic XFA forms need the XFA plugin and its engine. Without them, the form data can still be exported and imported.</source>
+        <translation>动态 XFA 表单需要 XFA 插件及其引擎。没有它们时，仍可导出和导入表单数据。</translation>
     </message>
     <message>
-        <location filename="../src/app/convertdialogs.cpp" line="247"/>
+        <location filename="../src/app/convertdialogs.cpp" line="251"/>
         <source>Laying out %1...</source>
         <translation>正在排版 %1...</translation>
     </message>
@@ -681,7 +681,7 @@ If you have a portable LibreOffice, choose its folder.</source>
         <translation>就绪</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="130"/>
+        <location filename="../src/app/docdialogs.cpp" line="132"/>
         <location filename="../src/app/mainwindow.cpp" line="774"/>
         <source>Password</source>
         <translation>密码</translation>
@@ -745,7 +745,7 @@ If you have a portable LibreOffice, choose its folder.</source>
         <translation>另存为</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="123"/>
+        <location filename="../src/app/docdialogs.cpp" line="125"/>
         <location filename="../src/app/mainwindow.cpp" line="952"/>
         <location filename="../src/app/mainwindow.cpp" line="960"/>
         <location filename="../src/app/mainwindow.cpp" line="991"/>
@@ -1133,525 +1133,525 @@ If you have a portable LibreOffice, choose its folder.</source>
         <translation>已导出 %1 页到 %2</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="96"/>
+        <location filename="../src/app/docdialogs.cpp" line="98"/>
         <source>%1: working...</source>
         <translation>%1：正在处理...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="111"/>
+        <location filename="../src/app/docdialogs.cpp" line="113"/>
         <source>The operation failed.</source>
         <translation>操作失败。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="141"/>
+        <location filename="../src/app/docdialogs.cpp" line="143"/>
         <source>Title:</source>
         <translation>标题：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="141"/>
+        <location filename="../src/app/docdialogs.cpp" line="143"/>
         <source>Author:</source>
         <translation>作者：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="141"/>
+        <location filename="../src/app/docdialogs.cpp" line="143"/>
         <source>Subject:</source>
         <translation>主题：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="141"/>
+        <location filename="../src/app/docdialogs.cpp" line="143"/>
         <source>Keywords:</source>
         <translation>关键词：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="142"/>
+        <location filename="../src/app/docdialogs.cpp" line="144"/>
         <source>Creator:</source>
         <translation>创建程序：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="142"/>
+        <location filename="../src/app/docdialogs.cpp" line="144"/>
         <source>Producer:</source>
         <translation>生成程序：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="147"/>
+        <location filename="../src/app/docdialogs.cpp" line="149"/>
         <source>File: %1
 </source>
         <translation>文件：%1
 </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="147"/>
+        <location filename="../src/app/docdialogs.cpp" line="149"/>
         <source>(unsaved)</source>
         <translation>（未保存）</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="148"/>
+        <location filename="../src/app/docdialogs.cpp" line="150"/>
         <source>Size: %1 KB
 </source>
         <translation>大小：%1 KB
 </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="149"/>
+        <location filename="../src/app/docdialogs.cpp" line="151"/>
         <source>PDF version: %1.%2
 </source>
         <translation>PDF 版本：%1.%2
 </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="150"/>
+        <location filename="../src/app/docdialogs.cpp" line="152"/>
         <source>Pages: %1
 </source>
         <translation>页数：%1
 </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="151"/>
+        <location filename="../src/app/docdialogs.cpp" line="153"/>
         <source>Encrypted: %1
 </source>
         <translation>已加密：%1
 </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="151"/>
-        <location filename="../src/app/docdialogs.cpp" line="152"/>
+        <location filename="../src/app/docdialogs.cpp" line="153"/>
+        <location filename="../src/app/docdialogs.cpp" line="154"/>
         <source>yes</source>
         <translation>是</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="151"/>
-        <location filename="../src/app/docdialogs.cpp" line="152"/>
+        <location filename="../src/app/docdialogs.cpp" line="153"/>
+        <location filename="../src/app/docdialogs.cpp" line="154"/>
         <source>no</source>
         <translation>否</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="152"/>
+        <location filename="../src/app/docdialogs.cpp" line="154"/>
         <source>Form: %1
 </source>
         <translation>含表单：%1
 </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="153"/>
+        <location filename="../src/app/docdialogs.cpp" line="155"/>
         <source>Page size: %1 x %2 mm</source>
         <translation>页面尺寸：%1 x %2 毫米</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="166"/>
+        <location filename="../src/app/docdialogs.cpp" line="168"/>
         <source>Document properties updated</source>
         <translation>文档属性已更新</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="177"/>
+        <location filename="../src/app/docdialogs.cpp" line="179"/>
         <source>Background Colour</source>
         <translation>背景颜色</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="185"/>
+        <location filename="../src/app/docdialogs.cpp" line="187"/>
         <source>Header &amp; Footer</source>
         <translation>页眉和页脚</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="191"/>
+        <location filename="../src/app/docdialogs.cpp" line="193"/>
         <source>Left</source>
         <translation>左</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="191"/>
+        <location filename="../src/app/docdialogs.cpp" line="193"/>
         <source>Centre</source>
         <translation>中</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="191"/>
+        <location filename="../src/app/docdialogs.cpp" line="193"/>
         <source>Right</source>
         <translation>右</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="194"/>
+        <location filename="../src/app/docdialogs.cpp" line="196"/>
         <source>Header:</source>
         <translation>页眉：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="194"/>
+        <location filename="../src/app/docdialogs.cpp" line="196"/>
         <source>Footer:</source>
         <translation>页脚：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="198"/>
+        <location filename="../src/app/docdialogs.cpp" line="200"/>
         <source>First page number:</source>
         <translation>起始页码：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="199"/>
+        <location filename="../src/app/docdialogs.cpp" line="201"/>
         <source>Bates prefix:</source>
         <translation>Bates 前缀：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="200"/>
+        <location filename="../src/app/docdialogs.cpp" line="202"/>
         <source>Bates start:</source>
         <translation>Bates 起始号：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="201"/>
+        <location filename="../src/app/docdialogs.cpp" line="203"/>
         <source>Bates digits:</source>
         <translation>Bates 位数：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="202"/>
+        <location filename="../src/app/docdialogs.cpp" line="204"/>
         <source>Tokens: {n} page number, {N} page count, {date} today, {file} file name, {bates} Bates number (prefix + zero-padded counter).</source>
         <translation>可用占位符：{n} 页码，{N} 总页数，{date} 今天日期，{file} 文件名，{bates} Bates 编号（前缀 + 补零的序号）。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="233"/>
+        <location filename="../src/app/docdialogs.cpp" line="235"/>
         <source>Autotag (Tagged PDF)</source>
         <translation>自动添加标签（Tagged PDF）</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="234"/>
+        <location filename="../src/app/docdialogs.cpp" line="236"/>
         <source>Adds a structure tree (headings, paragraphs, figures) so screen readers and reflow can follow the reading order.</source>
         <translation>为文档添加结构树（标题、段落、图片），让屏幕阅读器和重排版能按阅读顺序处理。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="236"/>
+        <location filename="../src/app/docdialogs.cpp" line="238"/>
         <source>Language:</source>
         <translation>语言：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="237"/>
+        <location filename="../src/app/docdialogs.cpp" line="239"/>
         <source>Heading size ratio:</source>
         <translation>标题字号倍数：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="238"/>
+        <location filename="../src/app/docdialogs.cpp" line="240"/>
         <source>Replace the existing tags</source>
         <translation>替换已有的标签</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="251"/>
+        <location filename="../src/app/docdialogs.cpp" line="253"/>
         <source>Tagged %1 page(s): %2 heading(s), %3 paragraph(s), %4 figure(s).</source>
         <translation>已为 %1 页添加标签：%2 个标题，%3 个段落，%4 张图片。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="258"/>
-        <location filename="../src/app/docdialogs.cpp" line="262"/>
+        <location filename="../src/app/docdialogs.cpp" line="260"/>
         <location filename="../src/app/docdialogs.cpp" line="264"/>
+        <location filename="../src/app/docdialogs.cpp" line="266"/>
         <source>Auto Bookmarks</source>
         <translation>自动生成书签</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="258"/>
+        <location filename="../src/app/docdialogs.cpp" line="260"/>
         <source>No headings were found (all text has the same size).</source>
         <translation>没有找到标题（所有文字字号相同）。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="262"/>
+        <location filename="../src/app/docdialogs.cpp" line="264"/>
         <source>Replace the existing bookmarks?</source>
         <translation>是否替换已有的书签？</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/docdialogs.cpp" line="267"/>
+        <location filename="../src/app/docdialogs.cpp" line="269"/>
         <source>Created %n bookmark(s)</source>
         <translation>
             <numerusform>已生成 %n 个书签</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="276"/>
-        <location filename="../src/app/docdialogs.cpp" line="316"/>
+        <location filename="../src/app/docdialogs.cpp" line="278"/>
+        <location filename="../src/app/docdialogs.cpp" line="318"/>
         <source>Bookmarks</source>
         <translation>书签</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="288"/>
+        <location filename="../src/app/docdialogs.cpp" line="290"/>
         <source>Page Labels</source>
         <translation>页码标签</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="289"/>
+        <location filename="../src/app/docdialogs.cpp" line="291"/>
         <source>Ranges:</source>
         <translation>范围：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="290"/>
+        <location filename="../src/app/docdialogs.cpp" line="292"/>
         <source>page:style[:prefix[:first number]], separated by commas. Styles: D 1 2 3, R I II III, r i ii iii, A A B C, a a b c, 0 prefix only.
 Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty to remove the labels.</source>
         <translation>格式：页:样式[:前缀[:起始数字]]，多段用逗号分隔。样式：D 1 2 3，R I II III，r i ii iii，A A B C，a a b c，0 仅前缀。
 例如 1:r,5:D 表示第 1-4 页编为 i-iv，第 5 页起重新从 1 开始。留空则删除页码标签。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="297"/>
+        <location filename="../src/app/docdialogs.cpp" line="299"/>
         <source>Invalid page label ranges.</source>
         <translation>页码标签范围无效。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="307"/>
+        <location filename="../src/app/docdialogs.cpp" line="309"/>
         <source>Remove Hidden Information</source>
         <translation>清除隐藏信息</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="310"/>
+        <location filename="../src/app/docdialogs.cpp" line="312"/>
         <source>Metadata (author, title, XMP)</source>
         <translation>元数据（作者、标题、XMP）</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="311"/>
+        <location filename="../src/app/docdialogs.cpp" line="313"/>
         <source>Attached files</source>
         <translation>附件</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="312"/>
+        <location filename="../src/app/docdialogs.cpp" line="314"/>
         <source>JavaScript</source>
         <translation>JavaScript 脚本</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="313"/>
+        <location filename="../src/app/docdialogs.cpp" line="315"/>
         <source>Hidden layers</source>
         <translation>隐藏图层</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="314"/>
+        <location filename="../src/app/docdialogs.cpp" line="316"/>
         <source>Private application data</source>
         <translation>应用程序私有数据</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="315"/>
+        <location filename="../src/app/docdialogs.cpp" line="317"/>
         <source>Comments and markup</source>
         <translation>批注和标记</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="317"/>
+        <location filename="../src/app/docdialogs.cpp" line="319"/>
         <source>Form fields</source>
         <translation>表单域</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="319"/>
+        <location filename="../src/app/docdialogs.cpp" line="321"/>
         <source>Form fields: the pages with fields are flattened first, so filled-in values stay visible as page content. Links, and comments that are kept, on those pages become part of the page as well.</source>
         <translation>表单域：先拼合含有表单域的页面，填写的内容会作为页面内容保留下来。这些页面上的链接以及保留的注释也会一起并入页面。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="331"/>
+        <location filename="../src/app/docdialogs.cpp" line="333"/>
         <source>Nothing to remove - the document was already clean.</source>
         <translation>没有需要清除的内容，文档已经是干净的。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="332"/>
+        <location filename="../src/app/docdialogs.cpp" line="334"/>
         <source>Removed %1 item(s): metadata %2, attachments %3, scripts %4, layers %5, private data %6, comments %7, bookmarks %8, form fields %9.</source>
         <translation>共清除 %1 项：元数据 %2，附件 %3，脚本 %4，图层 %5，私有数据 %6，批注 %7，书签 %8，表单域 %9。</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/docdialogs.cpp" line="338"/>
+        <location filename="../src/app/docdialogs.cpp" line="340"/>
         <source>%n hidden item(s) could not be removed safely; they stay hidden by the document&apos;s layer settings.</source>
         <translation>
             <numerusform>有 %n 项隐藏内容无法安全删除，仍由文档的图层设置保持隐藏。</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="347"/>
-        <location filename="../src/app/docdialogs.cpp" line="350"/>
-        <location filename="../src/app/docdialogs.cpp" line="354"/>
-        <location filename="../src/app/docdialogs.cpp" line="364"/>
+        <location filename="../src/app/docdialogs.cpp" line="349"/>
+        <location filename="../src/app/docdialogs.cpp" line="352"/>
+        <location filename="../src/app/docdialogs.cpp" line="356"/>
+        <location filename="../src/app/docdialogs.cpp" line="366"/>
         <source>Redact</source>
         <translation>涂黑</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="347"/>
+        <location filename="../src/app/docdialogs.cpp" line="349"/>
         <source>Mark areas with the Redact tool (or use Search &amp; Redact) first.</source>
         <translation>请先用涂黑工具标记区域（或使用“查找并涂黑”）。</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/docdialogs.cpp" line="351"/>
+        <location filename="../src/app/docdialogs.cpp" line="353"/>
         <source>Permanently remove the text, images and drawings under %n marked area(s)?</source>
         <translation>
             <numerusform>永久删除 %n 个标记区域下的文字、图片和图形？</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="353"/>
+        <location filename="../src/app/docdialogs.cpp" line="355"/>
         <source>Once the document is saved this cannot be undone.</source>
         <translation>保存文档后将无法恢复。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="355"/>
+        <location filename="../src/app/docdialogs.cpp" line="357"/>
         <source>Remove Marks</source>
         <translation>清除标记</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="364"/>
+        <location filename="../src/app/docdialogs.cpp" line="366"/>
         <source>Some areas could not be redacted.</source>
         <translation>部分区域无法涂黑。</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/docdialogs.cpp" line="365"/>
+        <location filename="../src/app/docdialogs.cpp" line="367"/>
         <source>Redacted %n object(s)</source>
         <translation>
             <numerusform>已涂黑 %n 个对象</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="371"/>
+        <location filename="../src/app/docdialogs.cpp" line="373"/>
         <source>Text to redact everywhere:</source>
         <translation>要在全文涂黑的文字：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="371"/>
-        <location filename="../src/app/docdialogs.cpp" line="378"/>
+        <location filename="../src/app/docdialogs.cpp" line="373"/>
+        <location filename="../src/app/docdialogs.cpp" line="380"/>
         <source>Search &amp; Redact</source>
         <translation>查找并涂黑</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="378"/>
+        <location filename="../src/app/docdialogs.cpp" line="380"/>
         <source>No matches.</source>
         <translation>没有找到匹配项。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="390"/>
+        <location filename="../src/app/docdialogs.cpp" line="392"/>
         <source>Compare with</source>
         <translation>比较对象</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="398"/>
-        <location filename="../src/app/docdialogs.cpp" line="404"/>
+        <location filename="../src/app/docdialogs.cpp" line="400"/>
+        <location filename="../src/app/docdialogs.cpp" line="406"/>
         <source>Compare Text</source>
         <translation>比较文字</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="399"/>
+        <location filename="../src/app/docdialogs.cpp" line="401"/>
         <source>The documents could not be compared:
 %1</source>
         <translation>无法比较这两个文档：
 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="416"/>
+        <location filename="../src/app/docdialogs.cpp" line="418"/>
         <source>p. %1</source>
         <translation>第 %1 页</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="421"/>
+        <location filename="../src/app/docdialogs.cpp" line="423"/>
         <source>The text of both documents is the same.</source>
         <translation>两个文档的文字相同。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="422"/>
+        <location filename="../src/app/docdialogs.cpp" line="424"/>
         <source>%1 line(s) only in the other document (+), %2 line(s) only in this one (-).</source>
         <translation>另一个文档独有 %1 行（+），本文档独有 %2 行（-）。</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="433"/>
-        <location filename="../src/app/docdialogs.cpp" line="439"/>
+        <location filename="../src/app/docdialogs.cpp" line="435"/>
+        <location filename="../src/app/docdialogs.cpp" line="441"/>
         <source>Export Form Data</source>
         <translation>导出表单数据</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="434"/>
+        <location filename="../src/app/docdialogs.cpp" line="436"/>
         <source>XFDF files (*.xfdf)</source>
         <translation>XFDF 文件 (*.xfdf)</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="441"/>
+        <location filename="../src/app/docdialogs.cpp" line="443"/>
         <source>Saved form data to %1</source>
         <translation>表单数据已保存到 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="445"/>
-        <location filename="../src/app/docdialogs.cpp" line="452"/>
+        <location filename="../src/app/docdialogs.cpp" line="447"/>
+        <location filename="../src/app/docdialogs.cpp" line="454"/>
         <source>Import Form Data</source>
         <translation>导入表单数据</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="446"/>
+        <location filename="../src/app/docdialogs.cpp" line="448"/>
         <source>XFDF files (*.xfdf);;All files (*)</source>
         <translation>XFDF 文件 (*.xfdf);;所有文件 (*)</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="452"/>
+        <location filename="../src/app/docdialogs.cpp" line="454"/>
         <source>The file is not valid XFDF.</source>
         <translation>该文件不是有效的 XFDF。</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/docdialogs.cpp" line="453"/>
+        <location filename="../src/app/docdialogs.cpp" line="455"/>
         <source>Filled %n field(s)</source>
         <translation>
             <numerusform>已填写 %n 个表单域</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="457"/>
+        <location filename="../src/app/docdialogs.cpp" line="459"/>
         <source>Reset Form</source>
         <translation>重置表单</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="457"/>
+        <location filename="../src/app/docdialogs.cpp" line="459"/>
         <source>Clear all form fields?</source>
         <translation>清空所有表单域？</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/docdialogs.cpp" line="461"/>
+        <location filename="../src/app/docdialogs.cpp" line="463"/>
         <source>Cleared %n field(s)</source>
         <translation>
             <numerusform>已清空 %n 个表单域</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="465"/>
+        <location filename="../src/app/docdialogs.cpp" line="467"/>
         <source>Text field</source>
         <translation>单行文本</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="465"/>
+        <location filename="../src/app/docdialogs.cpp" line="467"/>
         <source>Check box</source>
         <translation>复选框</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="465"/>
+        <location filename="../src/app/docdialogs.cpp" line="467"/>
         <source>Multi-line text</source>
         <translation>多行文本</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="467"/>
-        <location filename="../src/app/docdialogs.cpp" line="500"/>
-        <location filename="../src/app/docdialogs.cpp" line="504"/>
+        <location filename="../src/app/docdialogs.cpp" line="469"/>
+        <location filename="../src/app/docdialogs.cpp" line="502"/>
+        <location filename="../src/app/docdialogs.cpp" line="506"/>
         <source>Add Form Field</source>
         <translation>添加表单域</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="467"/>
+        <location filename="../src/app/docdialogs.cpp" line="469"/>
         <source>Field type:</source>
         <translation>表单域类型：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="474"/>
+        <location filename="../src/app/docdialogs.cpp" line="476"/>
         <source>Drag a rectangle on the page for the new field</source>
         <translation>在页面上拖出新表单域的位置</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="479"/>
+        <location filename="../src/app/docdialogs.cpp" line="481"/>
         <location filename="../src/app/mainwindow.cpp" line="401"/>
         <source>Crop</source>
         <translation>裁剪</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="479"/>
+        <location filename="../src/app/docdialogs.cpp" line="481"/>
         <source>Crop to the selected area?</source>
         <translation>裁剪到选中的区域？</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="480"/>
+        <location filename="../src/app/docdialogs.cpp" line="482"/>
         <source>This Page</source>
         <translation>当前页</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="481"/>
+        <location filename="../src/app/docdialogs.cpp" line="483"/>
         <source>All Pages</source>
         <translation>所有页面</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="500"/>
+        <location filename="../src/app/docdialogs.cpp" line="502"/>
         <source>Field name:</source>
         <translation>表单域名称：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="139"/>
+        <location filename="../src/app/docdialogs.cpp" line="141"/>
         <source>Document Properties</source>
         <translation>文档属性</translation>
     </message>
@@ -1679,7 +1679,7 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>从文件插入页面</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="130"/>
+        <location filename="../src/app/docdialogs.cpp" line="132"/>
         <source>Password:</source>
         <translation>密码：</translation>
     </message>
@@ -1737,7 +1737,7 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>文字：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="197"/>
+        <location filename="../src/app/docdialogs.cpp" line="199"/>
         <location filename="../src/app/mainwindow.cpp" line="1164"/>
         <source>Font size:</source>
         <translation>字号：</translation>
@@ -1753,7 +1753,7 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>不透明度：</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="214"/>
+        <location filename="../src/app/docdialogs.cpp" line="216"/>
         <location filename="../src/app/mainwindow.cpp" line="1177"/>
         <source>Choose a CJK TrueType font first (Tools &gt; Text Font for CJK).</source>
         <translation>请先选择一个中文 TrueType 字体（工具 &gt; 中文字体）。</translation>
@@ -1869,130 +1869,130 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
 <context>
     <name>Ocr</name>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="33"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="31"/>
         <source>Chinese (Simplified)</source>
         <translation>简体中文</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="34"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="32"/>
         <source>English</source>
         <translation>英文</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="43"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="41"/>
         <source>The OCR plugin could not be loaded:
 %1</source>
         <translation>无法加载 OCR 插件：
 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="48"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="46"/>
         <source>Pages:</source>
         <translation>页面：</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="49"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="47"/>
         <source>e.g. 1-3,7</source>
         <translation>例如 1-3,7</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="55"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="53"/>
         <source>Language:</source>
         <translation>语言：</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="59"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="57"/>
         <source>Resolution:</source>
         <translation>分辨率：</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="60"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="58"/>
         <source>Also pages that already have text</source>
         <translation>已有文字的页面也重新识别</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="61"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="59"/>
         <source>Recognises scanned pages and adds invisible text, so they can be searched and the text copied. The pages look exactly as before.</source>
         <translation>识别扫描页面并添加不可见的文字层，之后即可搜索和复制文字。页面外观保持不变。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="63"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="61"/>
         <source>Current Page</source>
         <translation>当前页</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="68"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="66"/>
         <source>Invalid page range.</source>
         <translation>页码范围无效。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="79"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="77"/>
         <source>Recognising text...</source>
         <translation>正在识别文字...</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="79"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="77"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="90"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="88"/>
         <source>Recognising text: page %1 of %2...</source>
         <translation>正在识别文字：第 %1 页，共 %2 页...</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="106"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="103"/>
         <source>OCR</source>
         <translation>OCR</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="107"/>
-        <source>The OCR plugin is not installed. To add it, copy the &quot;ocr&quot; folder from the plugins folder of the EasyPdf Editor download into %1 and try again.</source>
-        <translation>未安装 OCR 插件。请把 EasyPdf Editor 下载包 plugins 文件夹中的“ocr”文件夹复制到 %1，然后重试。</translation>
+        <location filename="../src/app/ocrdialogs.cpp" line="104"/>
+        <source>The OCR plugin is not installed.</source>
+        <translation>未安装 OCR 插件。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="115"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="110"/>
         <source>Recognise Text (OCR)</source>
         <translation>识别文字 (OCR)</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="133"/>
-        <location filename="../src/app/ocrdialogs.cpp" line="153"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="128"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="148"/>
         <source>The operation failed.</source>
         <translation>操作失败。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="137"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="132"/>
         <source>OCR: %1 page(s) recognised, %2 word(s); %3 page(s) with text skipped</source>
         <translation>OCR：已识别 %1 页，%2 个词；跳过 %3 个已有文字的页面</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="143"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="138"/>
         <source>OCR to Text</source>
         <translation>OCR 识别为文本</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="165"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="160"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="166"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="161"/>
         <source>Save...</source>
         <translation>保存...</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="170"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="165"/>
         <source>Save Text</source>
         <translation>保存文本</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="170"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="165"/>
         <source>Text files (*.txt)</source>
         <translation>文本文件 (*.txt)</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="174"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="169"/>
         <source>Cannot write %1</source>
         <translation>无法写入 %1</translation>
     </message>
@@ -2166,6 +2166,18 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <location filename="../src/app/pageview.cpp" line="1060"/>
         <source>Edit Comment</source>
         <translation>编辑批注</translation>
+    </message>
+</context>
+<context>
+    <name>Plugins</name>
+    <message>
+        <location filename="../src/app/docdialogs.cpp" line="513"/>
+        <source>%1
+
+To add it, unpack %2 into the program folder %3 (it adds the folder %4), then try again.</source>
+        <translation>%1
+
+添加方法：把 %2 解压到程序文件夹 %3（会添加文件夹 %4），然后重试。</translation>
     </message>
 </context>
 <context>

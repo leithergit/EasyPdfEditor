@@ -31,11 +31,6 @@ for m in Core Gui Widgets PrintSupport; do cp "$QT/bin/Qt6$m.dll" "$OUT/"; done
 # never loads plugins/styles. No image-format plugins: PNG is built into
 # Qt Gui and documents are rendered by PDFium.
 cp "$QT/plugins/platforms/qwindows.dll" "$OUT/platforms/"
-# Optional feature plugins: one folder each in plugins/, used only when present.
-for d in "$BUILD"/plugins/*/; do
-  [ -d "$d" ] || continue
-  id=$(basename "$d"); mkdir -p "$OUT/plugins/$id"; cp -r "$d"* "$OUT/plugins/$id/"
-done
 
 # The GCC runtime that Qt and our executables were built against.
 gccdir=$(dirname "$($CROSS-g++-posix -print-libgcc-file-name 2>/dev/null || $CROSS-g++ -print-libgcc-file-name)")
@@ -56,7 +51,10 @@ for d in "$BUILD"/plugins/*/; do
   id=$(basename "$d")
   mkdir -p "$OUT/plugins/$id"
   cp -r "$d". "$OUT/plugins/$id/"
-  rm -f "$OUT/plugins/$id/pdfium.dll" "$OUT/plugins/$id"/*.a "$OUT/plugins/$id"/*.cmake
+  rm -f "$OUT/plugins/$id/pdfium.dll"
+  # Build leftovers never ship (a build folder that is also the output folder holds them).
+  find "$OUT/plugins/$id" \( -name CMakeFiles -o -name '*.a' -o -name '*.o' -o -name '*.cmake' \) -prune \
+    -exec rm -rf {} +
   [ "$id" = xfa ] && cp scripts/fetch-pdfium-xfa.ps1 "$OUT/plugins/$id/"
   PLUGINS+=("$id")
 done

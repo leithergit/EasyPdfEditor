@@ -71,6 +71,9 @@ for d in "$BUILD"/plugins/*/; do
   mkdir -p "$OUT/$PDIR/$id"
   cp -r "$d". "$OUT/$PDIR/$id/"
   rm -f "$OUT/$PDIR/$id/libpdfium.so"
+  # Build leftovers never ship (a build folder that is also the output folder holds them).
+  find "$OUT/$PDIR/$id" \( -name CMakeFiles -o -name '*.a' -o -name '*.o' -o -name '*.cmake' \) -prune \
+    -exec rm -rf {} +
   strip --strip-unneeded "$OUT/$PDIR/$id"/*.so 2>/dev/null || true
 done
 [ -d "$OUT/$PDIR/xfa" ] && cp scripts/fetch-pdfium-xfa.sh "$OUT/$PDIR/xfa/"
@@ -85,5 +88,14 @@ for d in "$OUT/$PDIR"/*/; do
   echo "plugin $id:  $(du -sh "$d" | cut -f1) unpacked, dist/$pt ($(du -h "dist/$pt" | cut -f1))"
 done
 echo "bundle:    $OUT ($(du -sh "$OUT" | cut -f1))"
+# What a start without a file maps from the bundle: the program, the libraries it links and the
+# xcb platform plugin with its libraries.
+xcb="$OUT/plugins/platforms/libqxcb.so"
+startup=$( { for f in "$OUT/bin/EasyPdfEditor" "$xcb"; do
+    [ -f "$f" ] || continue
+    echo "$f"
+    LD_LIBRARY_PATH="$OUT/lib" ldd "$f" 2>/dev/null | awk '/=> /{print $3}'
+  done; } | grep "^$OUT/" | xargs -r readlink -f | sort -u | xargs -r stat -c %s | awk '{s += $1} END {print s + 0}')
+echo "loaded at start-up (no file): $startup bytes"
 echo "  of which: app $(du -ch "$OUT"/bin/EasyPdfEditor "$OUT"/bin/easypdf-cli | tail -1 | cut -f1), PDFium $(du -h "$OUT/lib/libpdfium.so" | cut -f1)"
 echo "archive:   dist/$NAME.tar.xz ($(du -h "dist/$NAME.tar.xz" | cut -f1))"

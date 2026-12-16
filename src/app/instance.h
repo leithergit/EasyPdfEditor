@@ -6,8 +6,10 @@
 // Opening a PDF from Explorer or a file manager while EasyPdf Editor runs: the new launch hands
 // its files to the running window (they open as tabs there) and quits. Plain OS IPC, no extra Qt
 // module: Windows uses a message-only window and WM_COPYDATA, Linux an abstract unix socket
-// (same user only). Only absolute paths of existing files are taken; anything else is ignored
-// and nothing is ever run. Other platforms: a no-op (macOS sends QFileOpenEvent instead).
+// (same user only: both ends check the other's uid with SO_PEERCRED, so a socket another user
+// bound first under our name gets nothing). Only absolute paths of existing files are taken; anything else is ignored
+// and nothing is ever run. macOS hands files to the running app as QFileOpenEvent: the first
+// call installs a filter that passes them to the receiver the same way. Elsewhere: a no-op.
 namespace instance {
 
 // Call once, after QApplication exists. With `files` (absolute paths): true when a running

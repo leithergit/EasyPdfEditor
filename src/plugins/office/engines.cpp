@@ -3,12 +3,14 @@
 //   Windows: Microsoft Word / Excel / PowerPoint and WPS Office (KWps / KET / KWPP) through
 //            COM automation (IDispatch, ExportAsFixedFormat / SaveAs PDF);
 //   every platform: LibreOffice (installed, or a portable copy the user points to) run as
-//            soffice --headless --convert-to pdf with a private profile in the temp folder.
+//            soffice --headless --convert-to pdf with a private profile in a per-user folder.
 // Each job runs with a timeout; the user can cancel through EpHost::progress.
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -285,21 +287,72 @@ int runProcess(const std::vector<std::string>& argv, int timeout, const EpHost* 
 #endif
 }
 
+// LibreOffice runs macros and reads its settings from the profile, so it and the output folder
+// live in a folder only this user can reach: <cache>/easypdf-office (XDG_CACHE_HOME or ~/.cache;
+// <temp>/easypdf-office-<uid> without a home) on Linux/macOS, the per-user temp folder on Windows.
+// An existing folder must be a real folder (not a link) of this user with no access for others.
+bool privateDir(const std::string& path, std::string* why) {
+#ifdef _WIN32
+  if (!CreateDirectoryW(W(path).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+    *why = "cannot create the folder " + path + " (error " + std::to_string(GetLastError()) + ")";
+    return false;
+  }
+  const DWORD a = GetFileAttributesW(W(path).c_str());
+  if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+#else
+  if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) {
+    *why = "cannot create the folder " + path + ": " + std::strerror(errno);
+    return false;
+  }
+  struct stat st;
+  if (lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) {
+#endif
+    *why = path + " is not a private folder of this user (a link, another owner or open to others); remove it "
+                  "and try again";
+    return false;
+  }
+  return true;
+}
+
+std::string officeWorkDir(std::string* why) {
+#ifdef _WIN32
+  const std::string root = tempDir() + "\\easypdf-office";
+#else
+  std::string base = getEnv("XDG_CACHE_HOME");
+  if (base.empty() || base[0] != '/') {
+    const std::string home = getEnv("HOME");
+    base = home.size() > 1 && home[0] == '/' ? home + "/.cache" : std::string();
+  }
+  if (!base.empty()) mkdir(base.c_str(), 0700);  // ~/.cache may not exist yet
+  const std::string root = base.empty() ? tempDir() + "/easypdf-office-" + std::to_string(geteuid())
+                                        : base + "/easypdf-office";
+#endif
+  return privateDir(root, why) ? root : std::string();
+}
+
 bool libreOfficeToPdf(const std::string& soffice, const std::string& in, const std::string& out,
                       const EpHost* host, std::string* why) {
-  const std::string tmp = tempDir();
-  const std::string profile = tmp + "/easypdf-office-profile";  // reused: later runs start faster
-  const std::string outDir = tmp + "/easypdf-office-" + std::to_string(
+  const std::string root = officeWorkDir(why);
+  if (root.empty()) return false;
+  const std::string profile = root + "/profile";  // reused: later runs start faster
+  std::string outDir;  // one per job, so two conversions never share it
 #ifdef _WIN32
-                                                           GetCurrentProcessId()
+  for (unsigned n = 0; n < 100 && outDir.empty(); ++n) {
+    const std::string d = root + "\\job-" + std::to_string(GetCurrentProcessId()) + "-" +
+                          std::to_string((GetTickCount() + n) & 0xFFFF);
+    if (CreateDirectoryW(W(d).c_str(), nullptr)) outDir = d;
+  }
+  if (outDir.empty()) {
+    *why = "cannot create a folder in " + root + " (error " + std::to_string(GetLastError()) + ")";
+    return false;
+  }
 #else
-                                                           getpid()
-#endif
-                                                       );
-#ifdef _WIN32
-  CreateDirectoryW(W(outDir).c_str(), nullptr);
-#else
-  mkdir(outDir.c_str(), 0700);
+  std::string tmpl = root + "/job-XXXXXX";
+  if (!mkdtemp(&tmpl[0])) {
+    *why = "cannot create a folder in " + root + ": " + std::strerror(errno);
+    return false;
+  }
+  outDir = tmpl;
 #endif
   const std::string produced = outDir + "/" + baseStem(in) + ".pdf";
   removeFile(produced);

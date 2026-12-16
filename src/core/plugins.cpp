@@ -94,6 +94,29 @@ std::map<std::string, std::unique_ptr<Loaded>>& registry() {
   static std::map<std::string, std::unique_ptr<Loaded>> r;
   return r;
 }
+#ifdef _WIN32
+void unload(HMODULE h) { FreeLibrary(h); }
+#else
+void unload(void* h) { dlclose(h); }
+#endif
+
+// Relative EASYPDF_PLUGIN_PATH entries are taken from the current folder, made absolute once:
+// Windows' LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR only accepts a fully qualified path.
+std::string absolutePath(const std::string& p) {
+#ifdef _WIN32
+  wchar_t buf[32768];
+  DWORD n = GetFullPathNameW(widen(p).c_str(), 32768, buf, nullptr);
+  if (n == 0 || n >= 32768) return {};
+  std::string s = narrow(buf);
+  for (char& c : s)
+    if (c == '\\') c = '/';
+  return s;
+#else
+  if (p[0] == '/') return p;
+  char buf[4096];
+  return getcwd(buf, sizeof buf) ? std::string(buf) + "/" + p : std::string();
+#endif
+}
 
 }  // namespace
 
@@ -130,7 +153,10 @@ std::vector<std::string> pluginSearchDirs() {
     while (start <= s.size()) {
       size_t end = s.find(kSep, start);
       if (end == std::string::npos) end = s.size();
-      if (end > start) dirs.push_back(s.substr(start, end - start));
+      if (end > start) {
+        const std::string d = absolutePath(s.substr(start, end - start));
+        if (!d.empty()) dirs.push_back(d);
+      }
       start = end + 1;
     }
   }
@@ -162,11 +188,43 @@ bool pluginAvailable(const std::string& id) {
   return false;
 }
 
+PluginPackage pluginPackage(const std::string& id) {
+#if defined(_WIN32)
+  const char* platform = "windows-x64.zip";
+#elif defined(__APPLE__)
+  const char* platform = "mac.zip";
+#elif defined(__aarch64__)
+  const char* platform = "linux-aarch64.tar.xz";
+#else
+  const char* platform = "linux-x86_64.tar.xz";
+#endif
+  PluginPackage p;
+  p.archive = std::string("EasyPdfEditor-") + EASYPDF_VERSION + "-plugin-" + id + "-" + platform;
+  p.into = executableDir();
+  p.adds = "plugins/" + id;
+#if !defined(_WIN32) && !defined(__APPLE__)
+  // The Linux bundle keeps the program in bin/; its plugin archives hold bin/plugins/<id>.
+  const size_t slash = p.into.find_last_of('/');
+  if (slash != std::string::npos && slash > 0 && p.into.compare(slash, std::string::npos, "/bin") == 0) {
+    p.into.erase(slash);
+    p.adds = "bin/" + p.adds;
+  }
+#elif defined(_WIN32)
+  for (char& c : p.into)
+    if (c == '/') c = '\\';
+  for (char& c : p.adds)
+    if (c == '/') c = '\\';
+#endif
+  return p;
+}
+
 const EpPlugin* loadPlugin(const std::string& id, std::string* error) {
   auto& reg = registry();
   auto it = reg.find(id);
   if (it != reg.end()) return it->second->plugin;
-  std::string lastError = "plugin \"" + id + "\" is not installed";
+  const PluginPackage pkg = pluginPackage(id);
+  std::string lastError = "plugin \"" + id + "\" is not installed: unpack " + pkg.archive +
+                          " into the program folder (it adds " + pkg.adds + ")";
   for (const std::string& dir : pluginSearchDirs()) {
     const std::string lib = libraryPath(dir, id);
     if (!fileExists(lib)) continue;
@@ -194,6 +252,7 @@ const EpPlugin* loadPlugin(const std::string& id, std::string* error) {
 #endif
     if (!entry) {
       lastError = lib + " is not an EasyPdf plugin";
+      unload(h);
       continue;
     }
     l->host.abi = EP_ABI_VERSION;
@@ -202,6 +261,10 @@ const EpPlugin* loadPlugin(const std::string& id, std::string* error) {
     const EpPlugin* p = entry(&l->host);
     if (!p || p->abi != EP_ABI_VERSION) {
       lastError = lib + " was built for another plugin version";
+      // The plugin may have kept &l->host: the block is never freed (a few bytes per failed
+      // load), so it stays valid even if the system keeps the library mapped.
+      unload(h);
+      l.release();
       continue;
     }
     l->plugin = p;

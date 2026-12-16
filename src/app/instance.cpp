@@ -6,6 +6,8 @@
 
 #if defined(Q_OS_WIN)
 #include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <QFileOpenEvent>
 #elif defined(Q_OS_LINUX)
 #include <QSocketNotifier>
 #include <poll.h>
@@ -58,6 +60,16 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                                               int(cd->cbData / sizeof(wchar_t)))));
   return TRUE;
 }
+#elif defined(Q_OS_MACOS)
+// macOS starts the app once and hands it files (Finder, Dock, "open") as QFileOpenEvent.
+struct FileOpenFilter : QObject {
+  using QObject::QObject;
+  bool eventFilter(QObject* o, QEvent* e) override {
+    if (e->type() != QEvent::FileOpen) return QObject::eventFilter(o, e);
+    deliver(acceptPaths(static_cast<QFileOpenEvent*>(e)->file()));
+    return true;
+  }
+};
 #elif defined(Q_OS_LINUX)
 socklen_t address(const QString& key, sockaddr_un* a) {
   // Abstract namespace (leading NUL): no file, gone with the process.
@@ -106,13 +118,21 @@ bool listenOn(const sockaddr_un& a, socklen_t len) {
   return true;
 }
 
-// 1 = taken, 0 = an instance listens but did not answer, -1 = nobody listens.
+// 1 = taken, 0 = an instance listens but did not answer, -1 = nobody listens,
+// -2 = another user holds the name.
 int sendTo(const sockaddr_un& a, socklen_t len, const QByteArray& data) {
   const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return 0;
   if (connect(fd, reinterpret_cast<const sockaddr*>(&a), len) != 0) {
     close(fd);
     return -1;
+  }
+  // Any local user may bind an abstract name, so check who listens before sending a path.
+  ucred cr{};
+  socklen_t cl = sizeof cr;
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) != 0 || cr.uid != getuid()) {
+    close(fd);
+    return -2;
   }
   bool ok = true;
   for (qsizetype off = 0; ok && off < data.size();) {
@@ -173,9 +193,17 @@ bool forwardOrListen(const QStringList& files, const QString& key) {
   for (int attempt = 0; attempt < 2; ++attempt) {
     const int r = sendTo(a, len, data);
     if (r >= 0) return r == 1;
+    if (r == -2) return false;  // not ours: this launch opens its files itself
     if (attempt == 0 && listenOn(a, len)) return false;  // nobody listens: we are the first
     usleep(100000);  // another instance is just starting to listen
   }
+  return false;
+#elif defined(Q_OS_MACOS)
+  Q_UNUSED(files);
+  Q_UNUSED(key);
+  static bool installed = false;  // untested: no Mac to run it on
+  if (!installed) qApp->installEventFilter(new FileOpenFilter(qApp));
+  installed = true;
   return false;
 #else
   Q_UNUSED(files);

@@ -6,7 +6,6 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -20,7 +19,6 @@
 
 #include "dialogs.h"
 #include "easypdf/ocr.h"
-#include "easypdf/plugins.h"
 
 using namespace easypdf;
 
@@ -101,12 +99,9 @@ bool withProgress(QWidget* parent, const QString& title, OcrOptions* o, const st
 
 bool ocrPluginCheck(QWidget* parent) {
   if (ocrAvailable()) return true;
-  if (parent) {
-    QString dir = QDir::toNativeSeparators(QString::fromStdString(executableDir()) + "/plugins");
+  if (parent)
     QMessageBox::information(parent, Ocr::tr("OCR"),
-        Ocr::tr("The OCR plugin is not installed. To add it, copy the \"ocr\" folder from the plugins "
-           "folder of the EasyPdf Editor download into %1 and try again.").arg(dir));
-  }
+                             pluginMissingText(Ocr::tr("The OCR plugin is not installed."), "ocr"));
   return false;
 }
 
