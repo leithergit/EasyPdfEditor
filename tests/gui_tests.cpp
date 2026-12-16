@@ -801,6 +801,28 @@ TEST(gui_tabs_memory_five_docs) {
   CHECK(hidden <= 2 * 4);           // the others about a screenful each
 }
 
+// The plugin features are in the menus, need an open document (except converting to PDF), and
+// none of them loads a plugin until it is used.
+TEST(gui_plugin_menu_actions) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "pl_a");
+  MainWindow w;
+  const char* docOnly[] = {"Sign &Digitally...", "Show Si&gnatures...", "Recognise Te&xt (OCR)...",
+                           "Show Recognised Text (OC&R)...", "Export to O&ffice (Word, Excel, PowerPoint)...",
+                           "Export XFA &Data...", "Import XFA D&ata...", "&Lay Out XFA Form..."};
+  for (const char* t : docOnly) {
+    QAction* x = findAction(w, t);
+    CHECK(x && !x->isEnabled());
+  }
+  QAction* conv = findAction(w, "Con&vert Office File to PDF...");
+  CHECK(conv && conv->isEnabled());
+  w.openFiles({a});
+  for (const char* t : docOnly) {
+    QAction* x = findAction(w, t);
+    CHECK(x && x->isEnabled());
+  }
+}
+
 TEST(gui_xfa_notice) {
   auto plain = makeTextDoc(1);
   CHECK(xfaNotice(*plain).isEmpty());

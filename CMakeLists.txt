@@ -130,7 +130,7 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # paths, so build them for size; rendering, the page view and the core keep
 # the release optimisation level.
 if(NOT MSVC)
-  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
+  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/pluginactions.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/app/instance.cpp
     src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/core/ocr.cpp
@@ -158,7 +158,7 @@ if(EASYPDF_BUILD_GUI)
   qt_standard_project_setup()
   qt_add_executable(easypdf
     src/app/main.cpp
-    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
+    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
     src/app/signdialogs.cpp src/app/signdialogs.h
     src/app/convertdialogs.cpp src/app/convertdialogs.h
     src/app/pageview.cpp src/app/pageview.h
@@ -334,8 +334,8 @@ if(EASYPDF_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(gui_tests tests/gui_tests.cpp src/app/convertdialogs.cpp src/app/convertdialogs.h
       src/app/pageview.cpp src/app/pageview.h src/app/sidebar.cpp src/app/sidebar.h
-      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
-      src/app/instance.cpp src/app/instance.h
+      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
+      src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp src/app/instance.h
       src/app/icons.cpp src/app/icons.h
       src/app/theme.cpp src/app/theme.h)
     set_target_properties(gui_tests PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF)

@@ -1456,6 +1456,40 @@ TEST(xfa_data_path_and_datasets) {
   CHECK(!importXfaData(in, "", deep, &out, nullptr, &err));
 }
 
+// Two text objects added with the same TrueType file get two different subsets. Each must
+// keep its own glyphs after save and reload (they used to share one font name, and the
+// second line drew with the first subset's glyphs).
+TEST(add_text_same_font_twice) {
+  const std::string font = cjkFont();
+  if (font.empty()) return;
+  auto d = Document::createNew();
+  CHECK(d->insertBlankPage(0, 612, 792));
+  CHECK(d->addText(0, {72, 700}, "Hello World", 24, {0, 0, 0, 255}, font));
+  CHECK(d->addText(0, {72, 600}, "Alice 123", 24, {0, 0, 0, 255}, font));
+  auto r = Document::openMemory(d->saveToMemory());
+  CHECK(r);
+  if (!r) return;
+  const std::string text = r->pageText(0);
+  CHECK(has(text, "Hello World"));
+  CHECK(has(text, "Alice 123"));
+  // The second line is drawn: dark pixels where it sits (page y 600 -> image row 192 at 1x).
+  Image img = r->renderPage(0, 1.f);
+  int dark = 0;
+  for (int y = 170; y < 200; ++y)
+    for (int x = 72; x < 260; ++x) dark += pixel(img, x, y).r < 128;
+  CHECK(dark > 150);
+  // Glyph shapes match a fresh single-line document with the same text.
+  auto one = Document::createNew();
+  CHECK(one->insertBlankPage(0, 612, 792));
+  CHECK(one->addText(0, {72, 600}, "Alice 123", 24, {0, 0, 0, 255}, font));
+  auto ro = Document::openMemory(one->saveToMemory());
+  Image ref = ro->renderPage(0, 1.f);
+  int diff = 0;
+  for (int y = 170; y < 200; ++y)
+    for (int x = 72; x < 260; ++x) diff += (pixel(img, x, y).r < 128) != (pixel(ref, x, y).r < 128);
+  CHECK(diff < 20);
+}
+
 int main() {
   initLibrary();
   return runAllTests();

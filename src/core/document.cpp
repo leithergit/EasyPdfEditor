@@ -22,6 +22,7 @@
 #include <set>
 
 #ifdef EASYPDF_WITH_HARFBUZZ
+#include <hb-ot.h>
 #include <hb-subset.h>
 #include <hb.h>
 #endif
@@ -967,6 +968,62 @@ int Document::pageObjectCount(int index) {
   return p ? FPDFPage_CountObjects(p) : 0;
 }
 
+#ifdef EASYPDF_WITH_HARFBUZZ
+// A subset keeps the font's PostScript name, and PDFium names the embedded font after it, so
+// two subsets of one font in a file would share a name and draw with each other's glyphs.
+// Returns a copy of `sub` whose name table says "ABCDEF+<name>", the tag taken from a hash of
+// the subset (same glyphs, same name; other glyphs, another name), as PDF subsets are named.
+static hb_face_t* renameSubset(hb_face_t* orig, hb_face_t* sub) {  // sub: kept by the caller
+  hb_blob_t* all = hb_face_reference_blob(sub);
+  unsigned n = 0;
+  const char* p = hb_blob_get_data(all, &n);
+  uint64_t h = 1469598103934665603ull;  // FNV-1a
+  for (unsigned i = 0; i < n; ++i) h = (h ^ uint8_t(p[i])) * 1099511628211ull;
+  hb_face_t* parsed = hb_face_create(all, 0);  // a subset face lists no tables; its bytes do
+  hb_blob_destroy(all);
+  std::string ps(6, 'A');
+  for (char& c : ps) c = char('A' + h % 26), h /= 26;
+  ps += '+';
+  char buf[64];
+  unsigned len = sizeof buf;
+  if (hb_ot_name_get_utf8(orig, HB_OT_NAME_ID_POSTSCRIPT_NAME, HB_LANGUAGE_INVALID, &len, buf) && len)
+    for (unsigned i = 0; i < len; ++i)
+      ps += (buf[i] > ' ' && buf[i] < 127 && !std::strchr("[](){}<>/%", buf[i])) ? buf[i] : '-';
+  else
+    ps += "Font";
+  // name table, format 0: family (1), subfamily (2), full name (4) and PostScript name (6),
+  // Windows Unicode BMP en-US, strings in UTF-16BE.
+  const std::string regular = "Regular";
+  const std::string* str[] = {&ps, &regular, &ps, &ps};
+  const unsigned ids[] = {1, 2, 4, 6};
+  std::string t;
+  auto u16 = [&t](unsigned v) { t += char(v >> 8), t += char(v & 0xFF); };
+  u16(0), u16(4), u16(6 + 12 * 4);
+  unsigned off = 0;
+  for (int i = 0; i < 4; ++i) {
+    u16(3), u16(1), u16(0x409), u16(ids[i]), u16(unsigned(str[i]->size() * 2)), u16(off);
+    off += unsigned(str[i]->size() * 2);
+  }
+  for (const std::string* x : str)
+    for (char c : *x) u16(uint8_t(c));
+  hb_face_t* b = hb_face_builder_create();
+  hb_tag_t tags[64];
+  unsigned count = 64;
+  hb_face_get_table_tags(parsed, 0, &count, tags);
+  for (unsigned i = 0; i < count; ++i) {
+    if (tags[i] == HB_TAG('n', 'a', 'm', 'e')) continue;
+    hb_blob_t* tb = hb_face_reference_table(parsed, tags[i]);
+    hb_face_builder_add_table(b, tags[i], tb);
+    hb_blob_destroy(tb);
+  }
+  hb_blob_t* nb = hb_blob_create(t.data(), unsigned(t.size()), HB_MEMORY_MODE_DUPLICATE, nullptr, nullptr);
+  hb_face_builder_add_table(b, HB_TAG('n', 'a', 'm', 'e'), nb);
+  hb_blob_destroy(nb);
+  hb_face_destroy(parsed);
+  return b;
+}
+#endif
+
 // Reduce a TrueType font (or the first face of a .ttc collection) to the glyphs
 // needed for `text`. Without this a single CJK label would embed a 5-20 MB font.
 static bool prepareFont(std::vector<uint8_t>* data, const std::u16string& text,
@@ -1011,14 +1068,19 @@ static bool prepareFont(std::vector<uint8_t>* data, const std::u16string& text,
     hb_set_add(drop, t);
   hb_face_t* sub = hb_subset_or_fail(face, in);
   hb_subset_input_destroy(in);
+  if (!sub) {
+    hb_face_destroy(face);
+    return true;  // fall back to embedding the whole font
+  }
+  hb_face_t* named = renameSubset(face, sub);
   hb_face_destroy(face);
-  if (!sub) return true;  // fall back to embedding the whole font
-  hb_blob_t* out = hb_face_reference_blob(sub);
+  hb_face_destroy(sub);
+  hb_blob_t* out = hb_face_reference_blob(named);
   unsigned len = 0;
   const char* bytes = hb_blob_get_data(out, &len);
   if (len > 0) data->assign(bytes, bytes + len);
   hb_blob_destroy(out);
-  hb_face_destroy(sub);
+  hb_face_destroy(named);
   return true;
 #else
   (void)data;

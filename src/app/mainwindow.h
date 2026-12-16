@@ -121,6 +121,17 @@ class MainWindow : public QMainWindow {
   void searchRedact();
   void compareDoc();
   void exportXfdf();
+  // Optional plugins (pluginactions.cpp).
+  bool ensureSaved(const QString& title);
+  void signDigitally();
+  void showSignatures();
+  void recognizeText();
+  void recognizedText();
+  void convertToPdf();
+  void exportOffice();
+  void xfaExportData();
+  void xfaImportData();
+  void xfaLayout();
   void importXfdf();
   void resetForm();
   void chooseFormField();

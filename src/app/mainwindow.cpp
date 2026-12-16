@@ -12,6 +12,7 @@
 #include <QDoubleSpinBox>
 #include <QDir>
 #include <QDragEnterEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -32,7 +33,9 @@
 #include <QPrinter>
 #include <QVBoxLayout>
 
+#include "convertdialogs.h"
 #include "dialogs.h"
+#include "easypdf/xfa.h"
 #include "icons.h"
 #include "theme.h"
 
@@ -253,6 +256,7 @@ void MainWindow::buildUi() {
   };
   act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
   act(file, tr("New from &Images..."), &MainWindow::createFromImages, {}, {}, false);
+  act(file, tr("Con&vert Office File to PDF..."), &MainWindow::convertToPdf, {}, {}, false);
   act(file, tr("&Close"), [this] { closeTab(currentIndex()); }, QKeySequence::Close);
   file->addSeparator();
   act(file, tr("&Save"), &MainWindow::save, QKeySequence::Save, "save");
@@ -263,6 +267,7 @@ void MainWindow::buildUi() {
   act(file, tr("&Remove Password..."), &MainWindow::removePassword, {}, "unlock");
   file->addSeparator();
   act(file, tr("&Export Pages..."), &MainWindow::exportPages, {}, "export");
+  act(file, tr("Export to O&ffice (Word, Excel, PowerPoint)..."), &MainWindow::exportOffice);
   act(file, tr("Propert&ies..."), &MainWindow::properties, QKeySequence(tr("Ctrl+D")), "info");
   act(file, tr("&Print..."), &MainWindow::print, QKeySequence::Print, "print");
   file->addSeparator();
@@ -437,6 +442,12 @@ void MainWindow::buildUi() {
   act(docMenu, tr("Auto &Bookmarks from Headings"), &MainWindow::autoBookmarks, {}, "bookmark-auto");
   act(docMenu, tr("Page &Labels..."), &MainWindow::pageLabels);
   docMenu->addSeparator();
+  act(docMenu, tr("Recognise Te&xt (OCR)..."), &MainWindow::recognizeText);
+  act(docMenu, tr("Show Recognised Text (OC&R)..."), &MainWindow::recognizedText);
+  docMenu->addSeparator();
+  act(docMenu, tr("Sign &Digitally..."), &MainWindow::signDigitally, {}, "sign");
+  act(docMenu, tr("Show Si&gnatures..."), &MainWindow::showSignatures);
+  docMenu->addSeparator();
   act(docMenu, tr("Apply &Redactions..."), &MainWindow::applyRedactions, {}, "redact");
   act(docMenu, tr("&Search && Redact..."), &MainWindow::searchRedact, {}, "find-replace");
   act(docMenu, tr("Remove &Hidden Information..."), &MainWindow::sanitizeDoc, {}, "sanitize");
@@ -447,6 +458,10 @@ void MainWindow::buildUi() {
   act(forms, tr("&Export Data (XFDF)..."), &MainWindow::exportXfdf);
   act(forms, tr("&Import Data (XFDF)..."), &MainWindow::importXfdf);
   act(forms, tr("&Reset Form"), &MainWindow::resetForm);
+  forms->addSeparator();
+  act(forms, tr("Export XFA &Data..."), &MainWindow::xfaExportData);
+  act(forms, tr("Import XFA D&ata..."), &MainWindow::xfaImportData);
+  act(forms, tr("&Lay Out XFA Form..."), &MainWindow::xfaLayout);
   act(docMenu, tr("&Flatten Annotations and Forms"), &MainWindow::flatten);
   docMenu->addSeparator();
   act(docMenu, tr("&Compare with Another PDF..."), &MainWindow::compareDoc, {}, "compare");
@@ -769,7 +784,9 @@ bool MainWindow::openFile(const QString& path) {
   addTab(std::move(d), path);
   view_->setZoom(1, PageView::FitMode::Width);
   QSettings().setValue("lastDir", QFileInfo(path).absolutePath());
-  statusBar()->showMessage(tr("Opened %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(cur_->doc->pageCount()), 4000);
+  const QString xfa = xfaNotice(*cur_->doc);  // cheap: one PDFium call, no XFA parsing
+  if (!xfa.isEmpty()) statusBar()->showMessage(xfa, 15000);
+  else statusBar()->showMessage(tr("Opened %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(cur_->doc->pageCount()), 4000);
   return true;
 }
 
@@ -907,7 +924,19 @@ bool MainWindow::save() {
   if (!cur_) return false;
   if (cur_->path.isEmpty()) return saveAs();
   std::string err;
-  if (!cur_->doc->save(cur_->path.toStdString(), false, &err)) {
+  bool ok;
+  if (xfaKind(*cur_->doc) == XfaKind::Static) {
+    // A static XFA form: copy the filled field values into its XFA data too, so Adobe Reader
+    // (which shows the XFA data) agrees with what was filled in here.
+    Bytes out, in = cur_->doc->saveToMemory();
+    if (!syncXfaData(in, cur_->doc->password(), &out)) out = std::move(in);  // keep the plain save
+    QFile f(cur_->path);
+    ok = f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) == qint64(out.size());
+    if (!ok) err = tr("Cannot write %1").arg(cur_->path).toStdString();
+  } else {
+    ok = cur_->doc->save(cur_->path.toStdString(), false, &err);
+  }
+  if (!ok) {
     QMessageBox::critical(this, tr("Save"), QString::fromStdString(err));
     return false;
   }

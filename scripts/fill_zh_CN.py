@@ -10,6 +10,18 @@ import re
 import sys
 
 ZH = {
+ 'Con&vert Office File to PDF...': '将 Office 文件转为 PDF(&V)...',
+ 'Export to O&ffice (Word, Excel, PowerPoint)...': '导出为 Office（Word、Excel、PowerPoint）(&F)...',
+ 'Recognise Te&xt (OCR)...': '识别文字 (OCR)(&X)...',
+ 'Show Recognised Text (OC&R)...': '查看识别出的文字 (OCR)(&R)...',
+ 'Sign &Digitally...': '数字签名(&D)...',
+ 'Show Si&gnatures...': '查看签名(&G)...',
+ 'Export XFA &Data...': '导出 XFA 数据(&D)...',
+ 'Import XFA D&ata...': '导入 XFA 数据(&A)...',
+ '&Lay Out XFA Form...': '排版 XFA 表单(&L)...',
+ '%1 works on the saved file. Save %2 first?': '“%1”需要使用已保存的文件。先保存 %2 吗？',
+ 'Export to Office': '导出为 Office',
+ 'Import XFA Data': '导入 XFA 数据',
  'Main': '主工具栏', 'Tools': '工具', '&File': '文件(&F)', '&Open...': '打开(&O)...',
  'New from &Images...': '从图片新建(&I)...', '&Save': '保存(&S)', 'Save &As...': '另存为(&A)...',
  'Save &Optimized Copy...': '压缩另存为(&O)...', '&Protect with Password...': '加密(&P)...',
