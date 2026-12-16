@@ -55,7 +55,7 @@ done | sort -u | while read -r d; do
     case "${d,,}" in
       kernel32.dll|user32.dll|gdi32.dll|advapi32.dll|shell32.dll|ole32.dll|oleaut32.dll|\
       comdlg32.dll|comctl32.dll|winspool.drv|ws2_32.dll|uxtheme.dll|dwmapi.dll|imm32.dll|\
-      winmm.dll|version.dll|netapi32.dll|userenv.dll|mpr.dll|msvcrt.dll|shlwapi.dll|\
+      winmm.dll|version.dll|mscms.dll|netapi32.dll|userenv.dll|mpr.dll|msvcrt.dll|shlwapi.dll|\
       d3d11.dll|d3d12.dll|dxgi.dll|d2d1.dll|dwrite.dll|setupapi.dll|wtsapi32.dll|\
       authz.dll|crypt32.dll|bcrypt.dll|secur32.dll|iphlpapi.dll|dnsapi.dll|\
       api-ms-win-*|shcore.dll|ntdll.dll|rpcrt4.dll|cfgmgr32.dll|propsys.dll|\

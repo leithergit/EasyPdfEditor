@@ -1,5 +1,6 @@
 // Shared test helpers: a tiny CHECK/TEST framework and PDFs built in code.
 #pragma once
+#include <cstdlib>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -87,14 +88,19 @@ static std::unique_ptr<Document> makeFormDoc() {
 }
 
 
+// EASYPDF_TEST_FILTER=substr runs only the tests whose name contains substr.
 static int runAllTests() {
+  const char* filter = std::getenv("EASYPDF_TEST_FILTER");
+  size_t ran = 0;
   for (auto& [name, fn] : registry()) {
+    if (filter && *filter && std::string(name).find(filter) == std::string::npos) continue;
+    ++ran;
     int before = g_failures;
-    std::cout << "[ RUN  ] " << name << "\n";
+    std::cout << "[ RUN  ] " << name << std::endl;
     fn();
-    std::cout << (g_failures == before ? "[  OK  ] " : "[ FAIL ] ") << name << "\n";
+    std::cout << (g_failures == before ? "[  OK  ] " : "[ FAIL ] ") << name << std::endl;
   }
-  std::cout << "\n" << g_checks << " checks, " << g_failures << " failures, " << registry().size()
-            << " tests\n";
+  std::cout << "\n" << g_checks << " checks, " << g_failures << " failures, " << ran
+            << " tests" << std::endl;
   return g_failures == 0 ? 0 : 1;
 }

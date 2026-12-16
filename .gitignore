@@ -3,3 +3,4 @@ third_party/pdfium/
 dist/
 *.easypdf-tmp
 .DS_Store
+third_party/pdfium-win/

@@ -5,7 +5,7 @@
 | 组件 | 用途 | 许可证 |
 |---|---|---|
 | PDFium（预编译包，来自 bblanchon/pdfium-binaries） | 渲染、文字、批注、表单、页面操作 | BSD-3 / Apache-2.0 |
-| Qt 6.4 及以上：Widgets、PrintSupport（LinguistTools 只在构建时用） | 图形界面、打印 | LGPL-3.0，必须动态链接 |
+| Qt 6：Widgets、PrintSupport（LinguistTools 只在构建时用）。当前用 Qt 6.12.1 构建和测试，6.4 以上都能编译 | 图形界面、打印 | LGPL-3.0，必须动态链接 |
 | qpdf 11 | AES-256 加密/解密、压缩、线性化 | Apache-2.0 |
 | HarfBuzz（hb-subset） | 中文字体子集化，嵌入后的文件只有几十 KB | MIT |
 | stb_image / stb_image_write（已放在 third_party/stb） | 图片解码 | 公有领域 |
@@ -18,19 +18,42 @@ CMake 选项：`-DEASYPDF_BUILD_GUI=OFF` 只编译核心库和命令行；`-DEAS
 sudo apt install build-essential cmake ninja-build pkg-config \
      qt6-base-dev qt6-tools-dev qt6-l10n-tools libqpdf-dev libharfbuzz-dev
 scripts/fetch-pdfium.sh                 # 下载 PDFium 到 third_party/pdfium
-cmake -S . -B build -G Ninja
+cmake -S . -B build -G Ninja            # 用其他 Qt 时加 -DCMAKE_PREFIX_PATH=<Qt 安装目录>
 cmake --build build
 (cd build && ctest)                     # 核心测试 + 图形界面交互测试（无需显示器）
 ./build/EasyPdfEditor                   # 启动；--lang zh_CN 或 --lang en 可强制界面语言
 scripts/package-linux.sh                # 生成 dist/EasyPdfEditor-<版本>-linux-x86_64.tar.xz
 ```
 
-`package-linux.sh` 默认会把 Qt、ICU、qpdf、HarfBuzz 一起打进包里，解压后运行 `./easypdf`。如果目标机器已经装了 Qt 6（例如做成发行版的软件包），用 `BUNDLE_QT=0 scripts/package-linux.sh`，只带程序本身和 PDFium。
+Ubuntu 24.04 自带的是 Qt 6.4.2，用它可以直接编译，测试全部通过。发布用的包改用 Qt 6.12.1：Qt 官方下载站在这台构建机上连不上，所以从 GitHub 上的 Qt 源码编译（qtbase 加 qttools 里的翻译工具，配置时加 `-no-icu`），再用 `-DCMAKE_PREFIX_PATH=<Qt 6.12.1 目录>` 编译本程序。
 
-## Windows 10/11 x64（脚本已写好，还没有在 Windows 上实测）
+`package-linux.sh` 会用编译时选中的那套 Qt，把 Qt、qpdf、HarfBuzz 一起打进包里，解压后运行 `./easypdf`。如果那套 Qt 没有带 Qt 自身的中文翻译，用 `QTBASE_QM=<qtbase_zh_CN.qm 路径>` 指定。如果目标机器已经装了 Qt 6（例如做成发行版的软件包），用 `BUNDLE_QT=0 scripts/package-linux.sh`，只带程序本身和 PDFium。
+
+## Windows x64：在 Linux 上交叉编译（已实测编译和打包，在 Wine 里测试）
+
+现在发布的 Windows 包就是这样做出来的：在 Ubuntu 24.04 上用 mingw-w64 交叉编译，Qt 6.12.1 和其他依赖都从源码编译。
+
+```bash
+sudo apt install mingw-w64 cmake ninja-build python3 zip git \
+     libxcb1-dev libxkbcommon-x11-dev libfontconfig-dev libcups2-dev   # 编译 Linux 端的 Qt 工具要用
+PDFIUM_DEST=third_party/pdfium-win scripts/fetch-pdfium.sh win-x64
+scripts/cross-build-windows.sh          # 结果：dist/EasyPdfEditor-<版本>-windows-x64.zip
+```
+
+脚本依次做这几件事（工作目录默认 `~/easypdf-win`，可用 `WORK=` 改）：
+
+1. 用 mingw 编译 zlib、libjpeg-turbo、HarfBuzz、qpdf 的静态库，静态链接进程序，所以不会多出 DLL。
+2. 编译 Linux 端的 Qt 6.12.1（只用它的 moc、rcc、lrelease 等工具），再交叉编译 Windows 端的 Qt 6.12.1（只要 Core、Gui、Widgets、PrintSupport）。Ubuntu 24.04 的 mingw-w64 头文件版本较旧，脚本会先打 `scripts/patches/` 里的一个一行补丁。
+3. 编译 EasyPdf Editor，再用 `scripts/package-windows-mingw.sh` 把程序、Qt DLL、平台插件、样式插件、GCC 运行库、PDFium、Qt 中文翻译放进一个目录并压成 zip。脚本会检查每个 exe 和 DLL 依赖的 DLL 要么在包里，要么是 Windows 自带的。
+
+已经编好依赖或 Qt 时，可以用 `SKIP_DEPS=1`、`SKIP_QT=1` 跳过对应步骤。编 Qt 在 4 核机器上大约要一小时。
+
+Wine 测试说明（2026-12-16，Wine 9.0）：Windows 版的 17 项核心测试全部通过（包括中文文件名的读写）；命令行工具在 Wine 里能正常加水印、加密、渲染中文文件名的文件；打包后的图形界面程序能启动、打开 PDF、显示中文界面（用的是 Qt 的 offscreen 平台插件截图，见 docs/screenshot-windows-wine-zh_CN.png）。6 项界面交互测试里有 5 项通过；弹出对话框的那一项在 Wine 里卡住，最小的 Qt 示例程序在 Wine 里也同样关不掉对话框，所以是 Wine 的问题，不是本程序的问题。Qt 6.12 的 Windows 平台插件在 Wine 9.0 里起不来（Wine 没有实现它要用的一个颜色管理函数 WcsCreateIccProfile），真正的 Windows 10/11 都有这个函数。**这个 Windows 包还没有在真正的 Windows 电脑上运行过**，第一次在 Windows 上试的时候请留意启动和对话框。
+
+## Windows 10/11 x64：在 Windows 上用 Visual Studio 编译（脚本已写好，还没有实测）
 
 1. 安装 Visual Studio 2022（勾选“使用 C++ 的桌面开发”）、CMake、Ninja。
-2. 用 Qt 在线安装器装 Qt 6.5 或更新版本的 “MSVC 2019/2022 64-bit”，记下路径，例如 `C:\Qt\6.8.0\msvc2022_64`。
+2. 用 Qt 在线安装器装 Qt 6.12.1 的 “MSVC 2022 64-bit”（6.5 以上也可以），记下路径，例如 `C:\Qt\6.12.1\msvc2022_64`。
 3. 用 vcpkg 装 qpdf 和 HarfBuzz。建议用静态三元组，这样不会多出一堆 DLL：
    ```bat
    git clone https://github.com/microsoft/vcpkg C:\vcpkg && C:\vcpkg\bootstrap-vcpkg.bat
@@ -40,12 +63,12 @@ scripts/package-linux.sh                # 生成 dist/EasyPdfEditor-<版本>-lin
    ```bat
    powershell -ExecutionPolicy Bypass -File scripts\fetch-pdfium.ps1
    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-         -DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64 ^
+         -DCMAKE_PREFIX_PATH=C:\Qt\6.12.1\msvc2022_64 ^
          -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake ^
          -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
    cmake --build build
    cd build && ctest && cd ..
-   set PATH=C:\Qt\6.8.0\msvc2022_64\bin;%PATH%
+   set PATH=C:\Qt\6.12.1\msvc2022_64\bin;%PATH%
    powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
    ```
 5. 结果在 `dist\EasyPdfEditor-<版本>-win-x64\bin\EasyPdfEditor.exe`，还有一个同名 zip。要做成安装程序，可以用 Inno Setup 或 NSIS 把这个目录打包；安装包大约是 zip 的大小。
@@ -67,26 +90,29 @@ scripts/package-macos.sh                # 生成 dist/mac/EasyPdfEditor.app 和 
 
 Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可以 `scripts/fetch-pdfium.sh mac-arm64`，包会更小。正式对外发布还需要用 Apple 开发者证书签名并做公证（notarization），脚本里只做了 macdeployqt 默认的临时签名。
 
-## 体积（2026-12-15 在 Linux x86-64 上实测）
+## 体积（2026-12-16 实测，Qt 6.12.1）
 
 | 内容 | 大小 |
 |---|---|
-| 图形界面程序 EasyPdfEditor（已 strip） | 0.68 MB |
-| 命令行工具 easypdf-cli（已 strip） | 0.43 MB |
-| PDFium 动态库（已 strip） | 6.8 MB |
-| 只含本程序 + PDFium 的包（系统已有 Qt 时）：解压后 / tar.xz | 7.9 MB / 3.0 MB |
-| 自带全部依赖的 Linux 包：解压后 / tar.xz | 78 MB / 23 MB |
+| Linux：图形界面程序 EasyPdfEditor + 命令行工具（已 strip） | 1.1 MB |
+| Linux：PDFium 动态库 | 6.8 MB |
+| Linux：只含本程序 + PDFium 的包（系统已有 Qt 时） | 约 8 MB，tar.xz 约 3 MB |
+| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 53 MB / 16 MB |
+| Windows x64：解压后 / zip | 53 MB / 22 MB |
 
-自带依赖的 Linux 包里，ICU 国际化库占了约 35 MB。这是 Ubuntu 编译 Qt 时选择依赖 ICU 造成的；Qt 官方给 Windows 和 macOS 的版本不需要随程序附带这份 ICU 数据。另外 qpdf 在 Ubuntu 上用 GnuTLS 做加密算法，又带进来约 7 MB。去掉这两项，同样的程序大约 36 MB。
+Windows 包里各部分的大小（已 strip）：Qt 的 4 个 DLL 共 30.4 MB（Core 11.5、Gui 11.1、Widgets 7.4、PrintSupport 0.5），pdfium.dll 7.8 MB，EasyPdfEditor.exe 5.3 MB，easypdf-cli.exe 5.0 MB（两个程序都静态链接了 qpdf 和 HarfBuzz，所以比 Linux 上大），GCC 运行库 2.4 MB，Windows 平台插件和样式插件 1.6 MB。不需要命令行工具的话可以删掉 easypdf-cli.exe，省 5 MB。
 
-Windows 和 macOS 还没有实际打包，下面是按各组件常见大小估算的：Windows x64 安装后约 30–35 MB，zip 或安装包约 12–15 MB；macOS 只支持 Apple 芯片时约 35–40 MB，通用版（Intel + Apple 芯片）大约翻倍。作为对比，Adobe Acrobat 和 Foxit PDF Editor 安装后通常是 1 GB 左右。
+和上一版相比，Linux 包从 78 MB（tar.xz 23 MB）降到 53 MB（tar.xz 16 MB），主要是因为自己编的 Qt 6.12.1 不依赖 ICU，少了约 35 MB。Linux 包里还有约 7 MB 是 Ubuntu 的 qpdf 用到的 GnuTLS。
+
+macOS 还没有实际打包，按各组件大小估算：只支持 Apple 芯片时约 35–40 MB，通用版（Intel + Apple 芯片）大约翻倍。作为对比，Adobe Acrobat 和 Foxit PDF Editor 安装后通常是 1 GB 左右。
 
 ## 更新界面翻译
 
 界面字符串改了以后：
 
 ```bash
-/usr/lib/qt6/bin/lupdate src/app -ts translations/easypdf_zh_CN.ts -no-obsolete
+# lupdate 在 Qt 目录的 bin 下；Ubuntu 自带的 Qt 是 /usr/lib/qt6/bin/lupdate
+lupdate src/app -ts translations/easypdf_zh_CN.ts -no-obsolete
 python3 scripts/fill_zh_CN.py           # 用脚本里的对照表填中文；新字符串先加到表里
 ```
 

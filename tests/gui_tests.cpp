@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QImage>
 #include <QInputDialog>
+#include <QPointer>
+#include <memory>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
@@ -48,9 +50,18 @@ struct Fixture {
 // Answers the next modal QInputDialogs with the given values, in order.
 void answerDialogs(QStringList answers) {
   auto* t = new QTimer;
-  QObject::connect(t, &QTimer::timeout, [t, answers]() mutable {
+  // The dialog last answered can still be the modal widget for a moment
+  // after accept() (seen under Wine), so never answer the same one twice.
+  auto last = std::make_shared<QPointer<QInputDialog>>();
+  QObject::connect(t, &QTimer::timeout, [t, answers, last]() mutable {
+    // activeModalWidget() is not always set (e.g. offscreen platform under
+    // Wine), so fall back to any visible input dialog.
     auto* d = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
-    if (!d) return;
+    if (!d)
+      for (QWidget* w : QApplication::topLevelWidgets())
+        if (auto* id = qobject_cast<QInputDialog*>(w); id && id->isVisible()) d = id;
+    if (!d || d == last->data()) return;
+    *last = d;
     QString a = answers.takeFirst();
     if (d->inputMode() == QInputDialog::IntInput)
       d->setIntValue(a.toInt());

@@ -12,11 +12,13 @@
 - **文档**：AES-256 加密、移除密码、压缩优化、图片转 PDF
 - **命令行**：`easypdf-cli` 可批量完成以上大多数操作（`easypdf-cli` 不带参数可看用法）
 
-技术栈：C++17 + PDFium（BSD/Apache）+ Qt 6 Widgets（LGPL，动态链接）+ qpdf（Apache）+ HarfBuzz（MIT），全部可用于商业产品。
+技术栈：C++17 + PDFium（BSD/Apache）+ Qt 6.12 Widgets（LGPL，动态链接）+ qpdf（Apache）+ HarfBuzz（MIT），全部可用于商业产品。
 
 - 功能规划与开发计划：[docs/PLAN.md](docs/PLAN.md)
 - 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
 - 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+下载包（在 dist/ 目录）：Linux x86-64 的 tar.xz 16 MB，Windows x64 的免安装 zip 22 MB（解压后都是 53 MB）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
 
 快速构建（Linux）：
 
@@ -24,3 +26,5 @@
 scripts/fetch-pdfium.sh && cmake -S . -B build -G Ninja && cmake --build build && (cd build && ctest)
 ./build/EasyPdfEditor
 ```
+
+Windows 版的交叉编译：`scripts/cross-build-windows.sh`，详见 docs/BUILD.md。
