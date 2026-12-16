@@ -60,20 +60,30 @@ if [ "$BUNDLE_QT" = 1 ]; then
 fi
 
 # Optional plugins: each is a folder of its own next to the program (bin/plugins/<id>),
-# found at run time; deleting the folder removes the feature.
+# found at run time; deleting the folder removes the feature. The app archive leaves them out
+# (BUNDLE_PLUGINS=1 keeps them in); each plugin gets its own archive to unpack into the app folder.
+# A developer's fetched XFA engine (libpdfium.so in plugins/xfa) is not shipped.
+rm -rf "$OUT/lib/easypdf/plugins"
+PDIR=bin/plugins
 for d in "$BUILD"/plugins/*/; do
   [ -d "$d" ] || continue
   id=$(basename "$d")
-  mkdir -p "$OUT/bin/plugins/$id"
-  cp -r "$d". "$OUT/bin/plugins/$id/"
-  strip --strip-unneeded "$OUT/bin/plugins/$id"/*.so 2>/dev/null || true
+  mkdir -p "$OUT/$PDIR/$id"
+  cp -r "$d". "$OUT/$PDIR/$id/"
+  rm -f "$OUT/$PDIR/$id/libpdfium.so"
+  strip --strip-unneeded "$OUT/$PDIR/$id"/*.so 2>/dev/null || true
 done
-
-tar -C dist -cJf "dist/$NAME.tar.xz" "$NAME"
+[ -d "$OUT/$PDIR/xfa" ] && cp scripts/fetch-pdfium-xfa.sh "$OUT/$PDIR/xfa/"
+exclude=()
+[ "${BUNDLE_PLUGINS:-0}" = 1 ] || exclude=(--exclude="$NAME/$PDIR")
+tar -C dist "${exclude[@]}" -cJf "dist/$NAME.tar.xz" "$NAME"
+for d in "$OUT/$PDIR"/*/; do
+  [ -d "$d" ] || continue
+  id=$(basename "$d")
+  pt=EasyPdfEditor-$VER-plugin-$id-linux-x86_64.tar.xz
+  tar -C "$OUT" -cJf "dist/$pt" "$PDIR/$id"
+  echo "plugin $id:  $(du -sh "$d" | cut -f1) unpacked, dist/$pt ($(du -h "dist/$pt" | cut -f1))"
+done
 echo "bundle:    $OUT ($(du -sh "$OUT" | cut -f1))"
 echo "  of which: app $(du -ch "$OUT"/bin/EasyPdfEditor "$OUT"/bin/easypdf-cli | tail -1 | cut -f1), PDFium $(du -h "$OUT/lib/libpdfium.so" | cut -f1)"
-for d in "$OUT"/bin/plugins/*/; do [ -d "$d" ] && echo "  plugin $(basename "$d"): $(du -sh "$d" | cut -f1)"; done
 echo "archive:   dist/$NAME.tar.xz ($(du -h "dist/$NAME.tar.xz" | cut -f1))"
-for p in "$OUT"/lib/easypdf/plugins/*/; do  # optional feature plugins, one folder each
-  [ -d "$p" ] && echo "plugin:    $(basename "$p") $(du -sb "$p" | cut -f1) bytes"
-done

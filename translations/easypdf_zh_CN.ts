@@ -2,6 +2,183 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="zh_CN">
 <context>
+    <name>Convert</name>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="34"/>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="75"/>
+        <source>Saved %1</source>
+        <translation>已保存 %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="77"/>
+        <source>Open</source>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="86"/>
+        <source>Convert to PDF</source>
+        <translation>转换为 PDF</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="88"/>
+        <location filename="../src/app/convertdialogs.cpp" line="134"/>
+        <source>The Office conversion plugin (plugins/office) is not installed.</source>
+        <translation>没有找到 Office 转换插件（plugins/office）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="93"/>
+        <source>Documents (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv *.et *.ppt *.pptx *.pps *.ppsx *.odp *.dps *.txt);;All files (*)</source>
+        <translation>文档 (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv *.et *.ppt *.pptx *.pps *.ppsx *.odp *.dps *.txt);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="98"/>
+        <location filename="../src/app/convertdialogs.cpp" line="208"/>
+        <location filename="../src/app/convertdialogs.cpp" line="242"/>
+        <source>PDF files (*.pdf)</source>
+        <translation>PDF 文件 (*.pdf)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="105"/>
+        <source>Converting %1...</source>
+        <translation>正在转换 %1...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="116"/>
+        <source>No program to convert this file was found. Microsoft Office, WPS Office or LibreOffice is needed; EasyPdf does not install anything.
+
+If you have a portable LibreOffice, choose its folder.</source>
+        <translation>没有找到能转换此文件的程序。需要 Microsoft Office、WPS Office 或 LibreOffice；EasyPdf 不会安装任何软件。
+
+如果你有绿色版 LibreOffice，请选择它所在的文件夹。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="120"/>
+        <source>Choose LibreOffice Folder...</source>
+        <translation>选择 LibreOffice 文件夹...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="124"/>
+        <source>LibreOffice folder</source>
+        <translation>LibreOffice 文件夹</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="132"/>
+        <source>Export to Office</source>
+        <translation>导出为 Office 文档</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="138"/>
+        <source>Save the document first.</source>
+        <translation>请先保存文档。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="142"/>
+        <source>Word document (*.docx)</source>
+        <translation>Word 文档 (*.docx)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="142"/>
+        <source>Excel workbook (*.xlsx)</source>
+        <translation>Excel 工作簿 (*.xlsx)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="143"/>
+        <source>PowerPoint presentation (*.pptx)</source>
+        <translation>PowerPoint 演示文稿 (*.pptx)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="143"/>
+        <source>Rich Text (*.rtf)</source>
+        <translation>RTF 格式文本 (*.rtf)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="144"/>
+        <source>Web page (*.html)</source>
+        <translation>网页 (*.html)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="144"/>
+        <source>Plain text (*.txt)</source>
+        <translation>纯文本 (*.txt)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="159"/>
+        <source>Exporting %1...</source>
+        <translation>正在导出 %1...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="172"/>
+        <source>This is an XFA form. Its standard form fields are shown and can be filled; XFA data can be exported and imported.</source>
+        <translation>这是 XFA 表单。这里显示并可填写它的标准表单域；XFA 数据可以导出和导入。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="178"/>
+        <source>This is a dynamic XFA form: only its placeholder page is shown. Use &quot;Lay Out XFA Form&quot; to see it, or exchange its data.</source>
+        <translation>这是动态 XFA 表单：这里只显示占位页。可用“排版 XFA 表单”查看，或导出、导入它的数据。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="180"/>
+        <source>This is a dynamic XFA form: only its placeholder page is shown. Its data can be exported and imported; to see the form, add the XFA plugin.</source>
+        <translation>这是动态 XFA 表单：这里只显示占位页。它的数据可以导出和导入；要查看表单，请添加 XFA 插件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="185"/>
+        <source>Export XFA Data</source>
+        <translation>导出 XFA 数据</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="188"/>
+        <source>Cannot read %1.</source>
+        <translation>无法读取 %1。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="193"/>
+        <location filename="../src/app/convertdialogs.cpp" line="205"/>
+        <source>XML files (*.xml)</source>
+        <translation>XML 文件 (*.xml)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="199"/>
+        <location filename="../src/app/convertdialogs.cpp" line="222"/>
+        <source>Cannot write %1.</source>
+        <translation>无法写入 %1。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="203"/>
+        <source>Import XFA Data</source>
+        <translation>导入 XFA 数据</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="212"/>
+        <source>Cannot read the files.</source>
+        <translation>无法读取这些文件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="229"/>
+        <source>Lay Out XFA Form</source>
+        <translation>排版 XFA 表单</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="234"/>
+        <source>The XFA engine is missing. Run fetch-pdfium-xfa in the plugins/xfa folder to download it (about 30 MB, nothing is installed).</source>
+        <translation>缺少 XFA 引擎。请运行 plugins/xfa 文件夹里的 fetch-pdfium-xfa 下载（约 30 MB，不会安装任何东西）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="236"/>
+        <source>Dynamic XFA forms need the XFA plugin (plugins/xfa) and its engine. Without them, the form data can still be exported and imported.</source>
+        <translation>动态 XFA 表单需要 XFA 插件（plugins/xfa）及其引擎。没有它们时，仍可导出和导入表单数据。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/convertdialogs.cpp" line="247"/>
+        <source>Laying out %1...</source>
+        <translation>正在排版 %1...</translation>
+    </message>
+</context>
+<context>
     <name>MainWindow</name>
     <message>
         <location filename="../src/app/mainwindow.cpp" line="234"/>

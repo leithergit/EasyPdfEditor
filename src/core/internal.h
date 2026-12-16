@@ -3,6 +3,8 @@
 
 #include <fpdfview.h>
 
+#include "../plugin/easypdf_plugin.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -20,7 +22,19 @@ bool isLatin1Text(const std::u16string& s);
 // Calls a PDFium "get UTF-16 string" function twice (size, then data) and returns the text
 // without its terminator. `get(buffer, bytes)` returns the byte length incl. terminator.
 std::u16string readUtf16(const std::function<unsigned long(unsigned short*, unsigned long)>& get);
+// XML text escaping (&, <, >, ") and unescaping (named and numeric entities).
+std::string xmlEscape(const std::string& s);
+std::string xmlUnescape(const std::string& s);
 inline std::string readUtf8(const std::function<unsigned long(unsigned short*, unsigned long)>& get) {
   return utf16ToUtf8(readUtf16(get));
 }
+// Host block for one plugin call: progress and log go to the given callbacks.
+struct PluginCall {
+  PluginCall(const std::string& id, const std::function<bool(int, int)>* progress, std::string* log);
+  PluginCall(const PluginCall&) = delete;
+  PluginCall& operator=(const PluginCall&) = delete;
+  EpHost host{};
+  const std::function<bool(int, int)>* progress;
+  std::string* log;
+};
 }  // namespace easypdf

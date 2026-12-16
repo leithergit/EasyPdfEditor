@@ -48,12 +48,17 @@ for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
   cp "$found" "$OUT/"
 done
 
-# Optional plugins: each is a folder of its own (plugins/<id>) next to the program,
-# found at run time; deleting the folder removes the feature.
+# Optional plugins: one folder each, <app>/plugins/<id>/, copied in or deleted as a whole.
+# A developer's fetched XFA engine (pdfium.dll in plugins/xfa) is not shipped: users fetch it.
+PLUGINS=()
 for d in "$BUILD"/plugins/*/; do
   [ -d "$d" ] || continue
-  mkdir -p "$OUT/plugins/$(basename "$d")"
-  cp -r "$d". "$OUT/plugins/$(basename "$d")/"
+  id=$(basename "$d")
+  mkdir -p "$OUT/plugins/$id"
+  cp -r "$d". "$OUT/plugins/$id/"
+  rm -f "$OUT/plugins/$id/pdfium.dll" "$OUT/plugins/$id"/*.a "$OUT/plugins/$id"/*.cmake
+  [ "$id" = xfa ] && cp scripts/fetch-pdfium-xfa.ps1 "$OUT/plugins/$id/"
+  PLUGINS+=("$id")
 done
 
 [ -n "$QM" ] && cp "$QM" "$OUT/translations/qtbase_zh_CN.qm"
@@ -66,7 +71,7 @@ cp LICENSE THIRD_PARTY_NOTICES.md "$OUT/" 2>/dev/null || true
 
 # Every DLL that an exe or DLL in the package imports must be in the package
 # or be part of Windows itself.
-missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll "$OUT"/plugins/*/*.dll; do
+missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll "$OUT"/plugins/*/*.dll "$OUT"/plugins/*/*.exe; do
   [ -f "$f" ] || continue
   $CROSS-objdump -p "$f" | sed -n 's/^\s*DLL Name: //p'
 done | sort -u | while read -r d; do
@@ -107,11 +112,17 @@ for d in pdfium.dll easypdf-core.dll Qt6PrintSupport.dll; do
     startup=$((startup + $(stat -c %s "$OUT/$d")))
   fi
 done
-(cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME")
+# The app zip leaves the plugins out (BUNDLE_PLUGINS=1 keeps them in); each plugin gets its own
+# zip holding plugins/<id>/, to unzip into the app folder.
+exclude=()
+[ "${BUNDLE_PLUGINS:-0}" = 1 ] || exclude=(-x "$NAME/plugins/*")
+(cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME" "${exclude[@]}")
 echo "Unpacked: $(du -sb "$OUT" | cut -f1) bytes"
 echo "Loaded at start-up (no file): $startup bytes"
 for d in "$OUT"/plugins/*/; do [ -d "$d" ] && echo "Plugin $(basename "$d"): $(du -sb "$d" | cut -f1) bytes"; done
 echo "Zip:      $(stat -c %s "dist/$NAME.zip") bytes  -> dist/$NAME.zip"
-for p in "$OUT"/plugins/*/; do
-  [ -d "$p" ] && echo "Plugin:   $(basename "$p") $(du -sb "$p" | cut -f1) bytes"
+for id in "${PLUGINS[@]}"; do
+  pz=EasyPdfEditor-${VERSION}-plugin-$id-windows-x64.zip
+  (cd "$OUT" && rm -f "../$pz" && zip -qr9 "../$pz" "plugins/$id")
+  echo "Plugin $id: $(du -sb "$OUT/plugins/$id" | cut -f1) bytes unpacked, zip $(stat -c %s "dist/$pz") bytes -> dist/$pz"
 done

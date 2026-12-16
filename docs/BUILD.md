@@ -184,3 +184,12 @@ python3 tools/make-icons/pack_icons.py assets/icon
 ## OCR 插件（可选）
 
 先用 `plugins/ocr/build-ncnn.sh` 编一个精简的静态 ncnn（Linux 和 Windows 各一份），再在 cmake 命令里加 `-DNCNN_DIR=<ncnn 安装目录>`；不加就不编插件。插件和模型生成在 `<build>/plugins/ocr/`，两个打包脚本会把它作为单独的 `plugins/ocr` 文件夹放进包里。详见 [PLUGINS.md](PLUGINS.md)。
+## Plugins
+
+`-DEASYPDF_BUILD_PLUGINS=ON` (default) builds the optional plugins into `<build>/plugins/<id>/`
+(see docs/PLUGINS.md): `office` (Office <-> PDF) and `xfa` (dynamic XFA forms; its engine is
+fetched separately with `scripts/fetch-pdfium-xfa.sh <build>/plugins/xfa` or set
+`EASYPDF_XFA_PDFIUM`). The packaging scripts put each plugin in its own archive and leave them
+out of the app archive unless `BUNDLE_PLUGINS=1`. Tests find them through
+`EASYPDF_PLUGIN_PATH`; `tests/cli_tests.sh` sets it itself, and uses `EASYPDF_TEST_PYTHON`
+(a Python with python-docx, openpyxl and python-pptx) and LibreOffice when they are there.

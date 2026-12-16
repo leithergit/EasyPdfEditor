@@ -859,7 +859,6 @@ int Document::redact(int index, const std::vector<RectF>& rects, Color fill) {
 }
 
 // ------------------------------------------------------------------ form data (XFDF)
-namespace {
 std::string xmlEscape(const std::string& s) {
   std::string o;
   for (char c : s) {
@@ -896,7 +895,12 @@ std::string xmlUnescape(const std::string& s) {
                              ? std::strtoul(ent.c_str() + 2, nullptr, 16)
                              : std::strtoul(ent.c_str() + 1, nullptr, 10);
       std::u16string u;
-      if (cp < 0x10000) u.push_back(char16_t(cp));
+      if (cp < 0x10000) {
+        u.push_back(char16_t(cp));
+      } else if (cp <= 0x10FFFF) {
+        u.push_back(char16_t(0xD800 + ((cp - 0x10000) >> 10)));
+        u.push_back(char16_t(0xDC00 + ((cp - 0x10000) & 0x3FF)));
+      }
       o += utf16ToUtf8(u);
     } else {
       o += s.substr(i, e - i + 1);
@@ -905,6 +909,7 @@ std::string xmlUnescape(const std::string& s) {
   }
   return o;
 }
+namespace {
 bool isCheck(int type) { return type == FPDF_FORMFIELD_CHECKBOX || type == FPDF_FORMFIELD_RADIOBUTTON; }
 }  // namespace
 

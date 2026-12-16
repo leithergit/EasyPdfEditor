@@ -11,6 +11,7 @@
 
 #include "easypdf/ocr.h"
 #include "easypdf/structure.h"
+#include "easypdf/xfa.h"
 #include "test_support.h"
 
 // --------------------------------------------------------------- helpers
@@ -1417,6 +1418,40 @@ TEST(ocr_text_layer) {
       CHECK(std::fabs(r.left - 72) < 8 && r.bottom > 752 && r.bottom < 768 && r.width() > r.height());
     }
   }
+TEST(xfa_data_path_and_datasets) {
+  using V = std::vector<std::string>;
+  CHECK(xfaDataPath("form1[0].#subform[0].Name[0]") == (V{"form1#0", "Name#0"}));
+  CHECK(xfaDataPath("form1[0].Page1[0].Item[2]") == (V{"form1#0", "Page1#0", "Item#2"}));
+  CHECK(xfaDataPath("Plain") == (V{"Plain#0"}));
+  // A dynamic form: export, replace the data with bare XML (entities, non-ASCII), export again.
+  const std::string xdp =
+      "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">"
+      "<subform name=\"form1\"><field name=\"Name\"/></subform></template><xfa:datasets "
+      "xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data><form1><Name>Alice 123</Name></form1>"
+      "</xfa:data></xfa:datasets></xdp:xdp>";
+  const std::string pdf = buildPdf({"<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R/NeedsRendering true>>",
+                                    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                                    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>",
+                                    "<</Fields[]/XFA 5 0 R>>",
+                                    "<</Length " + std::to_string(xdp.size()) + ">>stream\n" + xdp + "\nendstream"});
+  const Bytes in(pdf.begin(), pdf.end());
+  XfaInfo info;
+  std::string xml, err;
+  if (!xfaInfo(in, "", &info, &err) && err.find("qpdf") != std::string::npos) return;  // built without qpdf
+  CHECK(info.kind == XfaKind::Dynamic && info.needsRendering && info.acroFields == 0);
+  CHECK(exportXfaData(in, "", &xml) && xml.find("Alice 123") != std::string::npos);
+  Bytes out;
+  XfaImportReport rep;
+  CHECK(importXfaData(in, "", "<form1><Name>Bob &amp; 456 \xE4\xB8\xAD</Name></form1>", &out, &rep, &err));
+  CHECK(rep.fieldsSet == 0);
+  CHECK(exportXfaData(out, "", &xml) && xml.find("Bob &amp; 456 \xE4\xB8\xAD") != std::string::npos &&
+        xml.find("Alice") == std::string::npos);
+  CHECK(!removeXfa(in, "", &out, &err));  // nothing would be left of a dynamic form
+  CHECK(!importXfaData(in, "", "<form1><Name>x</Nam", &out, nullptr, &err) && !err.empty());
+  // Deeply nested data is refused, not a crash.
+  std::string deep;
+  for (int i = 0; i < 100000; ++i) deep += "<a>";
+  CHECK(!importXfaData(in, "", deep, &out, nullptr, &err));
 }
 
 int main() {

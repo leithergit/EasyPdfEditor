@@ -10,10 +10,12 @@
 #include <string>
 #include <vector>
 
+#include "easypdf/convert.h"
 #include "easypdf/document.h"
 #include "easypdf/signature.h"
 #include "easypdf/ocr.h"
 #include "easypdf/structure.h"
+#include "easypdf/xfa.h"
 #include "fileio.h"
 
 #ifdef _WIN32
@@ -229,6 +231,14 @@ std::string* hfSlot(HeaderFooterOptions& o, const std::string& name) {
   return nullptr;
 }
 
+void setEnv(const char* key, const std::string& value) {
+#ifdef _WIN32
+  SetEnvironmentVariableW(fileio::widen(key).c_str(), fileio::widen(value).c_str());
+#else
+  setenv(key, value.c_str(), 1);
+#endif
+}
+
 const char* kMetaKeys[] = {"Title", "Author", "Subject", "Keywords", "Creator", "Producer"};
 
 void usage() {
@@ -318,6 +328,21 @@ Forms
   form-export IN OUT.xfdf               export field values
   form-import IN XFDF OUT               import field values
   form-reset IN OUT                     clear text fields
+
+Conversion (Office <-> PDF; needs the office plugin in plugins/office)
+  formats                               conversions available on this machine
+  convert IN OUT [--engine auto|ms|wps|lo] [--soffice PATH] [--timeout 120]
+                                        formats from the extensions: docx/xlsx/pptx/odt/... -> pdf
+                                        uses Word/Excel/PowerPoint, WPS or LibreOffice if present;
+                                        pdf -> docx/xlsx/pptx/rtf/html/txt is built in
+
+XFA forms (dynamic forms)
+  xfa-info IN                           XFA type, packets, AcroForm fields
+  xfa-export-data IN OUT.xml            save the form data (datasets packet)
+  xfa-import-data IN DATA.xml OUT       replace the form data, fill matching AcroForm fields
+  xfa-sync IN OUT                       copy AcroForm values into the XFA data (static forms)
+  xfa-drop IN OUT                       remove XFA, keep the AcroForm (static forms)
+  xfa-flatten IN OUT [--dpi 150]        static PDF of a dynamic form (needs plugins/xfa)
 
 Security
   encrypt IN OUT --user PW [--owner PW] [--no-print] [--no-copy] [--no-modify]
@@ -1202,6 +1227,84 @@ static int run(int argc, char** argv) {
     if (!save(*nd, outPath, a)) return 1;
     std::cout << "recognised " << r.recognised << " page(s), " << r.words << " word(s); skipped "
               << r.skipped << " page(s) that already have text\n";
+  // ---- conversion (office plugin) and XFA forms ------------------------------------------
+  if (cmd == "formats") {
+    std::string err, f = conversionFormats(&err);
+    if (f.empty()) return fail(err.empty() ? "no conversions available" : err);
+    std::cout << f << "\n";
+    return 0;
+  }
+  if (cmd == "convert") {
+    if (!need(2)) return 1;
+    if (a.has("engine")) setEnv("EASYPDF_OFFICE_ENGINE", a.get("engine"));
+    if (a.has("soffice")) setEnv("EASYPDF_SOFFICE", a.get("soffice"));
+    if (a.has("timeout")) setEnv("EASYPDF_OFFICE_TIMEOUT", a.get("timeout"));
+    std::string err, log;
+    bool ok = convertFile(p[0], p[1], &err, nullptr, &log);
+    std::cout << log;
+    if (!ok) return fail("convert", err);
+    std::cout << "saved " << p[1] << "\n";
+    return 0;
+  }
+  if (cmd == "xfa-info") {
+    if (!need(1)) return 1;
+    Bytes in;
+    XfaInfo info;
+    std::string err;
+    if (!readBytes(p[0], &in)) return 1;
+    if (!xfaInfo(in, a.get("password"), &info, &err)) return fail("xfa-info", err);
+    const char* kinds[] = {"none", "static (XFA + AcroForm)", "dynamic"};
+    std::cout << "xfa:       " << kinds[static_cast<int>(info.kind)] << "\n";
+    if (info.kind == XfaKind::None) return 0;
+    std::cout << "needs rendering: " << (info.needsRendering ? "yes" : "no") << "\n"
+              << "acroform fields: " << info.acroFields << "\n"
+              << "datasets:  " << info.datasetsSize << " bytes\n"
+              << "packets:  ";
+    for (const auto& pk : info.packets) std::cout << " " << pk;
+    const char* plugin = xfaEngineInstalled()   ? "xfa plugin and engine present"
+                         : xfaPluginAvailable() ? "xfa plugin present, engine missing (run fetch-pdfium-xfa in plugins/xfa)"
+                                                : "no xfa plugin";
+    std::cout << "\nplugin:    " << plugin << "\n";
+    return 0;
+  }
+  if (cmd == "xfa-export-data") {
+    if (!need(2)) return 1;
+    Bytes in;
+    std::string xml, err;
+    if (!readBytes(p[0], &in)) return 1;
+    if (!exportXfaData(in, a.get("password"), &xml, &err)) return fail("xfa-export-data", err);
+    return writeBytes(p[1], Bytes(xml.begin(), xml.end()));
+  }
+  if (cmd == "xfa-import-data") {
+    if (!need(3)) return 1;
+    Bytes xml;
+    if (!readBytes(p[1], &xml)) return 1;
+    XfaImportReport r;
+    int rc = transformFile(a, p[0], p[2], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                              std::string* e) {
+      return importXfaData(in, pw, std::string(xml.begin(), xml.end()), out, &r, e);
+    });
+    if (rc == 0)
+      std::cout << "filled " << r.fieldsSet << " AcroForm field(s), " << r.fieldsMissing
+                << " without data\n";
+    return rc;
+  }
+  if (cmd == "xfa-sync" || cmd == "xfa-drop") {
+    if (!need(2)) return 1;
+    int n = 0;
+    const bool sync = cmd == "xfa-sync";
+    int rc = transformFile(a, p[0], p[1], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                              std::string* e) {
+      return sync ? syncXfaData(in, pw, out, &n, e) : removeXfa(in, pw, out, e);
+    });
+    if (rc == 0 && sync) std::cout << "wrote " << n << " value(s) into the XFA data\n";
+    return rc;
+  }
+  if (cmd == "xfa-flatten") {
+    if (!need(2)) return 1;
+    std::string err;
+    if (!xfaFlatten(p[0], a.get("password"), p[1], a.geti("dpi", 150), &err)) return fail("xfa-flatten", err);
+    std::cout << "saved " << p[1] << "\n";
     return 0;
   }
 
