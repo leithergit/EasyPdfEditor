@@ -137,6 +137,26 @@ struct FieldSpec {
 bool addFormField(const Bytes& in, const std::string& password, const FieldSpec& spec, Bytes* out,
                   std::string* error = nullptr);
 
+// ---- Invisible text layer (OCR) -----------------------------------------------------------
+// One word of a text layer: its text and where it sits on the page. The word box is given by
+// its baseline start, baseline end and top-left corner (page space), so rotated pages and
+// tilted lines work too.
+struct TextLayerWord {
+  PointF origin, end, top;  // bottom-left, bottom-right, top-left of the word
+  std::string text;         // UTF-8
+  bool spaceAfter = false;  // the next word on the same line follows (extraction adds a space)
+};
+struct TextLayerPage {
+  int page = 0;
+  std::vector<TextLayerWord> words;
+};
+// Adds the words as invisible text (render mode 3) so the pages become searchable and the
+// text selectable / copyable. Uses one tiny glyph-less CID font (Type0, Identity-H, ToUnicode)
+// for every script, as Tesseract's PDF renderer does, so no CJK font is embedded. Each word
+// is stretched (Tz) to its box. Existing content is wrapped in q/Q first.
+bool addTextLayer(const Bytes& in, const std::string& password, const std::vector<TextLayerPage>& pages,
+                  Bytes* out, std::string* error = nullptr);
+
 // ---- Helper -------------------------------------------------------------------------------
 // Serialise `doc`, run `fn`, and open the result. Returns nullptr (and sets error) on failure.
 using Transform = std::function<bool(const Bytes& in, const std::string& password, Bytes* out,

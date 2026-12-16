@@ -1,6 +1,8 @@
 // EasyPdf Editor - document-structure features. See easypdf/structure.h.
 #include "easypdf/structure.h"
 
+#include "glyphless_font.h"
+
 #include <fpdf_structtree.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
@@ -1987,6 +1989,108 @@ bool addFormField(const Bytes& in, const std::string& password, const FieldSpec&
   });
 }
 
+// ------------------------------------------------------------------ invisible text layer
+namespace {
+// Type0 font over the glyph-less TrueType: CID = UTF-16 code unit (Identity-H), every CID
+// drawn with glyph 1 (CIDToGIDMap), widths 500/1000 em, ToUnicode = identity.
+QOH glyphlessFont(QPDF& q) {
+  const std::string ttf(reinterpret_cast<const char*>(kGlyphlessFont), sizeof kGlyphlessFont);
+  QOH file = QOH::newStream(&q, ttf);
+  file.getDict().replaceKey("/Length1", QOH::newInteger((long long)ttf.size()));
+  QOH desc = QOH::parse(
+      "<< /Type /FontDescriptor /FontName /GlyphLessFont /Flags 5 /FontBBox [0 0 500 1000] "
+      "/ItalicAngle 0 /Ascent 1000 /Descent -1 /CapHeight 1000 /StemV 80 >>");
+  desc.replaceKey("/FontFile2", file);
+  std::string map(2u << 16, '\0');
+  for (size_t i = 1; i < map.size(); i += 2) map[i] = 1;
+  QOH cid = QOH::parse(
+      "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /GlyphLessFont "
+      "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 >>");
+  cid.replaceKey("/FontDescriptor", q.makeIndirectObject(desc));
+  cid.replaceKey("/CIDToGIDMap", QOH::newStream(&q, map));
+  QOH toUnicode = QOH::newStream(&q,
+      "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+      "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+      "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
+      "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+      "1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\n"
+      "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+  QOH font = QOH::parse("<< /Type /Font /Subtype /Type0 /BaseFont /GlyphLessFont /Encoding /Identity-H >>");
+  QOH kids = QOH::newArray();
+  kids.appendItem(q.makeIndirectObject(cid));
+  font.replaceKey("/DescendantFonts", kids);
+  font.replaceKey("/ToUnicode", toUnicode);
+  return q.makeIndirectObject(font);
+}
+
+std::string fmt4(double v) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.4f", v);
+  return b;
+}
+}  // namespace
+
+bool addTextLayer(const Bytes& in, const std::string& password, const std::vector<TextLayerPage>& layer,
+                  Bytes* out, std::string* error) {
+  return guarded(error, [&] {
+    QPDF q;
+    openQ(q, in, password);
+    std::vector<QPDFPageObjectHelper> pages = QPDFPageDocumentHelper(q).getAllPages();
+    QOH font;
+    static const char kHex[] = "0123456789ABCDEF";
+    for (const TextLayerPage& lp : layer) {
+      if (lp.page < 0 || lp.page >= (int)pages.size() || lp.words.empty()) continue;
+      if (!font.isInitialized()) font = glyphlessFont(q);
+      QPDFPageObjectHelper& ph = pages[lp.page];
+      QOH res = ph.getAttribute("/Resources", true);
+      if (!res.isDictionary()) {
+        res = QOH::newDictionary();
+        ph.getObjectHandle().replaceKey("/Resources", res);
+      }
+      QOH fonts = res.getKey("/Font");
+      if (!fonts.isDictionary()) {
+        fonts = QOH::newDictionary();
+        res.replaceKey("/Font", fonts);
+      }
+      // A free resource name, or one that already holds a glyph-less font (OCR run before).
+      std::string name;
+      for (int k = 0; name.empty(); ++k) {
+        std::string n = "/EpOcr" + (k ? std::to_string(k) : std::string());
+        QOH f = fonts.getKey(n);
+        if (f.isNull()) {
+          fonts.replaceKey(n, font);
+          name = n;
+        } else if (f.isDictionary() && f.getKey("/BaseFont").isName() &&
+                   f.getKey("/BaseFont").getName() == "/GlyphLessFont") {
+          name = n;
+        }
+      }
+      std::string body = "BT\n3 Tr\n";
+      for (const TextLayerWord& w : lp.words) {
+        std::u16string u = utf8ToUtf16(w.text);
+        double dx = w.end.x - w.origin.x, dy = w.end.y - w.origin.y;
+        double ux = w.top.x - w.origin.x, uy = w.top.y - w.origin.y;
+        double len = std::sqrt(dx * dx + dy * dy), size = std::sqrt(ux * ux + uy * uy);
+        if (u.empty() || len < 0.01 || size < 0.01) continue;
+        std::string hex;
+        for (char16_t c : u)
+          for (int sh = 12; sh >= 0; sh -= 4) hex += kHex[(c >> sh) & 15];
+        if (w.spaceAfter) hex += "0020";
+        double tz = 100.0 * len / (u.size() * 0.5 * size);  // glyph advance: 500/1000 em
+        body += fmt4(dx / len) + " " + fmt4(dy / len) + " " + fmt4(ux / size) + " " + fmt4(uy / size) +
+                " " + fmt(w.origin.x) + " " + fmt(w.origin.y) + " Tm " + name + " " + fmt(size) + " Tf " +
+                fmt(tz) + " Tz <" + hex + "> Tj\n";
+      }
+      body += "ET\n";
+      // Wrap the old content in q/Q so a changed graphics state cannot move our text.
+      ph.addPageContents(QOH::newStream(&q, "q\n"), true);
+      ph.addPageContents(QOH::newStream(&q, "Q\n" + body), false);
+    }
+    writeQ(q, out);
+    return true;
+  });
+}
+
 #else  // !EASYPDF_WITH_QPDF
 namespace {
 bool noQpdf(std::string* error) {
@@ -2008,6 +2112,10 @@ bool setPageLabels(const Bytes&, const std::string&, const std::vector<PageLabel
 bool sanitize(const Bytes&, const std::string&, const SanitizeOptions&, Bytes*, SanitizeReport*,
               std::string* e) { return noQpdf(e); }
 bool addFormField(const Bytes&, const std::string&, const FieldSpec&, Bytes*, std::string* e) {
+  return noQpdf(e);
+}
+bool addTextLayer(const Bytes&, const std::string&, const std::vector<TextLayerPage>&, Bytes*,
+                  std::string* e) {
   return noQpdf(e);
 }
 #endif

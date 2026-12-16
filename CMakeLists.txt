@@ -12,6 +12,7 @@ option(EASYPDF_BUILD_GUI "Build the Qt 6 desktop application" ON)
 option(EASYPDF_WITH_QPDF "Use qpdf for encryption / optimisation" ON)
 option(EASYPDF_BUILD_TESTS "Build unit tests" ON)
 option(EASYPDF_WITH_HARFBUZZ "Use HarfBuzz hb-subset to subset embedded fonts" ON)
+set(NCNN_DIR "" CACHE PATH "ncnn install made by plugins/ocr/build-ncnn.sh; builds the OCR plugin when set")
 
 set(PDFIUM_DIR "${CMAKE_SOURCE_DIR}/third_party/pdfium" CACHE PATH
     "PDFium prebuilt SDK (layout of github.com/bblanchon/pdfium-binaries)")
@@ -53,7 +54,7 @@ endif()
 
 # ---------------------------------------------------------------- core
 add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp
-  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp)
+  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp src/core/ocr.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
@@ -101,9 +102,9 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # paths, so build them for size; rendering, the page view and the core keep
 # the release optimisation level.
 if(NOT MSVC)
-  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
+  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/ocrdialogs.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp
-    src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
+    src/core/ocr.cpp src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
@@ -125,7 +126,8 @@ if(EASYPDF_BUILD_GUI)
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
     src/app/icons.cpp src/app/icons.h
-    src/app/theme.cpp src/app/theme.h src/app/appicon.h)
+    src/app/theme.cpp src/app/theme.h src/app/appicon.h
+    src/app/ocrdialogs.cpp src/app/ocrdialogs.h)
   easypdf_add_app_icon(easypdf)
   target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
   target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
@@ -182,6 +184,11 @@ elseif(NOT APPLE)
   install(FILES "${PDFIUM_DIR}/lib/libpdfium.so" DESTINATION lib)
 endif()
 install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/doc/easypdf OPTIONAL)
+
+# ---------------------------------------------------------------- plugins
+if(NCNN_DIR)
+  add_subdirectory(plugins/ocr ${CMAKE_BINARY_DIR}/plugins-build/ocr)
+endif()
 
 # ---------------------------------------------------------------- tests
 if(EASYPDF_BUILD_TESTS)
