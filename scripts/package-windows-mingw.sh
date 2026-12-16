@@ -31,6 +31,11 @@ for m in Core Gui Widgets PrintSupport; do cp "$QT/bin/Qt6$m.dll" "$OUT/"; done
 # never loads plugins/styles. No image-format plugins: PNG is built into
 # Qt Gui and documents are rendered by PDFium.
 cp "$QT/plugins/platforms/qwindows.dll" "$OUT/platforms/"
+# Optional feature plugins: one folder each in plugins/, used only when present.
+for d in "$BUILD"/plugins/*/; do
+  [ -d "$d" ] || continue
+  id=$(basename "$d"); mkdir -p "$OUT/plugins/$id"; cp -r "$d"* "$OUT/plugins/$id/"
+done
 
 # The GCC runtime that Qt and our executables were built against.
 gccdir=$(dirname "$($CROSS-g++-posix -print-libgcc-file-name 2>/dev/null || $CROSS-g++ -print-libgcc-file-name)")
@@ -53,7 +58,8 @@ cp LICENSE THIRD_PARTY_NOTICES.md "$OUT/" 2>/dev/null || true
 
 # Every DLL that an exe or DLL in the package imports must be in the package
 # or be part of Windows itself.
-missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll; do
+missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll "$OUT"/plugins/*/*.dll; do
+  [ -f "$f" ] || continue
   $CROSS-objdump -p "$f" | sed -n 's/^\s*DLL Name: //p'
 done | sort -u | while read -r d; do
   if [ ! -f "$OUT/$d" ] && ! ls "$OUT/$d" >/dev/null 2>&1; then
@@ -62,7 +68,7 @@ done | sort -u | while read -r d; do
       comdlg32.dll|comctl32.dll|winspool.drv|ws2_32.dll|uxtheme.dll|dwmapi.dll|imm32.dll|\
       winmm.dll|version.dll|mscms.dll|netapi32.dll|userenv.dll|mpr.dll|msvcrt.dll|shlwapi.dll|\
       d3d11.dll|d3d12.dll|dxgi.dll|d2d1.dll|dwrite.dll|setupapi.dll|wtsapi32.dll|\
-      authz.dll|crypt32.dll|bcrypt.dll|secur32.dll|iphlpapi.dll|dnsapi.dll|\
+      authz.dll|crypt32.dll|bcrypt.dll|ncrypt.dll|secur32.dll|iphlpapi.dll|dnsapi.dll|\
       api-ms-win-*|shcore.dll|ntdll.dll|rpcrt4.dll|cfgmgr32.dll|propsys.dll|\
       dcomp.dll|mincore.dll|synchronization.dll|wininet.dll|winhttp.dll) ;;
       *) echo "$d" ;;
@@ -97,3 +103,6 @@ done
 echo "Unpacked: $(du -sb "$OUT" | cut -f1) bytes"
 echo "Loaded at start-up (no file): $startup bytes"
 echo "Zip:      $(stat -c %s "dist/$NAME.zip") bytes  -> dist/$NAME.zip"
+for p in "$OUT"/plugins/*/; do
+  [ -d "$p" ] && echo "Plugin:   $(basename "$p") $(du -sb "$p" | cut -f1) bytes"
+done

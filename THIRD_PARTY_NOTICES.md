@@ -10,6 +10,7 @@ texts must be distributed with the application.
 | qpdf (https://qpdf.sourceforge.io) | Apache-2.0 | Encryption, decryption, stream compression |
 | HarfBuzz hb-subset (https://harfbuzz.github.io) | MIT | Subsetting fonts embedded for CJK text |
 | stb_image / stb_image_write (https://github.com/nothings/stb) | Public domain / MIT | Image decoding/encoding |
+| Mbed TLS 3.6 (https://github.com/Mbed-TLS/mbedtls) | Apache-2.0 | Digital-signature plugin on Linux/macOS only (plugins/sign, compiled in); Windows uses the system CryptoAPI |
 
 PDFium itself bundles FreeType (FTL), libjpeg-turbo, libopenjpeg, libpng, zlib, lcms2 and
 abseil; see the LICENSE files shipped inside the pdfium-binaries archive.
@@ -17,3 +18,6 @@ abseil; see the LICENSE files shipped inside the pdfium-binaries archive.
 Linux bundles built with scripts/package-linux.sh also carry the system copies of ICU
 (Unicode licence), GnuTLS and its helpers (LGPL-2.1+), libjpeg-turbo, double-conversion,
 md4c, PCRE2 and xkbcommon that Qt and qpdf link against.
+
+The signature plugin's RC2 decryption (for old .pfx files) is written from RFC 2268, whose
+PITABLE it uses; no third-party code.

@@ -1914,4 +1914,378 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>删除</translation>
     </message>
 </context>
+<context>
+    <name>SignDialogs</name>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="39"/>
+        <source>Digital signatures need the signature plugin: copy the plugins/sign folder next to the program.</source>
+        <translation>数字签名需要签名插件：把 plugins/sign 文件夹复制到程序所在目录即可。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="45"/>
+        <source>Wrong password.</source>
+        <translation>密码错误。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="46"/>
+        <source>Wrong PIN.</source>
+        <translation>PIN 码错误。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="47"/>
+        <source>Signing was cancelled.</source>
+        <translation>签名已取消。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="48"/>
+        <source>The certificate file cannot be read.</source>
+        <translation>无法读取证书文件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="49"/>
+        <source>This is not a .pfx / .p12 certificate file.</source>
+        <translation>这不是 .pfx / .p12 证书文件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="50"/>
+        <source>The certificate was not found (was the card removed?).</source>
+        <translation>找不到该证书（智能卡是否已拔出？）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="52"/>
+        <location filename="../src/app/signdialogs.cpp" line="165"/>
+        <source>Password-protected documents cannot be signed. Remove the password first, then sign.</source>
+        <translation>无法对加密文档签名。请先移除密码，再签名。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="79"/>
+        <source>Valid</source>
+        <translation>有效</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="80"/>
+        <source>Invalid: the signed content does not match</source>
+        <translation>无效：签名内容不一致</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="81"/>
+        <source>Intact, but the signer is not trusted</source>
+        <translation>内容完整，但签名人不受信任</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="82"/>
+        <source>Signed, but the document was changed afterwards</source>
+        <translation>已签名，但签名后文档被修改过</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="83"/>
+        <source>Cannot be checked</source>
+        <translation>无法验证</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="86"/>
+        <source>Not checked</source>
+        <translation>未验证</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="112"/>
+        <source>Status:</source>
+        <translation>状态：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="113"/>
+        <source>Signer:</source>
+        <translation>签名人：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="114"/>
+        <source>Signed on:</source>
+        <translation>签名时间：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="115"/>
+        <location filename="../src/app/signdialogs.cpp" line="197"/>
+        <source>Reason:</source>
+        <translation>原因：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="116"/>
+        <location filename="../src/app/signdialogs.cpp" line="198"/>
+        <source>Location:</source>
+        <translation>地点：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="117"/>
+        <source>Contact:</source>
+        <translation>联系方式：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="119"/>
+        <source>Field:</source>
+        <translation>签名域：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="119"/>
+        <source>%1, visible on page %2</source>
+        <translation>%1，显示在第 %2 页</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="119"/>
+        <source>%1, not visible (page %2)</source>
+        <translation>%1，不可见（第 %2 页）</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="123"/>
+        <source>Covers:</source>
+        <translation>覆盖范围：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="123"/>
+        <source>the whole document</source>
+        <translation>整个文档</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="124"/>
+        <source>revision %1 of %2</source>
+        <translation>第 %1 版（共 %2 版）</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="125"/>
+        <location filename="../src/app/signdialogs.cpp" line="126"/>
+        <source>Later:</source>
+        <translation>之后：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="125"/>
+        <source>only signatures were added</source>
+        <translation>只添加了签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="127"/>
+        <location filename="../src/app/signdialogs.cpp" line="191"/>
+        <source>Certificate:</source>
+        <translation>证书：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="127"/>
+        <source>expired</source>
+        <translation>已过期</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="128"/>
+        <source>Format:</source>
+        <translation>格式：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="129"/>
+        <source>Details:</source>
+        <translation>详情：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="141"/>
+        <source>Choose...</source>
+        <translation>选择...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="158"/>
+        <source>Sign Document</source>
+        <translation>数字签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="182"/>
+        <source> (issued by %1)</source>
+        <translation>（颁发者 %1）</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="183"/>
+        <source>, until %1</source>
+        <translation>，有效期至 %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="184"/>
+        <source>, smart card</source>
+        <translation>，智能卡</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="187"/>
+        <source>Certificate file (.pfx, .p12)</source>
+        <translation>证书文件 (.pfx, .p12)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="193"/>
+        <source>File:</source>
+        <translation>文件：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="193"/>
+        <source>Certificate File</source>
+        <translation>证书文件</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="194"/>
+        <source>Certificate files (*.pfx *.p12);;All files (*)</source>
+        <translation>证书文件 (*.pfx *.p12);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="195"/>
+        <location filename="../src/app/signdialogs.cpp" line="224"/>
+        <source>Password:</source>
+        <translation>密码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="200"/>
+        <source>Show the signature on the page</source>
+        <translation>在页面上显示签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="201"/>
+        <source>Page:</source>
+        <translation>页码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="205"/>
+        <source>Bottom right</source>
+        <translation>底部右侧</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="205"/>
+        <source>Bottom left</source>
+        <translation>左下角</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="205"/>
+        <source>Top right</source>
+        <translation>顶部右侧</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="205"/>
+        <source>Top left</source>
+        <translation>左上角</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="206"/>
+        <source>Position:</source>
+        <translation>位置：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="209"/>
+        <source>Picture:</source>
+        <translation>图片：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="209"/>
+        <source>Signature Picture</source>
+        <translation>签名图片</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="210"/>
+        <source>Images (*.png *.jpg *.jpeg)</source>
+        <translation>图片 (*.png *.jpg *.jpeg)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="211"/>
+        <source>optional, e.g. a handwritten signature</source>
+        <translation>可选，例如手写签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="215"/>
+        <source>Unsaved changes are added to the signed copy; the existing signatures then show that the document changed after they were made.</source>
+        <translation>未保存的修改会一并写入签名副本；已有的签名会显示文档在签名后被修改过。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="217"/>
+        <source>Unsaved changes are saved into the signed copy.</source>
+        <translation>未保存的修改会一并写入签名副本。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="218"/>
+        <source>The signed copy keeps the original bytes and adds the signature at the end, so earlier signatures stay valid.</source>
+        <translation>签名副本保留原文件内容，只在末尾追加签名，因此原有签名仍然有效。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="224"/>
+        <source>PIN:</source>
+        <translation>PIN 码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="225"/>
+        <source>leave empty to be asked by the card</source>
+        <translation>留空则由智能卡弹窗询问</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="243"/>
+        <source>Choose a certificate file (.pfx or .p12).</source>
+        <translation>请选择证书文件（.pfx 或 .p12）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="249"/>
+        <source>The picture file was not found.</source>
+        <translation>找不到图片文件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="266"/>
+        <source>Date: </source>
+        <translation>日期：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="266"/>
+        <source>Reason: </source>
+        <translation>原因：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="266"/>
+        <source>Location: </source>
+        <translation>地点：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="273"/>
+        <source>Choose a font for Chinese text first (Tools &gt; Text Font for CJK).</source>
+        <translation>请先在“工具 &gt; 中文字体”中选择中文字体。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="295"/>
+        <source>Untitled</source>
+        <translation>未命名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="297"/>
+        <source>-signed</source>
+        <translation>-已签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="298"/>
+        <source>Save Signed Copy</source>
+        <translation>保存签名副本</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="299"/>
+        <source>PDF files (*.pdf)</source>
+        <translation>PDF 文件 (*.pdf)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="310"/>
+        <source>The document was not signed: %1</source>
+        <translation>未能签名：%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="316"/>
+        <source>Cannot write %1.</source>
+        <translation>无法写入 %1。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="324"/>
+        <source>Signatures</source>
+        <translation>签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="336"/>
+        <source>This document has no digital signatures.</source>
+        <translation>此文档没有数字签名。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="366"/>
+        <source>Shows the saved file; unsaved changes are not included.</source>
+        <translation>显示的是已保存的文件，不包含未保存的修改。</translation>
+    </message>
+</context>
 </TS>

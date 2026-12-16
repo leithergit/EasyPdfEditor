@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "easypdf/document.h"
+#include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "fileio.h"
 
@@ -315,6 +316,13 @@ Security
   encrypt IN OUT --user PW [--owner PW] [--no-print] [--no-copy] [--no-modify]
   decrypt IN OUT --password PW          remove password
   compress IN OUT [--linearize]         recompress streams, object streams
+
+Digital signatures (need the "sign" plugin in plugins/sign next to the program)
+  certs                                 certificates available for signing (store, tokens)
+  sign IN OUT (--pfx F.p12 --password PW | --cert ID [--password PIN]) [--reason R]
+        [--location L] [--contact C] [--name N] [--field NAME]
+        [--visible PAGE,X,Y,W,H] [--image IMG] [--font F.ttf]   adds a signature (incremental)
+  verify IN                             check every signature; exit 0 when all are valid
 )";
 }
 
@@ -1086,6 +1094,76 @@ static int run(int argc, char** argv) {
       std::cout << "note: " << r.keptUnsafe
                 << " hidden item(s) could not be removed safely and stay hidden by the layer settings\n";
     return rc;
+  }
+
+  if (cmd == "certs") {
+    std::vector<SigningCert> certs;
+    std::string err;
+    if (!listSigningCerts(&certs, &err)) return fail("listing certificates", err);
+    for (const auto& c : certs)
+      std::cout << c.id << "\t" << c.subject << "\tissuer: " << c.issuer << "\tvalid " << c.notBefore << " .. "
+                << c.notAfter << (c.onHardware ? "\thardware" : "") << (c.hasPrivateKey ? "" : "\tno key") << "\n";
+    std::cout << certs.size() << " certificate(s)\n";
+    return 0;
+  }
+
+  if (cmd == "sign") {
+    if (!need(2)) return 1;
+    SignOptions o;
+    o.pfxPath = a.get("pfx");
+    o.certId = a.get("cert");
+    o.password = a.get("password");
+    o.reason = a.get("reason");
+    o.location = a.get("location");
+    o.contactInfo = a.get("contact");
+    o.name = a.get("name");
+    o.fieldName = a.get("field");
+    o.imagePath = a.get("image");
+    o.fontFile = a.get("font");
+    if (a.has("visible")) {
+      float v[5] = {0};
+      if (std::sscanf(a.get("visible").c_str(), "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5)
+        return fail("--visible wants PAGE,X,Y,W,H");
+      o.visible = true;
+      o.page = int(v[0]) - 1;
+      o.rect = RectF{v[1], v[2] + v[4], v[1] + v[3], v[2]};
+    }
+    if (o.pfxPath.empty() && o.certId.empty()) return fail("give --pfx FILE or --cert ID");
+    Bytes in, out;
+    if (!readBytes(p[0], &in)) return 1;
+    std::string err;
+    if (!signPdf(in, o, &out, &err)) return fail("signing", err);
+    return writeBytes(p[1], out);
+  }
+
+  if (cmd == "verify") {
+    if (!need(1)) return 1;
+    Bytes in;
+    if (!readBytes(p[0], &in)) return 1;
+    std::vector<SignatureInfo> sigs;
+    std::string err;
+    bool checked = verifySignatures(in, &sigs, &err);
+    if (!err.empty()) std::cerr << "note: " << err << "\n";
+    int bad = 0;
+    for (size_t i = 0; i < sigs.size(); ++i) {
+      const auto& s = sigs[i];
+      std::cout << "signature " << i + 1 << ": " << s.fieldName << ": " << signatureStatusName(s.status) << "\n";
+      if (!s.signer.empty()) std::cout << "  signer:    " << s.signer << "\n";
+      if (!s.signingTime.empty() || !s.time.empty())
+        std::cout << "  time:      " << (s.signingTime.empty() ? s.time : s.signingTime) << "\n";
+      if (!s.reason.empty()) std::cout << "  reason:    " << s.reason << "\n";
+      if (!s.location.empty()) std::cout << "  location:  " << s.location << "\n";
+      std::cout << "  format:    " << s.subFilter << ", revision " << s.revision << " of " << s.revisions
+                << (s.coversWholeFile ? ", covers the whole file" : "") << "\n";
+      if (s.page >= 0)
+        std::cout << "  field:     page " << s.page + 1 << (s.visible ? ", visible" : ", invisible") << "\n";
+      if (s.laterChanges == LaterChanges::Signatures) std::cout << "  later:     only signatures were added\n";
+      if (!s.message.empty()) std::cout << "  note:      " << s.message << "\n";
+      if (s.status != SignatureStatus::Valid) ++bad;
+    }
+    std::cout << sigs.size() << " signature(s), " << sigs.size() - bad << " valid\n";
+    if (!checked && !sigs.empty()) return 2;
+    return bad ? 3 : 0;
   }
 
   usage();

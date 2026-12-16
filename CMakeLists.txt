@@ -13,6 +13,7 @@ option(EASYPDF_BUILD_GUI "Build the Qt 6 desktop application" ON)
 option(EASYPDF_WITH_QPDF "Use qpdf for encryption / optimisation" ON)
 option(EASYPDF_BUILD_TESTS "Build unit tests" ON)
 option(EASYPDF_WITH_HARFBUZZ "Use HarfBuzz hb-subset to subset embedded fonts" ON)
+option(EASYPDF_BUILD_SIGN_PLUGIN "Build the optional digital-signature plugin (plugins/sign)" ON)
 
 set(PDFIUM_DIR "${CMAKE_SOURCE_DIR}/third_party/pdfium" CACHE PATH
     "PDFium prebuilt SDK (layout of github.com/bblanchon/pdfium-binaries)")
@@ -68,7 +69,8 @@ else()
   set(_core_kind STATIC)
 endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
-  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp)
+  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
+  src/core/signature.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
@@ -125,7 +127,9 @@ if(NOT MSVC)
   set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/app/instance.cpp
+    src/app/signdialogs.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
+    src/core/signature.cpp  # signing / checking is bound by qpdf parsing and hashing
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
@@ -137,6 +141,11 @@ if(WIN32)
   target_link_libraries(easypdf-cli PRIVATE shell32)
 endif()
 
+# ---------------------------------------------------------------- plugins
+if(EASYPDF_BUILD_SIGN_PLUGIN)
+  add_subdirectory(plugins/sign)
+endif()
+
 # ---------------------------------------------------------------- GUI
 if(EASYPDF_BUILD_GUI)
   find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets PrintSupport)
@@ -144,6 +153,7 @@ if(EASYPDF_BUILD_GUI)
   qt_add_executable(easypdf
     src/app/main.cpp
     src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
+    src/app/signdialogs.cpp src/app/signdialogs.h
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
     src/app/instance.cpp src/app/instance.h
@@ -225,6 +235,21 @@ if(EASYPDF_BUILD_TESTS)
   add_executable(feature_tests tests/feature_tests.cpp)
   target_link_libraries(feature_tests PRIVATE easypdf_core)
   add_test(NAME feature_tests COMMAND feature_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  # Digital signatures (needs the plugin built into <build>/plugins/sign), see tests/sign_tests.cpp.
+  if(TARGET easypdf-sign)
+    add_executable(sign_tests tests/sign_tests.cpp)
+    target_link_libraries(sign_tests PRIVATE easypdf_core)
+    target_compile_definitions(sign_tests PRIVATE
+      EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>
+      EASYPDF_SIGN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/sign")
+    if(EASYPDF_WITH_QPDF)
+      target_link_libraries(sign_tests PRIVATE ${EASYPDF_QPDF_TARGET})
+      target_compile_definitions(sign_tests PRIVATE POINTERHOLDER_TRANSITION=4)
+    endif()
+    add_dependencies(sign_tests easypdf-sign)
+    add_test(NAME sign_tests COMMAND sign_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(sign_tests PROPERTIES ENVIRONMENT "EASYPDF_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+  endif()
   if(UNIX AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME cli_tests COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.sh ${CMAKE_CURRENT_BINARY_DIR})
   endif()
@@ -245,7 +270,7 @@ endif()
 
 # Windows has no RPATH: put pdfium.dll next to every executable in the build tree.
 if(WIN32)
-  foreach(t easypdf easypdf-cli core_tests feature_tests gui_tests)
+  foreach(t easypdf easypdf-cli core_tests feature_tests sign_tests gui_tests)
     if(TARGET ${t})
       add_custom_command(TARGET ${t} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${PDFIUM_DIR}/bin/pdfium.dll" $<TARGET_FILE_DIR:${t}>)

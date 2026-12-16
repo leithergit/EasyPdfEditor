@@ -173,6 +173,41 @@ ZH = {
  'Do you want to save the changes you made to \u201c%1\u201d?': '要保存对\u201c%1\u201d所做的更改吗？',
  'Do you want to save the changes to %n documents?': '要保存对 %n 个文档所做的更改吗？',
  "Your changes will be lost if you don't save them.": '如果不保存，所做的更改将会丢失。',
+ # digital signatures (src/app/signdialogs.cpp)
+ 'Digital signatures need the signature plugin: copy the plugins/sign folder next to the program.':
+   '数字签名需要签名插件：把 plugins/sign 文件夹复制到程序所在目录即可。',
+ 'Wrong password.': '密码错误。', 'Wrong PIN.': 'PIN 码错误。', 'Signing was cancelled.': '签名已取消。',
+ 'The certificate file cannot be read.': '无法读取证书文件。',
+ 'This is not a .pfx / .p12 certificate file.': '这不是 .pfx / .p12 证书文件。',
+ 'The certificate was not found (was the card removed?).': '找不到该证书（智能卡是否已拔出？）。',
+ 'Password-protected documents cannot be signed. Remove the password first, then sign.':
+   '无法对加密文档签名。请先移除密码，再签名。',
+ 'Valid': '有效', 'Invalid: the signed content does not match': '无效：签名内容不一致',
+ 'Intact, but the signer is not trusted': '内容完整，但签名人不受信任',
+ 'Signed, but the document was changed afterwards': '已签名，但签名后文档被修改过',
+ 'Cannot be checked': '无法验证', 'Not checked': '未验证', 'Status:': '状态：', 'Signer:': '签名人：',
+ 'Signed on:': '签名时间：', 'Reason:': '原因：', 'Location:': '地点：', 'Contact:': '联系方式：',
+ 'Field:': '签名域：', '%1, visible on page %2': '%1，显示在第 %2 页', '%1, not visible (page %2)': '%1，不可见（第 %2 页）',
+ 'Covers:': '覆盖范围：', 'the whole document': '整个文档', 'revision %1 of %2': '第 %1 版（共 %2 版）',
+ 'Later:': '之后：', 'only signatures were added': '只添加了签名', 'Certificate:': '证书：', 'expired': '已过期',
+ 'Format:': '格式：', 'Details:': '详情：', 'Choose...': '选择...', 'Sign Document': '数字签名',
+ ' (issued by %1)': '（颁发者 %1）', ', until %1': '，有效期至 %1', ', smart card': '，智能卡',
+ 'Certificate file (.pfx, .p12)': '证书文件 (.pfx, .p12)', 'File:': '文件：', 'Certificate File': '证书文件',
+ 'Certificate files (*.pfx *.p12);;All files (*)': '证书文件 (*.pfx *.p12);;所有文件 (*)',
+ 'Show the signature on the page': '在页面上显示签名', 'Bottom left': '左下角', 'Top left': '左上角',
+ 'Picture:': '图片：', 'Signature Picture': '签名图片', 'optional, e.g. a handwritten signature': '可选，例如手写签名',
+ 'Unsaved changes are added to the signed copy; the existing signatures then show that the document changed after they were made.':
+   '未保存的修改会一并写入签名副本；已有的签名会显示文档在签名后被修改过。',
+ 'Unsaved changes are saved into the signed copy.': '未保存的修改会一并写入签名副本。',
+ 'The signed copy keeps the original bytes and adds the signature at the end, so earlier signatures stay valid.':
+   '签名副本保留原文件内容，只在末尾追加签名，因此原有签名仍然有效。',
+ 'PIN:': 'PIN 码：', 'leave empty to be asked by the card': '留空则由智能卡弹窗询问',
+ 'Choose a certificate file (.pfx or .p12).': '请选择证书文件（.pfx 或 .p12）。',
+ 'The picture file was not found.': '找不到图片文件。', 'Date: ': '日期：', 'Reason: ': '原因：', 'Location: ': '地点：',
+ 'Choose a font for Chinese text first (Tools > Text Font for CJK).': '请先在“工具 > 中文字体”中选择中文字体。',
+ '-signed': '-已签名', 'Save Signed Copy': '保存签名副本', 'The document was not signed: %1': '未能签名：%1',
+ 'Cannot write %1.': '无法写入 %1。', 'Signatures': '签名', 'This document has no digital signatures.': '此文档没有数字签名。',
+ 'Shows the saved file; unsaved changes are not included.': '显示的是已保存的文件，不包含未保存的修改。',
 }
 # Shortcuts and formats that must stay as they are.
 KEEP = {'Ctrl+D', 'Ctrl+2', 'Ctrl+1', 'Ctrl+0', 'Ctrl+G', 'F4', 'Ctrl+Shift+-', 'Ctrl+Shift++',

@@ -5,6 +5,7 @@ set -eu
 
 [ $# -ge 1 ] || { echo "usage: $0 BUILD_DIR" >&2; exit 2; }
 B="$(cd "$1" && pwd)/easypdf-cli"
+SIGNDATA="$(cd "$(dirname "$0")" && pwd)/data/sign"
 [ -x "$B" ] || { echo "no easypdf-cli in $1" >&2; exit 2; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -216,6 +217,36 @@ ok "meta on encrypted" meta enc.pdf menc.pdf --set Title=Locked --password pw1
 has "meta encrypted result" "Title: Locked" meta menc.pdf --password pw1
 has "still encrypted" "encrypted: yes" info menc.pdf --password pw1
 rc "wrong password" 1 meta enc.pdf bad.pdf --set Title=x --password nope
+
+# ---- digital signatures (only when the sign plugin was built) -------------------------------
+if ls "$(dirname "$B")"/plugins/sign/*easypdf-sign* >/dev/null 2>&1; then
+  export EASYPDF_SIGN_TRUST="$SIGNDATA/ca.pem"
+  ok "sign certs" certs
+  ok "sign pfx" sign d.pdf sg1.pdf --pfx "$SIGNDATA/alice.p12" --password test123 --reason "Hello World" --location Here
+  rc "verify signed" 0 verify sg1.pdf
+  has "verify signer" "signer:    CN=Alice 123" verify sg1.pdf
+  has "verify reason" "reason:    Hello World" verify sg1.pdf
+  ok "sign twice visible" sign sg1.pdf sg2.pdf --pfx "$SIGNDATA/bob-ec.p12" --password test123 --visible 1,72,650,200,60
+  rc "verify two" 0 verify sg2.pdf
+  has "first signature kept" "later:     only signatures were added" verify sg2.pdf
+  if cmp -s sg1.pdf <(head -c "$(wc -c <sg1.pdf)" sg2.pdf); then pass=$((pass + 1)); else : >out.log; bad "incremental: original bytes kept"; fi
+  # flip one byte inside the first signed range
+  cp sg1.pdf sgbad.pdf
+  printf 'X' | dd of=sgbad.pdf bs=1 seek=200 conv=notrunc 2>/dev/null
+  rc "verify tampered" 3 verify sgbad.pdf
+  has "tampered is invalid" ": invalid" verify sgbad.pdf
+  rc "sign wrong password" 1 sign d.pdf x.pdf --pfx "$SIGNDATA/alice.p12" --password nope
+  has "wrong password message" "wrong password" sign d.pdf x.pdf --pfx "$SIGNDATA/alice.p12" --password nope
+  ok "sign self-signed" sign d.pdf sg3.pdf --pfx "$SIGNDATA/self.p12" --password test123
+  has "self-signed is unknown signer" "unknown signer" verify sg3.pdf
+  ok "encrypt for sign" encrypt d.pdf encs.pdf --user pw1
+  has "sign refuses encrypted" "encrypted" sign encs.pdf x.pdf --pfx "$SIGNDATA/alice.p12" --password test123
+  if command -v qpdf >/dev/null; then
+    if qpdf --check sg2.pdf >out.log 2>&1; then pass=$((pass + 1)); else bad "qpdf --check signed"; fi
+  fi
+else
+  echo "cli_tests: sign plugin not built, signature checks skipped"
+fi
 
 echo "cli_tests: $pass passed, $fails failed"
 [ "$fails" = 0 ]

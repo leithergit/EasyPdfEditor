@@ -139,6 +139,9 @@ class Document {
   bool needsFullSave() const { return fullSaveOnly_; }
   void requireFullSave() { fullSaveOnly_ = true; }  // set by redact(); for other destructive ops
   std::unique_ptr<Document> clone();  // via save+reload (used for undo snapshots)
+  // The bytes the document was opened from (unchanged by later edits). Signatures are
+  // checked against these; saveToMemory() would rewrite the file.
+  const std::vector<uint8_t>& sourceBytes() const { return data_; }
 
   // Info -------------------------------------------------------------------
   int pageCount() const;
