@@ -13,6 +13,11 @@
 - **安全**：AES-256 加密、移除密码、真正的涂黑（查找并涂黑）、清除隐藏信息
 - **界面**：Apple 风格，浅色/深色（夜间模式）、双页、全屏；多文档标签页（Ctrl+W 关闭，Ctrl+Tab 切换，可拖动排序；从资源管理器再打开 PDF 会作为新标签页加入已运行的窗口）
 - **其他**：压缩优化、图片转 PDF
+- **插件（可选，各自一个压缩包，解压到程序目录即可用，删掉文件夹即去掉；不用时不加载）**：
+  - 数字签名：签署与验证（Windows 用系统证书库，含智能卡；也可用 .pfx/.p12），插件 0.03 MB（Linux 0.2 MB）
+  - OCR：扫描件转可搜索 PDF、查看识别文字，中英文，插件约 6 MB（含模型）
+  - Office 互转：Word/Excel/PPT/WPS 转 PDF（调用电脑上已有的 Office、WPS 或 LibreOffice）；PDF 转 DOCX/XLSX/PPTX/RTF/HTML/TXT（自带），插件约 0.2 MB
+  - XFA 表单：静态 XFA 表单直接填写；动态 XFA 表单导出/导入数据、排版成普通页面（排版引擎约 33 MB，需另下载放进插件文件夹）
 - **命令行**：`easypdf-cli` 可批量完成以上大多数操作（`easypdf-cli` 不带参数可看用法）
 
 技术栈：C++17 + PDFium（BSD/Apache）+ Qt 6.12 Widgets（LGPL，动态链接）+ qpdf（Apache）+ HarfBuzz（MIT），全部可用于商业产品。
@@ -23,7 +28,7 @@
 - 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
 - 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-下载包（在 dist/ 目录）：Linux x86-64 的 tar.xz 16.3 MB，Windows x64 的免安装 zip 22.6 MB（解压后约 54 MB，其中本程序自己约 2 MB，其余是 PDFium 和 Qt）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
+下载包（在 dist/ 目录，0.3.0）：Windows x64 免安装 zip 15.4 MB（解压后 35.4 MB），Linux x86-64 tar.xz 16.4 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB、数字签名 0.015 MB（Windows 大小）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
 
 快速构建（Linux）：
 

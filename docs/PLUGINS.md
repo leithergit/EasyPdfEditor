@@ -128,7 +128,7 @@ deflate），zip 打包和 CRC32 自己写。程序启动时间不受影响（�
 |---|---|---|
 | Microsoft Word / Excel / PowerPoint | COM（`IDispatch`，ole32/oleaut32，无额外库） | `ExportAsFixedFormat` / `SaveAs` PDF |
 | WPS 文字 / 表格 / 演示 | COM：`KWps.Application`、`KET.Application`、`KWPP.Application` | 与 MS Office 接口兼容 |
-| LibreOffice（安装版或绿色版） | `soffice --headless --convert-to pdf` | 独立的临时配置目录 `-env:UserInstallation`，不碰用户自己的配置 |
+| LibreOffice（安装版或绿色版） | `soffice --headless --convert-to pdf` | 独立的配置目录 `-env:UserInstallation`（Linux 为 `~/.cache/easypdf-office`，权限 0700；Windows 在临时目录里用 mkdtemp 新建），不碰用户自己的配置 |
 
 - **只读检测**：`CLSIDFromProgID` 判断 COM 是否注册；LibreOffice 读注册表
   `SOFTWARE\LibreOffice\UNO\InstallPath`（只读）、Program Files、PATH、`/usr/lib/libreoffice`

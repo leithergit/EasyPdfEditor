@@ -19,18 +19,39 @@
 
 | 文件 | 类型 | 函数 | 简介 |
 |---|---|---|---|
-| `src/core/easypdf/document.h` | 18 | 116 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
-| `src/core/easypdf/structure.h` | 12 | 14 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
+| `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
+| `src/core/easypdf/document.h` | 18 | 118 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
+| `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
+| `src/core/easypdf/signature.h` | 5 | 7 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
+| `src/core/easypdf/structure.h` | 14 | 15 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
+| `src/core/easypdf/xfa.h` | 4 | 10 | EasyPdf Editor - XFA forms without an XFA engine (no V8). |
 | `src/app/appicon.h` | 0 | 1 | Application icon from the Qt resource added by cmake/AppIcon.cmake (easypdf_add… |
-| `src/app/dialogs.h` | 1 | 8 |  |
+| `src/app/convertdialogs.h` | 0 | 6 | EasyPdf Editor - dialogs for the "office" (Office <-> PDF) and "xfa" plugins. |
+| `src/app/dialogs.h` | 1 | 9 |  |
 | `src/app/icons.h` | 0 | 5 |  |
-| `src/app/mainwindow.h` | 1 | 5 |  |
-| `src/app/pageview.h` | 4 | 74 |  |
+| `src/app/instance.h` | 0 | 2 |  |
+| `src/app/mainwindow.h` | 2 | 16 |  |
+| `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
+| `src/app/pageview.h` | 4 | 76 |  |
 | `src/app/sidebar.h` | 1 | 22 |  |
-| `src/app/theme.h` | 0 | 3 |  |
-| `src/cli/main.cpp` | — | 61 个命令 | easypdf-cli 命令行命令 |
+| `src/app/signdialogs.h` | 0 | 3 | Digital signature dialogs (sign, list/verify). |
+| `src/app/starttrace.h` | 0 | 6 | Opt-in start-up trace (EASYPDF_STARTUP_TRACE=1 or --startup-trace). |
+| `src/app/theme.h` | 0 | 4 |  |
+| `src/cli/main.cpp` | — | 73 个命令 | easypdf-cli 命令行命令 |
 
-合计：37 个类型，248 个函数，61 个命令行命令。
+合计：55 个类型，321 个函数，73 个命令行命令。
+
+## src/core/easypdf/convert.h
+
+> EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin (plugins/office/). Formats are taken from the file extensions.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `officePluginAvailable` | easypdf | `bool officePluginAvailable()` | file check only; nothing is loaded |
+| `conversionFormats` | easypdf | `std::string conversionFormats(std::string* error = nullptr)` | "from>to" pairs the plugin can do on this machine right now, e.g. "docx>pdf,pdf>docx"; "" with error set when the plugin is missing. |
+| `fileExtension` | easypdf | `std::string fileExtension(const std::string& path)` | Lower-case extension without the dot ("" when none). |
+| `convertFile` | easypdf | `bool convertFile(const std::string& in, const std::string& out, std::string* error = nullptr, const std::function<bool(int, int)>& progress = nullptr, std::string* log = nullptr)` | Converts `in` to `out`. progress(done, total) is called during long work and returns false to cancel. `log` receives the plugin's notes (e.g. which program did an Office -> PDF job). |
 
 ## src/core/easypdf/document.h
 
@@ -96,8 +117,10 @@
 | `saveToMemory` | Document | `std::vector<uint8_t> saveToMemory(bool incremental = false)` | `incremental` is ignored (a full rewrite is done) once needsFullSave() is true: an incremental update would keep every original object, e.g. redacted text. |
 | `save` | Document | `bool save(const std::string& path, bool incremental = false, std::string* error = nullptr)` | （同上） |
 | `needsFullSave` | Document | `bool needsFullSave() const` | （同上） |
+| `signatureCount` | Document | `int signatureCount()` | signature fields with a value (cheap: PDFium only) |
 | `requireFullSave` | Document | `void requireFullSave()` | set by redact(); for other destructive ops |
 | `clone` | Document | `std::unique_ptr<Document> clone()` | via save+reload (used for undo snapshots) |
+| `sourceBytes` | Document | `const std::vector<uint8_t>& sourceBytes() const` | The bytes the document was opened from (unchanged by later edits). Signatures are checked against these; saveToMemory() would rewrite the file. |
 
 ### Info
 
@@ -235,6 +258,59 @@
 | `modified` | Document | `bool modified() const` |  |
 | `setModified` | Document | `void setModified(bool m)` |  |
 
+## src/core/easypdf/ocr.h
+
+> EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through the optional OCR plugin (plugins/ocr, loaded on first use; see easypdf/plugins.h).
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `OcrOptions` | easypdf | `struct OcrOptions { pages, lang, dpi, force, progress }` |  |
+| `OcrWord` | easypdf | `struct OcrWord { text, origin, end, top, box, line, confidence }` | One recognised word, page space. |
+| `OcrPageResult` | easypdf | `struct OcrPageResult { page, skipped, words }` |  |
+| `OcrReport` | easypdf | `struct OcrReport { recognised, skipped, words }` |  |
+| `ocrAvailable` | easypdf | `bool ocrAvailable()` | the plugin folder is present (does not load it) |
+| `ocrLanguages` | easypdf | `std::string ocrLanguages(std::string* error = nullptr)` | Languages of the installed plugin, e.g. "zh,en"; loads the plugin. "" + error when missing. |
+| `pageHasText` | easypdf | `bool pageHasText(Document& doc, int page)` | True when the page has extractable text (other than white space). |
+| `ocrRecognize` | easypdf | `bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResult>* out, std::string* error = nullptr)` | Renders the pages to grey at opt.dpi and recognises them. Pages with text are skipped (result marked skipped) unless opt.force. False on error or cancel ("cancelled"). |
+| `ocrResultText` | easypdf | `std::string ocrResultText(const std::vector<OcrPageResult>& pages)` | Plain text of the results: words joined by spaces, one line per text line, pages separated by a form feed. |
+| `ocrTextLayer` | easypdf | `std::vector<TextLayerPage> ocrTextLayer(const std::vector<OcrPageResult>& pages)` | Text-layer words (addTextLayer) for the results. |
+| `ocrPages` | easypdf | `std::unique_ptr<Document> ocrPages(Document& doc, const OcrOptions& opt, OcrReport* report = nullptr, Bytes* before = nullptr, std::string* error = nullptr)` | Recognise + add an invisible text layer. Returns the new document (nullptr with error on failure, cancel, or when no page needed OCR). `before` receives the serialised input (the undo step for the GUI). |
+
+## src/core/easypdf/plugins.h
+
+> EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). Loaded lazily on first use; see src/plugin/easypdf_plugin.h for the ABI.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `PluginInfo` | easypdf | `struct PluginInfo { id, name, version, licenses, path, kind }` |  |
+| `pluginSearchDirs` | easypdf | `std::vector<std::string> pluginSearchDirs()` | Folders searched, in order: $EASYPDF_PLUGIN_PATH (';' or ':' separated; relative entries are taken from the current folder), <exe dir>/plugins, <exe dir>/../lib/easypdf/plugins (Linux install layout). |
+| `availablePluginIds` | easypdf | `std::vector<std::string> availablePluginIds()` | Lists the plugins that are present without loading them (file names only), so start-up never pays for plugins. |
+| `pluginAvailable` | easypdf | `bool pluginAvailable(const std::string& id)` | （同上） |
+| `PluginPackage` | easypdf | `struct PluginPackage { archive, into, adds }` | How to add a missing plugin: unpack `archive` (its download's file name) into `into` (the program folder); that adds the folder `adds`, e.g. "plugins/ocr". |
+| `pluginPackage` | easypdf | `PluginPackage pluginPackage(const std::string& id)` | （同上） |
+| `loadPlugin` | easypdf | `const EpPlugin* loadPlugin(const std::string& id, std::string* error = nullptr)` | Loads plugin `id` once and returns its descriptor, or nullptr (error set; for a missing plugin it says how to add it). The library stays loaded until process exit; a library that turns out not to be a usable plugin is unloaded again. |
+| `pluginHost` | easypdf | `EpHost* pluginHost(const std::string& id)` | Host block handed to the plugin (log/progress may be set by the caller before use; they are read on every call). |
+| `executableDir` | easypdf | `std::string executableDir()` | Path of the running executable's folder (UTF-8). |
+
+## src/core/easypdf/signature.h
+
+> EasyPdf Editor - PDF digital signatures (read, verify, sign). Reading needs only qpdf. Signing and verifying need the optional "sign" plugin (plugins/sign: Windows CryptoAPI, or Mbed TLS on Linux/macOS), loaded on first use. A new signature is written as an incremental update appended to the original bytes, so signatures that are already in the file stay valid.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `signPluginAvailable` | easypdf | `bool signPluginAvailable()` | True when the "sign" plugin is present (does not load it). |
+| `SigningCert` | easypdf | `struct SigningCert { id, subject, issuer, notBefore, notAfter, hasPrivateKey, onHardware }` |  |
+| `listSigningCerts` | easypdf | `bool listSigningCerts(std::vector<SigningCert>* out, std::string* error = nullptr)` | Certificates the plugin can sign with (Windows certificate store "MY", PKCS#11 tokens). |
+| `commonName` | easypdf | `std::string commonName(const std::string& subject)` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice 123"); the whole string when it has no CN. |
+| `SignOptions` | easypdf | `struct SignOptions { certId, pfxPath, password, reason, location, contactInfo, name, fieldName, visible, page, rect, imagePath, fontFile, appearanceLines, dateLabel, reasonLabel, locationLabel, reserve }` |  |
+| `signPdf` | easypdf | `bool signPdf(const std::vector<uint8_t>& in, const SignOptions& opt, std::vector<uint8_t>* out, std::string* error = nullptr)` | Signs `in` (the bytes of a saved, unencrypted PDF) and appends the signature as an incremental update. *out = in + update. |
+| `SignatureStatus` | easypdf | `enum class SignatureStatus { NotChecked, Valid, Invalid, UnknownSigner, ModifiedAfterSigning, CannotCheck }` |  |
+| `signatureStatusName` | easypdf | `const char* signatureStatusName(SignatureStatus s)` | "valid", "invalid", ... |
+| `LaterChanges` | easypdf | `enum class LaterChanges { None, Signatures, Other }` | Every object that a later incremental update adds or changes is examined. Accepted ("Signatures"): the same catalog object and /Encrypt in the trailer (/Info and /ID may change, as tools update dates and the file identifier); new signature value dictionaries; new signature widgets/fields whose OWN /FT is /Sig (a widget kid only under a new top-level signature field), in the form's /Fields, without actions, holding a new signature value if they have an appearance, with their /AP streams and the new fonts, images and XObjects these use; an empty signature field of the signed revision gaining /V, /AP, /AS; the AcroForm gaining /Fields entries, /SigFlags, /DR entries or a /DA it lacked; page /Annots gaining such widgets; /DSS (and VRI) data, /Perms, /Extensions, /Metadata and /Info; cross- reference and object streams. Anything else, a removed object, or a reference in the signed revision to an object number only defined later, is "Other". |
+| `SignatureInfo` | easypdf | `struct SignatureInfo { fieldName, page, rect, visible, name, time, reason, location, contactInfo, filter, subFilter, type, byteRange, byteRangeValid, coversRevision, coversWholeFile, signedLength, revision, revisions, laterChanges, changes, contents, status, signatureValid, … }` |  |
+| `readSignatures` | easypdf | `std::vector<SignatureInfo> readSignatures(const std::vector<uint8_t>& pdf, std::string* error = nullptr)` | Lists the signature fields that hold a signature, in the order of the form's field tree. |
+| `verifySignatures` | easypdf | `bool verifySignatures(const std::vector<uint8_t>& pdf, std::vector<SignatureInfo>* sigs, std::string* error = nullptr)` | readSignatures + cryptographic check through the plugin; fills status and details. Returns false (error set) when the plugin is missing; sigs are still listed then. |
+
 ## src/core/easypdf/structure.h
 
 > EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page labels, sanitising, new form fields). These rewrite the PDF bytes with qpdf; the caller reopens the result with Document::openMemory (see applyTransform).
@@ -298,12 +374,48 @@
 | `Kind` | FieldSpec | `enum class Kind { Text, CheckBox, MultiLineText }` |  |
 | `addFormField` | easypdf | `bool addFormField(const Bytes& in, const std::string& password, const FieldSpec& spec, Bytes* out, std::string* error = nullptr)` |  |
 
+### Invisible text layer (OCR)
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `TextLayerWord` | easypdf | `struct TextLayerWord { origin, end, top, text, spaceAfter }` | One word of a text layer: its text and where it sits on the page. The word box is given by its baseline start, baseline end and top-left corner (page space), so rotated pages and tilted lines work too. |
+| `TextLayerPage` | easypdf | `struct TextLayerPage { page, words }` |  |
+| `addTextLayer` | easypdf | `bool addTextLayer(const Bytes& in, const std::string& password, const std::vector<TextLayerPage>& pages, Bytes* out, std::string* error = nullptr)` | Adds the words as invisible text (render mode 3) so the pages become searchable and the text selectable / copyable. Uses one tiny glyph-less CID font (Type0, Identity-H, ToUnicode) for every script, as Tesseract's PDF renderer does, so no CJK font is embedded. Each word is stretched (Tz) to its box. Existing content is wrapped in q/Q first. |
+
 ### Helper
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `Transform` | easypdf | `using Transform = std::function<bool(const Bytes& in, const std::string& password, Bytes* out, std::string* error)>` | Serialise `doc`, run `fn`, and open the result. Returns nullptr (and sets error) on failure. |
 | `applyTransform` | easypdf | `std::unique_ptr<Document> applyTransform(Document& doc, const Transform& fn, std::string* error = nullptr)` | （同上） |
+
+## src/core/easypdf/xfa.h
+
+> EasyPdf Editor - XFA forms without an XFA engine (no V8). PDFium is built without XFA, so it shows AcroForm fields only. These functions read and write the XFA form data (the "datasets" packet) with qpdf, keep it in step with the AcroForm fields of static XFA forms, and call the optional "xfa" plugin (an XFA-capable PDFium in a helper process) to turn a dynamic form into a static PDF.
+
+### 未分节
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `Bytes` | easypdf | `using Bytes = std::vector<uint8_t>` |  |
+| `XfaKind` | easypdf | `enum class XfaKind { None, Static, Dynamic }` |  |
+| `XfaInfo` | easypdf | `struct XfaInfo { kind, needsRendering, acroFields, packets, datasetsSize }` |  |
+| `xfaKind` | easypdf | `XfaKind xfaKind(Document& doc)` | Cheap check on an open document (PDFium's FPDF_GetFormType; no parsing of XFA). |
+| `xfaInfo` | easypdf | `bool xfaInfo(const Bytes& in, const std::string& password, XfaInfo* info, std::string* error = nullptr)` | Full report (qpdf). Returns false only when the file cannot be read. |
+| `exportXfaData` | easypdf | `bool exportXfaData(const Bytes& in, const std::string& password, std::string* xml, std::string* error = nullptr)` | The datasets packet (<xfa:datasets>...</xfa:datasets>), i.e. the form data, as XML. |
+| `XfaImportReport` | easypdf | `struct XfaImportReport { fieldsSet, fieldsMissing }` |  |
+| `importXfaData` | easypdf | `bool importXfaData(const Bytes& in, const std::string& password, const std::string& xml, Bytes* out, XfaImportReport* report = nullptr, std::string* error = nullptr)` | Replaces the form data. `xml` is a datasets packet as exported, or a bare data document (<form1>...</form1>), which is wrapped into <xfa:datasets><xfa:data>. AcroForm fields that map to a data value (normal XFA binding by name; see docs/PLUGINS.md) are filled too, so viewers without XFA show the same values. |
+| `syncXfaData` | easypdf | `bool syncXfaData(const Bytes& in, const std::string& password, Bytes* out, int* written = nullptr, std::string* error = nullptr)` | Writes the AcroForm field values into the datasets packet (static XFA forms), so Adobe Reader, which shows the XFA data, agrees with the values filled in here. Returns false on error; *written = number of data values written. |
+| `removeXfa` | easypdf | `bool removeXfa(const Bytes& in, const std::string& password, Bytes* out, std::string* error = nullptr)` | Removes the XFA part (and NeedsRendering), leaving a plain AcroForm document that every viewer shows the same way. For static forms only; a dynamic form has no AcroForm to keep. |
+| `xfaDataPath` | easypdf | `std::vector<std::string> xfaDataPath(const std::string& fieldName)` | XFA field name -> data path of the normal binding: "form1[0].#subform[0].Name[1]" -> {"form1#0", "Name#1"} (unnamed "#..." levels dropped, index kept after '#'). |
+
+### optional "xfa" plugin (XFA-capable PDFium in a helper process)
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `xfaPluginAvailable` | easypdf | `bool xfaPluginAvailable()` |  |
+| `xfaEngineInstalled` | easypdf | `bool xfaEngineInstalled()` | True when the plugin is present AND its XFA engine (PDFium V8 build, fetched separately by scripts/fetch-pdfium-xfa.*) sits next to the helper, or EASYPDF_XFA_PDFIUM names one. File checks only: nothing is loaded. |
+| `xfaFlatten` | easypdf | `bool xfaFlatten(const std::string& inPath, const std::string& password, const std::string& outPath, int dpi, std::string* error = nullptr, const std::function<bool(int, int)>& progress = nullptr)` | Draws every page of an XFA form, with its current data, into a new PDF (one image per page at `dpi`). progress(done, total) returns false to cancel. |
 
 ## src/app/appicon.h
 
@@ -312,6 +424,19 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `easypdfAppIcon` | (全局) | `inline QIcon easypdfAppIcon()` |  |
+
+## src/app/convertdialogs.h
+
+> EasyPdf Editor - dialogs for the "office" (Office <-> PDF) and "xfa" plugins. Free functions, so the main window only adds menu actions that call them. Everything runs on the GUI thread (PDFium is not thread-safe); a progress dialog keeps the window alive.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `convertToPdfDialog` | (全局) | `QString convertToPdfDialog(QWidget* parent)` | Asks for an Office / WPS / OpenDocument file and a PDF name, converts it with the Office, WPS or LibreOffice already on this machine, and returns the PDF's path ("" when cancelled or failed; errors are shown). Offers to pick a portable LibreOffice folder when none is found. |
+| `exportOfficeDialog` | (全局) | `void exportOfficeDialog(QWidget* parent, const QString& pdfPath)` | Exports the PDF file at pdfPath (as saved on disk) to DOCX, XLSX, PPTX, RTF, HTML or TXT. |
+| `xfaNotice` | (全局) | `QString xfaNotice(const easypdf::Document& doc)` | One line for an info bar when doc is an XFA form, "" otherwise (cheap: no XFA parsing). |
+| `xfaExportDataDialog` | (全局) | `void xfaExportDataDialog(QWidget* parent, const QString& pdfPath, const QString& password = {})` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
+| `xfaImportDataDialog` | (全局) | `QString xfaImportDataDialog(QWidget* parent, const QString& pdfPath, const QString& password = {})` | Loads XFA form data from an XML file into a copy of the PDF; returns the copy's path, or "". |
+| `xfaLayoutDialog` | (全局) | `QString xfaLayoutDialog(QWidget* parent, const QString& pdfPath, const QString& password = {})` | Lays a dynamic XFA form out with the "xfa" plugin into a static PDF (page images) chosen by the user; returns its path, or "". Explains how to add the plugin when it is missing. |
 
 ## src/app/dialogs.h
 
@@ -326,6 +451,7 @@
 | `addNote` | FormDialog | `void addNote(const QString& text)` |  |
 | `run` | FormDialog | `bool run()` | adds OK / Cancel and shows the dialog modally; true when accepted |
 | `toColor` | (全局) | `easypdf::Color toColor(const QColor& c)` |  |
+| `pluginMissingText` | (全局) | `QString pluginMissingText(const QString& what, const char* id)` | For a missing plugin `id`: `what` (e.g. "The OCR plugin is not installed.") followed by how to add it (unpack its archive into the program folder), in the UI language. |
 
 ## src/app/icons.h
 
@@ -337,16 +463,45 @@
 | `iconDarkMode` | (全局) | `bool iconDarkMode()` |  |
 | `iconNames` | (全局) | `QStringList iconNames()` | Every icon name makeIcon() knows (handy for tests / icon sheets). |
 
+## src/app/instance.h
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `forwardOrListen` | instance | `bool forwardOrListen(const QStringList& files, const QString& key = QStringLiteral("EasyPdfEditor"))` | Call once, after QApplication exists. With `files` (absolute paths): true when a running instance took them, so this process should quit. Otherwise this process listens for later launches (unless another instance already does) and the result is false. A few system calls: nothing measurable at start-up. `key` names the channel (tests use their own). |
+| `setReceiver` | instance | `void setReceiver(std::function<void(const QStringList&)> open)` | Receives the files handed over by later launches (queued, on the GUI thread). Files that arrived before this call are delivered now. |
+
 ## src/app/mainwindow.h
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
+| `DocumentTab` | (全局) | `struct DocumentTab { doc, history, path, dirty, view, search, findText }` | One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are shared by the window and follow the current tab. |
+| `~DocumentTab` | DocumentTab | `~DocumentTab()` | [析构] the view holds a raw pointer to doc: it goes first |
+| `name` | DocumentTab | `QString name() const` | file name, or "Untitled" |
 | `MainWindow` | (全局) | `class MainWindow : public QMainWindow` |  |
 | `MainWindow` | MainWindow | `explicit MainWindow(QWidget* parent = nullptr)` | [构造] |
-| `openFile` | MainWindow | `bool openFile(const QString& path)` |  |
+| `~MainWindow` | MainWindow | `~MainWindow() override` | [析构] |
+| `openFile` | MainWindow | `bool openFile(const QString& path)` | Opens `path` in a new tab, or shows its tab when it is already open. |
+| `openFiles` | MainWindow | `void openFiles(const QStringList& paths)` | one tab each; waits while a dialog is open |
+| `currentTab` | MainWindow | `DocumentTab* currentTab() const` | Tabs. Every action works on the current tab; plugin dialogs take *currentDoc(). |
+| `currentDoc` | MainWindow | `easypdf::Document* currentDoc() const` |  |
+| `tabCount` | MainWindow | `int tabCount() const` |  |
+| `currentIndex` | MainWindow | `int currentIndex() const` |  |
+| `tabAt` | MainWindow | `DocumentTab* tabAt(int index) const` |  |
+| `setCurrentIndex` | MainWindow | `void setCurrentIndex(int index)` |  |
+| `closeTab` | MainWindow | `bool closeTab(int index)` | asks to save a modified document; false = cancelled |
 | `closeEvent` | MainWindow | `void closeEvent(QCloseEvent*) override` | [受保护] |
 | `dragEnterEvent` | MainWindow | `void dragEnterEvent(QDragEnterEvent*) override` | [受保护] |
 | `dropEvent` | MainWindow | `void dropEvent(QDropEvent*) override` | [受保护] |
+
+## src/app/ocrdialogs.h
+
+> OCR dialogs (Document > OCR). Free functions that only need the document, so any window can call them. They load the OCR plugin on first use.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `ocrPluginCheck` | (全局) | `bool ocrPluginCheck(QWidget* parent)` | True when the OCR plugin folder is installed. Otherwise, with a parent, shows a message on how to add it (copy plugins/ocr next to the program). |
+| `ocrDialog` | (全局) | `std::unique_ptr<easypdf::Document> ocrDialog(QWidget* parent, easypdf::Document& doc, int currentPage, std::vector<uint8_t>* before = nullptr, QString* summary = nullptr)` | Asks for pages, language, resolution and whether pages with text are redone, then recognises them with a cancellable progress dialog and adds an invisible text layer. Returns the new document, or nullptr when cancelled, failed (a message was shown) or nothing changed. `before` receives the old state as bytes (the undo step) and `summary` a one-line result for the status bar. |
+| `ocrTextDialog` | (全局) | `void ocrTextDialog(QWidget* parent, easypdf::Document& doc, int currentPage)` | Same choices, but shows the recognised text in a window (copy / save as .txt). The document is not changed. |
 
 ## src/app/pageview.h
 
@@ -412,6 +567,7 @@
 | `pageRectInViewport` | PageView | `QRect pageRectInViewport(int page) const` |  |
 | `invalidatePage` | PageView | `void invalidatePage(int page)` |  |
 | `invalidateAll` | PageView | `void invalidateAll()` |  |
+| `cachedPages` | PageView | `int cachedPages() const` | Rendered pages held (at most 24 while shown; a hidden view keeps only the pages it showed, so tabs in the background cost about one screenful each). |
 | `currentPageChanged` | PageView | `void currentPageChanged(int page)` | [信号] |
 | `zoomChanged` | PageView | `void zoomChanged(float zoom)` | [信号] |
 | `aboutToModify` | PageView | `void aboutToModify()` | [信号] take an undo snapshot now |
@@ -421,6 +577,7 @@
 | `rectDrawn` | PageView | `void rectDrawn(PageView::Tool tool, int page, easypdf::RectF r)` | [信号] Crop and FormField tools: a rectangle (page space) was dragged; the window decides. |
 | `paintEvent` | PageView | `void paintEvent(QPaintEvent*) override` | [受保护] |
 | `resizeEvent` | PageView | `void resizeEvent(QResizeEvent*) override` | [受保护] |
+| `hideEvent` | PageView | `void hideEvent(QHideEvent*) override` | [受保护] |
 | `scrollContentsBy` | PageView | `void scrollContentsBy(int dx, int dy) override` | [受保护] |
 | `mousePressEvent` | PageView | `void mousePressEvent(QMouseEvent*) override` | [受保护] |
 | `mouseMoveEvent` | PageView | `void mouseMoveEvent(QMouseEvent*) override` | [受保护] |
@@ -459,10 +616,34 @@
 | `aboutToModify` | Sidebar | `void aboutToModify()` | [信号] attachments: take an undo snapshot |
 | `modified` | Sidebar | `void modified()` | [信号] attachments changed |
 
+## src/app/signdialogs.h
+
+> Digital signature dialogs (sign, list/verify). Free functions, independent of MainWindow: the main window wires them into its menus. Both need the optional "sign" plugin (<app>/plugins/sign); without it they say in one sentence how to add it.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `signDocumentDialog` | (全局) | `bool signDocumentDialog(QWidget* parent, easypdf::Document& doc, const QString& path, QString* signedPath, int page = 0, const easypdf::RectF* rect = nullptr, const QString& cjkFont = {})` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 file), reason, location and an optional visible signature, then where to save, and writes a signed copy. The signed bytes are the file at `path` when the document has no unsaved changes; otherwise the document is saved first (incrementally when it is already signed, so the earlier signatures stay checkable). `page` (0-based) and `rect` (page space) preset a visible signature, e.g. from a rectangle drawn on the page; rect == nullptr places it in a page corner. `cjkFont`: .ttf/.ttc for Chinese text in the visible signature. Returns true when a signed copy was written; *signedPath is its path. |
+| `showSignaturesDialog` | (全局) | `void showSignaturesDialog(QWidget* parent, easypdf::Document& doc, const QString& path = {})` | Lists the signatures of the saved file (`path`, or the bytes the document was opened from) with their status, and shows the details of the selected one. |
+| `signingAvailable` | (全局) | `bool signingAvailable()` | True when the "sign" plugin is installed (cheap: looks for the file, does not load it). |
+
+## src/app/starttrace.h
+
+> Opt-in start-up trace (EASYPDF_STARTUP_TRACE=1 or --startup-trace). Prints the time elapsed since the process was created (on Windows the kernel's creation time, so DLL loading before main() counts) at a few milestones, to stderr and appended to <temp>/easypdf-startup.log. When off, mark() is one test of a global flag.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `begin` | starttrace | `bool begin(int argc, char** argv)` | Call first thing in main(); returns whether tracing is on. |
+| `enabled` | starttrace | `bool enabled()` |  |
+| `mark` | starttrace | `void mark(const char* what)` |  |
+| `watch` | starttrace | `void watch(QApplication& app, QWidget* window, bool fileExpected)` | Watches paint events (only while tracing): records "first paint" of `window` and, after fileOpened(), "first page rendered" (first paint of a PageView viewport). Writes the log file at the last milestone: the first page, or the first paint when no file is to be opened. |
+| `fileOpened` | starttrace | `void fileOpened()` |  |
+| `finish` | starttrace | `void finish()` | writes the log file if not written yet |
+
 ## src/app/theme.h
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
+| `installStyle` | theme | `void installStyle()` | Installs the application style. Call it before constructing QApplication: Qt then never creates (and on Windows never loads the plugin for) its default platform style, which would be thrown away by apply() anyway. apply() installs it too when this was not called. |
 | `apply` | theme | `void apply(QApplication& app, bool dark)` | Apply (or re-apply at runtime) the light or dark look. Also switches the line icons (setIconDarkMode) so existing QIcons from makeIcon() repaint. |
 | `systemPrefersDark` | theme | `bool systemPrefersDark()` | True when the OS asks for dark mode (QStyleHints::colorScheme, Qt >= 6.5). Keeps reporting the OS preference even after apply() forced the other scheme. |
 | `isDark` | theme | `bool isDark()` | The scheme last passed to apply(). |
@@ -532,13 +713,25 @@
 | `meta` | easypdf-cli | `meta IN [OUT --set Key=Value ...]` | show or set Title/Author/Subject/Keywords/Creator/Producer |
 | `page-labels` | easypdf-cli | `page-labels IN OUT SPEC` | e.g. "1:r,5:D" (page:style[:prefix[:first]]) |
 | `sanitize` | easypdf-cli | `sanitize IN OUT [--comments] [--bookmarks] [--forms] [--keep-metadata] [--keep-attachments]` |  |
+| `certs` | easypdf-cli | `certs` | certificates available for signing (store, tokens) |
+| `sign` | easypdf-cli | `sign IN OUT (--pfx F.p12 --password PW \| --cert ID [--password PIN]) [--reason R]` |  |
+| `verify` | easypdf-cli | `verify IN` | check every signature; exit 0 when all are valid |
+| `ocr` | easypdf-cli | `ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force]` |  |
+| `formats` | easypdf-cli | `formats` | conversions available on this machine |
+| `convert` | easypdf-cli | `convert IN OUT [--engine auto\|ms\|wps\|lo] [--soffice PATH] [--timeout 120]` |  |
+| `xfa-info` | easypdf-cli | `xfa-info IN` | XFA type, packets, AcroForm fields |
+| `xfa-export-data` | easypdf-cli | `xfa-export-data IN OUT.xml` | save the form data (datasets packet) |
+| `xfa-import-data` | easypdf-cli | `xfa-import-data IN DATA.xml OUT` | replace the form data, fill matching AcroForm fields |
+| `xfa-sync` | easypdf-cli | `xfa-sync IN OUT` | copy AcroForm values into the XFA data (static forms) |
+| `xfa-drop` | easypdf-cli | `xfa-drop IN OUT` | remove XFA, keep the AcroForm (static forms) |
+| `xfa-flatten` | easypdf-cli | `xfa-flatten IN OUT [--dpi 150]` | static PDF of a dynamic form (needs plugins/xfa) |
 
 ## 按功能查找
 
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（77）
+### 页面操作（84）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -552,6 +745,7 @@
 | `addWatermark` | Document | `core/easypdf/document.h` |  |
 | `appendImagePage` | Document | `core/easypdf/document.h` | Create a new page per image (page size = image size in pt at 96 dpi o… |
 | `background` | easypdf-cli | `cli/main.cpp` | colour behind the page content |
+| `cachedPages` | PageView | `app/pageview.h` | Rendered pages held (at most 24 while shown; a hidden view keeps only… |
 | `closePages` | Document | `core/easypdf/document.h` | drop cached page handles |
 | `crop` | easypdf-cli | `cli/main.cpp` | set the crop box (0 0 0 0 resets it) |
 | `cropBox` | Document | `core/easypdf/document.h` | Crop box in page space (the visible area); setCropBox with an empty r… |
@@ -572,6 +766,7 @@
 | `header-footer` | easypdf-cli | `cli/main.cpp` |  |
 | `HeaderFooterOptions` | easypdf | `core/easypdf/document.h` |  |
 | `importPages` | Document | `core/easypdf/document.h` | Import pages (empty list = all) from another document, inserted at `a… |
+| `importXfaData` | easypdf | `core/easypdf/xfa.h` | Replaces the form data. `xml` is a datasets packet as exported, or a… |
 | `insert` | easypdf-cli | `cli/main.cpp` | insert pages of OTHER before AT |
 | `insert-blank` | easypdf-cli | `cli/main.cpp` | insert an A4 page before AT (0 = end) |
 | `insertBlankPage` | Document | `core/easypdf/document.h` |  |
@@ -619,6 +814,11 @@
 | `toQImage` | PageView | `app/pageview.h` | BGRA page image -> QImage (deep copy); `invert` = night mode (brightn… |
 | `Type` | PageObjectInfo | `core/easypdf/document.h` |  |
 | `watermark` | easypdf-cli | `cli/main.cpp` |  |
+| `xfa-flatten` | easypdf-cli | `cli/main.cpp` | static PDF of a dynamic form (needs plugins/xfa) |
+| `xfa-import-data` | easypdf-cli | `cli/main.cpp` | replace the form data, fill matching AcroForm fields |
+| `xfaFlatten` | easypdf | `core/easypdf/xfa.h` | Draws every page of an XFA form, with its current data, into a new PD… |
+| `xfaImportDataDialog` | (全局) | `app/convertdialogs.h` | Loads XFA form data from an XML file into a copy of the PDF; returns… |
+| `XfaImportReport` | easypdf | `core/easypdf/xfa.h` |  |
 
 ### 批注（34）
 
@@ -659,13 +859,14 @@
 | `stamp` | easypdf-cli | `cli/main.cpp` |  |
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
 
-### 文字（33）
+### 文字（53）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
 | `add-text` | easypdf-cli | `cli/main.cpp` |  |
 | `addText` | Document | `core/easypdf/document.h` | fontFile empty: standard Helvetica (Latin only). |
 | `addText` | FormDialog | `app/dialogs.h` |  |
+| `addTextLayer` | easypdf | `core/easypdf/structure.h` | Adds the words as invisible text (render mode 3) so the pages become… |
 | `charCount` | Document | `core/easypdf/document.h` |  |
 | `charIndexAt` | Document | `core/easypdf/document.h` |  |
 | `clearSearch` | PageView | `app/pageview.h` | Search highlighting |
@@ -675,7 +876,24 @@
 | `edit-text` | easypdf-cli | `cli/main.cpp` | replace the text of a text object |
 | `hasSelection` | PageView | `app/pageview.h` |  |
 | `isLatin` | PageView | `app/pageview.h` | True when the built-in Helvetica can show `s` (Latin-1 only); otherwi… |
+| `ocr` | easypdf-cli | `cli/main.cpp` |  |
+| `ocrAvailable` | easypdf | `core/easypdf/ocr.h` | the plugin folder is present (does not load it) |
+| `ocrDialog` | (全局) | `app/ocrdialogs.h` | Asks for pages, language, resolution and whether pages with text are… |
+| `ocrLanguages` | easypdf | `core/easypdf/ocr.h` | Languages of the installed plugin, e.g. "zh,en"; loads the plugin. ""… |
+| `OcrOptions` | easypdf | `core/easypdf/ocr.h` |  |
+| `OcrPageResult` | easypdf | `core/easypdf/ocr.h` |  |
+| `ocrPages` | easypdf | `core/easypdf/ocr.h` | Recognise + add an invisible text layer. |
+| `ocrPluginCheck` | (全局) | `app/ocrdialogs.h` | True when the OCR plugin folder is installed. |
+| `ocrRecognize` | easypdf | `core/easypdf/ocr.h` | Renders the pages to grey at opt.dpi and recognises them. |
+| `OcrReport` | easypdf | `core/easypdf/ocr.h` |  |
+| `ocrResultText` | easypdf | `core/easypdf/ocr.h` | Plain text of the results: words joined by spaces, one line per text… |
+| `ocrTextDialog` | (全局) | `app/ocrdialogs.h` | Same choices, but shows the recognised text in a window (copy / save… |
+| `ocrTextLayer` | easypdf | `core/easypdf/ocr.h` | Text-layer words (addTextLayer) for the results. |
+| `OcrWord` | easypdf | `core/easypdf/ocr.h` | One recognised word, page space. |
+| `pageHasText` | easypdf | `core/easypdf/ocr.h` | True when the page has extractable text (other than white space). |
 | `pageText` | Document | `core/easypdf/document.h` |  |
+| `pluginMissingText` | (全局) | `app/dialogs.h` | For a missing plugin `id`: `what` (e.g. "The OCR plugin is not instal… |
+| `pluginSearchDirs` | easypdf | `core/easypdf/plugins.h` | Folders searched, in order: $EASYPDF_PLUGIN_PATH (';' or ':' separate… |
 | `reset` | TextSearch | `app/pageview.h` |  |
 | `search` | Document | `core/easypdf/document.h` |  |
 | `search` | easypdf-cli | `cli/main.cpp` | find text |
@@ -689,6 +907,8 @@
 | `step` | TextSearch | `app/pageview.h` | A new search starts at the first hit on or after `fromPage`. |
 | `text` | easypdf-cli | `cli/main.cpp` | extract text |
 | `TextDiffLine` | easypdf | `core/easypdf/document.h` | Line-based text comparison of two documents. |
+| `TextLayerPage` | easypdf | `core/easypdf/structure.h` |  |
+| `TextLayerWord` | easypdf | `core/easypdf/structure.h` | One word of a text layer: its text and where it sits on the page. |
 | `textPage` | Document | `core/easypdf/document.h` | cached text page |
 | `textRange` | Document | `core/easypdf/document.h` |  |
 | `textRects` | Document | `core/easypdf/document.h` |  |
@@ -697,7 +917,7 @@
 | `utf16ToUtf8` | easypdf | `core/easypdf/document.h` | UTF helpers |
 | `utf8ToUtf16` | easypdf | `core/easypdf/document.h` | UTF helpers |
 
-### 表单（28）
+### 表单（33）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -726,9 +946,14 @@
 | `hasForm` | Document | `core/easypdf/document.h` |  |
 | `importFormXfdf` | Document | `core/easypdf/document.h` | Form data exchange (XFDF). |
 | `Kind` | FieldSpec | `core/easypdf/structure.h` |  |
+| `readSignatures` | easypdf | `core/easypdf/signature.h` | Lists the signature fields that hold a signature, in the order of the… |
+| `removeXfa` | easypdf | `core/easypdf/xfa.h` | Removes the XFA part (and NeedsRendering), leaving a plain AcroForm d… |
 | `resetForm` | Document | `core/easypdf/document.h` | clears text fields; returns count |
 | `run` | FormDialog | `app/dialogs.h` | adds OK / Cancel and shows the dialog modally; true when accepted |
 | `setFormFieldValue` | Document | `core/easypdf/document.h` | text fields |
+| `syncXfaData` | easypdf | `core/easypdf/xfa.h` | Writes the AcroForm field values into the datasets packet (static XFA… |
+| `xfa-info` | easypdf-cli | `cli/main.cpp` | XFA type, packets, AcroForm fields |
+| `xfaNotice` | (全局) | `app/convertdialogs.h` | One line for an info bar when doc is an XFA form, "" otherwise (cheap… |
 
 ### 结构/标签/书签（44）
 
@@ -779,7 +1004,7 @@
 | `takeBookmarkEdits` | Sidebar | `app/sidebar.h` | Edits made since the last call, oldest first, for easypdf::editOutlin… |
 | `writeOutline` | easypdf | `core/easypdf/structure.h` | Replace the outline; an empty list removes it. |
 
-### 安全/加密（18）
+### 安全/加密（29）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -790,6 +1015,7 @@
 | `decrypt` | easypdf-cli | `cli/main.cpp` | remove password |
 | `encrypt` | easypdf-cli | `cli/main.cpp` |  |
 | `isEncrypted` | Document | `core/easypdf/document.h` |  |
+| `LaterChanges` | easypdf | `core/easypdf/signature.h` | Every object that a later incremental update adds or changes is exami… |
 | `password` | Document | `core/easypdf/document.h` |  |
 | `redact` | Document | `core/easypdf/document.h` | Redaction: permanently removes text, paths and annotations under the… |
 | `redact` | easypdf-cli | `cli/main.cpp` |  |
@@ -800,9 +1026,19 @@
 | `SanitizeOptions` | easypdf | `core/easypdf/structure.h` |  |
 | `SanitizeReport` | easypdf | `core/easypdf/structure.h` |  |
 | `saveWithQpdf` | Document | `core/easypdf/document.h` |  |
+| `sign` | easypdf-cli | `cli/main.cpp` |  |
+| `signatureCount` | Document | `core/easypdf/document.h` | signature fields with a value (cheap: PDFium only) |
+| `SignatureInfo` | easypdf | `core/easypdf/signature.h` |  |
+| `SignatureStatus` | easypdf | `core/easypdf/signature.h` |  |
+| `signatureStatusName` | easypdf | `core/easypdf/signature.h` | "valid", "invalid", ... |
+| `signDocumentDialog` | (全局) | `app/signdialogs.h` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 fi… |
+| `SignOptions` | easypdf | `core/easypdf/signature.h` |  |
+| `signPdf` | easypdf | `core/easypdf/signature.h` | Signs `in` (the bytes of a saved, unencrypted PDF) and appends the si… |
+| `signPluginAvailable` | easypdf | `core/easypdf/signature.h` | True when the "sign" plugin is present (does not load it). |
 | `total` | SanitizeReport | `core/easypdf/structure.h` |  |
+| `xfaInfo` | easypdf | `core/easypdf/xfa.h` | Full report (qpdf). |
 
-### 渲染（19）
+### 渲染（21）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -821,46 +1057,74 @@
 | `setZoom` | PageView | `app/pageview.h` |  |
 | `toViewport` | PageView | `app/pageview.h` |  |
 | `toViewport` | PageView | `app/pageview.h` |  |
+| `watch` | starttrace | `app/starttrace.h` | Watches paint events (only while tracing): records "first paint" of `… |
+| `xfaLayoutDialog` | (全局) | `app/convertdialogs.h` | Lays a dynamic XFA form out with the "xfa" plugin into a static PDF (… |
 | `zoom` | PageView | `app/pageview.h` |  |
 | `zoomChanged` | PageView | `app/pageview.h` | [信号] |
 | `zoomIn` | PageView | `app/pageview.h` |  |
 | `zoomOut` | PageView | `app/pageview.h` |  |
 
-### 导出/转换（11）
+### 导出/转换（19）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
 | `applyTransform` | easypdf | `core/easypdf/structure.h` | Serialise `doc`, run `fn`, and open the result. |
 | `clone` | Document | `core/easypdf/document.h` | via save+reload (used for undo snapshots) |
 | `compress` | easypdf-cli | `cli/main.cpp` | recompress streams, object streams |
+| `convert` | easypdf-cli | `cli/main.cpp` |  |
+| `convertFile` | easypdf | `core/easypdf/convert.h` | Converts `in` to `out`. progress(done, total) is called during long w… |
+| `convertToPdfDialog` | (全局) | `app/convertdialogs.h` | Asks for an Office / WPS / OpenDocument file and a PDF name, converts… |
+| `exportOfficeDialog` | (全局) | `app/convertdialogs.h` | Exports the PDF file at pdfPath (as saved on disk) to DOCX, XLSX, PPT… |
+| `exportXfaData` | easypdf | `core/easypdf/xfa.h` | The datasets packet (<xfa:datasets>...</xfa:datasets>), i.e. the form… |
 | `img2pdf` | easypdf-cli | `cli/main.cpp` | images to PDF |
 | `needsFullSave` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
+| `officePluginAvailable` | easypdf | `core/easypdf/convert.h` | file check only; nothing is loaded |
 | `openMemory` | Document | `core/easypdf/document.h` | The whole file is read into memory so the original can be overwritten… |
 | `requireFullSave` | Document | `core/easypdf/document.h` | set by redact(); for other destructive ops |
 | `save` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
 | `saveToMemory` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
 | `Transform` | easypdf | `core/easypdf/structure.h` | Serialise `doc`, run `fn`, and open the result. |
 | `WriteOptions` | Document | `core/easypdf/document.h` |  |
+| `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
+| `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（62）
+### 其他（109）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
 | `aboutToModify` | PageView | `app/pageview.h` | [信号] take an undo snapshot now |
 | `apply` | theme | `app/theme.h` | Apply (or re-apply at runtime) the light or dark look. |
 | `attach` | easypdf-cli | `cli/main.cpp` | embed a file |
+| `availablePluginIds` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
 | `bates` | easypdf-cli | `cli/main.cpp` |  |
+| `begin` | starttrace | `app/starttrace.h` | Call first thing in main(); returns whether tracing is on. |
 | `Bytes` | easypdf | `core/easypdf/structure.h` |  |
+| `Bytes` | easypdf | `core/easypdf/xfa.h` |  |
 | `canRedo` | History | `core/easypdf/document.h` |  |
 | `canUndo` | History | `core/easypdf/document.h` |  |
+| `certs` | easypdf-cli | `cli/main.cpp` | certificates available for signing (store, tokens) |
 | `clear` | History | `core/easypdf/document.h` |  |
+| `closeTab` | MainWindow | `app/mainwindow.h` | asks to save a modified document; false = cancelled |
 | `Color` | easypdf | `core/easypdf/document.h` |  |
+| `commonName` | easypdf | `core/easypdf/signature.h` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice… |
+| `conversionFormats` | easypdf | `core/easypdf/convert.h` | "from>to" pairs the plugin can do on this machine right now, e.g. "do… |
 | `createNew` | Document | `core/easypdf/document.h` |  |
+| `currentDoc` | MainWindow | `app/mainwindow.h` |  |
+| `currentIndex` | MainWindow | `app/mainwindow.h` |  |
+| `currentTab` | MainWindow | `app/mainwindow.h` | Tabs. Every action works on the current tab; plugin dialogs take *cur… |
 | `detach` | easypdf-cli | `cli/main.cpp` | save an embedded file |
 | `Document` | easypdf | `core/easypdf/document.h` |  |
 | `document` | PageView | `app/pageview.h` |  |
+| `DocumentTab` | (全局) | `app/mainwindow.h` | One open PDF: everything that differs between tabs. |
 | `easypdfAppIcon` | (全局) | `app/appicon.h` |  |
+| `enabled` | starttrace | `app/starttrace.h` |  |
+| `executableDir` | easypdf | `core/easypdf/plugins.h` | Path of the running executable's folder (UTF-8). |
+| `fileExtension` | easypdf | `core/easypdf/convert.h` | Lower-case extension without the dot ("" when none). |
+| `fileOpened` | starttrace | `app/starttrace.h` |  |
 | `fileVersion` | Document | `core/easypdf/document.h` |  |
+| `finish` | starttrace | `app/starttrace.h` | writes the log file if not written yet |
+| `formats` | easypdf-cli | `cli/main.cpp` | conversions available on this machine |
+| `forwardOrListen` | instance | `app/instance.h` | Call once, after QApplication exists. |
 | `fromFile` | Image | `core/easypdf/document.h` |  |
 | `handle` | Document | `core/easypdf/document.h` | Low-level access |
 | `height` | RectF | `core/easypdf/document.h` |  |
@@ -871,40 +1135,69 @@
 | `Image` | easypdf | `core/easypdf/document.h` | 32-bit BGRA image, top-down rows. |
 | `info` | easypdf-cli | `cli/main.cpp` | document information, outline, labels, annotations |
 | `initLibrary` | easypdf | `core/easypdf/document.h` | Initialises PDFium once for the process. |
+| `installStyle` | theme | `app/theme.h` | Installs the application style. |
 | `isDark` | theme | `app/theme.h` | The scheme last passed to apply(). |
 | `isNull` | Image | `core/easypdf/document.h` |  |
 | `lastMeasurement` | PageView | `app/pageview.h` | Measure tool: last measured distance in points; label "12.3 pt 4.34 m… |
 | `line` | easypdf-cli | `cli/main.cpp` |  |
+| `listSigningCerts` | easypdf | `core/easypdf/signature.h` | Certificates the plugin can sign with (Windows certificate store "MY"… |
+| `loadPlugin` | easypdf | `core/easypdf/plugins.h` | Loads plugin `id` once and returns its descriptor, or nullptr (error… |
 | `MainWindow` | (全局) | `app/mainwindow.h` |  |
 | `makeIcon` | (全局) | `app/icons.h` | Follows the global scheme set with setIconDarkMode() at paint time, s… |
 | `makeIcon` | (全局) | `app/icons.h` | Always paints for the given scheme (dark = light strokes for dark bac… |
+| `mark` | starttrace | `app/starttrace.h` |  |
 | `meta` | easypdf-cli | `cli/main.cpp` | show or set Title/Author/Subject/Keywords/Creator/Producer |
 | `modified` | Document | `core/easypdf/document.h` |  |
+| `name` | DocumentTab | `app/mainwindow.h` | file name, or "Untitled" |
 | `nightMode` | PageView | `app/pageview.h` | Display. |
 | `normalized` | RectF | `core/easypdf/document.h` |  |
 | `open` | Document | `core/easypdf/document.h` | The whole file is read into memory so the original can be overwritten… |
-| `openFile` | MainWindow | `app/mainwindow.h` |  |
+| `openFile` | MainWindow | `app/mainwindow.h` | Opens `path` in a new tab, or shows its tab when it is already open. |
+| `openFiles` | MainWindow | `app/mainwindow.h` | one tab each; waits while a dialog is open |
+| `pluginAvailable` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
+| `pluginHost` | easypdf | `core/easypdf/plugins.h` | Host block handed to the plugin (log/progress may be set by the calle… |
+| `PluginInfo` | easypdf | `core/easypdf/plugins.h` |  |
+| `PluginPackage` | easypdf | `core/easypdf/plugins.h` | How to add a missing plugin: unpack `archive` (its download's file na… |
+| `pluginPackage` | easypdf | `core/easypdf/plugins.h` | How to add a missing plugin: unpack `archive` (its download's file na… |
 | `PointF` | easypdf | `core/easypdf/document.h` | All geometry is in PDF user space: points (1/72 in), origin bottom-le… |
 | `push` | History | `core/easypdf/document.h` | state *before* an edit |
 | `RectF` | easypdf | `core/easypdf/document.h` |  |
 | `redo` | History | `core/easypdf/document.h` |  |
 | `savePng` | Image | `core/easypdf/document.h` |  |
+| `setCurrentIndex` | MainWindow | `app/mainwindow.h` |  |
 | `setDocument` | PageView | `app/pageview.h` |  |
 | `setDocument` | Sidebar | `app/sidebar.h` |  |
 | `setIconDarkMode` | (全局) | `app/icons.h` | theme::apply() calls this |
 | `setModified` | Document | `core/easypdf/document.h` |  |
 | `setNightMode` | PageView | `app/pageview.h` | Display. |
 | `setNightMode` | Sidebar | `app/sidebar.h` |  |
+| `setReceiver` | instance | `app/instance.h` | Receives the files handed over by later launches (queued, on the GUI… |
 | `setTool` | PageView | `app/pageview.h` |  |
+| `showSignaturesDialog` | (全局) | `app/signdialogs.h` | Lists the signatures of the saved file (`path`, or the bytes the docu… |
 | `shutdownLibrary` | easypdf | `core/easypdf/document.h` | Initialises PDFium once for the process. |
 | `Sidebar` | (全局) | `app/sidebar.h` | Left panel: page thumbnails (drag to reorder), bookmarks (editable),… |
+| `signingAvailable` | (全局) | `app/signdialogs.h` | True when the "sign" plugin is installed (cheap: looks for the file,… |
+| `SigningCert` | easypdf | `core/easypdf/signature.h` |  |
 | `SizeF` | easypdf | `core/easypdf/document.h` |  |
+| `sourceBytes` | Document | `core/easypdf/document.h` | The bytes the document was opened from (unchanged by later edits). |
 | `statusMessage` | PageView | `app/pageview.h` | [信号] |
 | `systemPrefersDark` | theme | `app/theme.h` | True when the OS asks for dark mode (QStyleHints::colorScheme, Qt >=… |
+| `tabAt` | MainWindow | `app/mainwindow.h` |  |
+| `tabCount` | MainWindow | `app/mainwindow.h` |  |
 | `toColor` | (全局) | `app/dialogs.h` |  |
 | `Tool` | PageView | `app/pageview.h` |  |
 | `tool` | PageView | `app/pageview.h` |  |
 | `unattach` | easypdf-cli | `cli/main.cpp` | remove an embedded file |
 | `undo` | History | `core/easypdf/document.h` | `current` is the present state; returns the state to restore. |
 | `united` | RectF | `core/easypdf/document.h` |  |
+| `verify` | easypdf-cli | `cli/main.cpp` | check every signature; exit 0 when all are valid |
+| `verifySignatures` | easypdf | `core/easypdf/signature.h` | readSignatures + cryptographic check through the plugin; fills status… |
 | `width` | RectF | `core/easypdf/document.h` |  |
+| `xfa-drop` | easypdf-cli | `cli/main.cpp` | remove XFA, keep the AcroForm (static forms) |
+| `xfa-sync` | easypdf-cli | `cli/main.cpp` | copy AcroForm values into the XFA data (static forms) |
+| `xfaDataPath` | easypdf | `core/easypdf/xfa.h` | XFA field name -> data path of the normal binding: "form1[0].#subform… |
+| `xfaEngineInstalled` | easypdf | `core/easypdf/xfa.h` | True when the plugin is present AND its XFA engine (PDFium V8 build,… |
+| `XfaInfo` | easypdf | `core/easypdf/xfa.h` |  |
+| `XfaKind` | easypdf | `core/easypdf/xfa.h` |  |
+| `xfaKind` | easypdf | `core/easypdf/xfa.h` | Cheap check on an open document (PDFium's FPDF_GetFormType; no parsin… |
+| `xfaPluginAvailable` | easypdf | `core/easypdf/xfa.h` |  |

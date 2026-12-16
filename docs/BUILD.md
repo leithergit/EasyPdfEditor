@@ -10,7 +10,7 @@
 | HarfBuzz（hb-subset） | 中文字体子集化，嵌入后的文件只有几十 KB | MIT |
 | stb_image / stb_image_write（已放在 third_party/stb） | 图片解码 | 公有领域 |
 
-数字签名插件（可选，`plugins/sign`，见 docs/PLUGINS.md）：Windows 只用系统 CryptoAPI，无额外依赖；Linux/macOS 需先运行 `scripts/fetch-mbedtls.sh` 取 Mbed TLS 3.6 源码（Apache-2.0，编进插件），没有源码时插件自动跳过。`-DEASYPDF_BUILD_SIGN_PLUGIN=OFF` 不编译插件。打包脚本会把它放进 `plugins/sign/`（Linux 包为 `lib/easypdf/plugins/sign/`）。
+数字签名插件（可选，`plugins/sign`，见 docs/PLUGINS.md）：Windows 只用系统 CryptoAPI，无额外依赖；Linux/macOS 需先运行 `scripts/fetch-mbedtls.sh` 取 Mbed TLS 3.6 源码（Apache-2.0，编进插件），没有源码时插件自动跳过。`-DEASYPDF_BUILD_SIGN_PLUGIN=OFF` 不编译插件。每个插件单独打包：Windows 为 `plugins/<名称>/`，Linux 包为 `bin/plugins/<名称>/`，各有一个 `EasyPdfEditor-<版本>-plugin-<名称>-<平台>` 压缩包，解压到程序目录即可；程序主包默认不含插件（`BUNDLE_PLUGINS=1` 可打进主包）。
 
 CMake 选项：`-DEASYPDF_BUILD_GUI=OFF` 只编译核心库和命令行；`-DEASYPDF_WITH_QPDF=OFF` 不用 qpdf（没有加密和压缩）；`-DEASYPDF_WITH_HARFBUZZ=OFF` 不做字体子集化（嵌入中文字体后文件会大几 MB）；`-DEASYPDF_BUILD_TESTS=OFF` 不编译测试。
 
@@ -99,8 +99,9 @@ Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可�
 | Linux：图形界面程序 EasyPdfEditor + 命令行工具（已 strip） | 1.8 MB（0.1 版 1.1 MB） |
 | Linux：PDFium 动态库 | 6.8 MB |
 | Linux：只含本程序 + PDFium 的包（系统已有 Qt 时） | 约 8 MB，tar.xz 约 3 MB |
-| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.2 MB / 16.29 MB（0.1 版 53.5 / 16.04） |
-| Windows x64：解压后 / zip | 35.1 MB / 15.28 MB（0.3 版启动优化前 53.5 / 22.58，0.1 版 52.6 / 22.13） |
+| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.7 MB / 16.41 MB（0.2 版 54.2 / 16.29，0.1 版 53.5 / 16.04） |
+| Windows x64：解压后 / zip | 35.4 MB / 15.40 MB（0.3 版启动优化前 53.5 / 22.58，0.1 版 52.6 / 22.13） |
+| 插件（各自单独压缩包，Windows / Linux） | OCR 4.22 / 3.72 MB，Office 0.11 / 0.07 MB，XFA 0.11 / 0.02 MB（另需单独下载的 XFA 版 PDFium 32.6 MB），数字签名 0.015 / 0.09 MB |
 
 Windows 包里各部分的大小（全部 strip，Qt 按下文“启动速度”精简编译）：Qt 的 4 个 DLL 共 18.0 MB（Core 5.1、Gui 7.0、Widgets 5.5、PrintSupport 0.3），pdfium.dll 7.8 MB，easypdf-core.dll 5.3 MB（核心代码加 qpdf、HarfBuzz，图形界面和命令行共用），EasyPdfEditor.exe 0.5 MB，easypdf-cli.exe 0.14 MB，GCC 运行库 2.4 MB，Windows 平台插件 0.8 MB。不再带样式插件。
 
@@ -152,6 +153,8 @@ Linux 上程序本身从启动到第一页画好只要约 50 ms（offscreen，�
 
 Wine 没有杀毒扫描和 SmartScreen，磁盘也很快，只能粗略代表 Windows；“冷”是清空 Linux 页缓存并把程序目录复制到新路径后的第一次运行。`-Os` 编译的 Qt 让建主窗口在 Wine 里慢了约 6 ms，换来 12 MB 更少的字节。
 
+加了标签页和 4 个插件菜单后（0.3 版最终回归，Wine，15 次合并取中位数）：不带文件到窗口画好 134.4 ms，带文件到第一页画好 198.1 ms，和加之前（135.7 / 198.0 ms）没有差别；插件只在第一次用到时才加载，不影响启动。
+
 ### 我们改不了的
 
 没有数字签名的程序第一次从下载的 zip 里运行时，SmartScreen 和 Defender 的检查可能要几秒，这不在程序控制范围内。最有效的办法是**给所有 exe 和 DLL 做 Authenticode 签名**（OV 代码签名证书，或微软的 Trusted Signing），签名后信誉会随下载量积累，检查也快得多；其次就是继续减少启动时加载的字节数和文件数。
@@ -191,5 +194,5 @@ python3 tools/make-icons/pack_icons.py assets/icon
 fetched separately with `scripts/fetch-pdfium-xfa.sh <build>/plugins/xfa` or set
 `EASYPDF_XFA_PDFIUM`). The packaging scripts put each plugin in its own archive and leave them
 out of the app archive unless `BUNDLE_PLUGINS=1`. Tests find them through
-`EASYPDF_PLUGIN_PATH`; `tests/cli_tests.sh` sets it itself, and uses `EASYPDF_TEST_PYTHON`
+`EASYPDF_PLUGIN_PATH` (relative entries are taken from the current folder); `tests/cli_tests.sh` sets it itself, and uses `EASYPDF_TEST_PYTHON`
 (a Python with python-docx, openpyxl and python-pptx) and LibreOffice when they are there.
