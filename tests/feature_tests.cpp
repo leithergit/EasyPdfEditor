@@ -1,0 +1,1288 @@
+// Feature tests: structure features (autotag, outline, metadata, page labels, sanitise, form
+// fields) and the editing features in features.cpp (attachments, links, lines, text boxes,
+// stamps, boxes, header/footer, object editing, redaction, comparison).
+#include <fpdf_formfill.h>
+
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <set>
+
+#include "easypdf/structure.h"
+#include "test_support.h"
+
+// --------------------------------------------------------------- helpers
+struct Ln {
+  float y, size;
+  std::string text;
+};
+// One entry per page, each a list of lines at x = 72 (Helvetica, black).
+static std::unique_ptr<Document> docFromLines(const std::vector<std::vector<Ln>>& pages) {
+  auto d = Document::createNew();
+  for (size_t p = 0; p < pages.size(); ++p) {
+    d->insertBlankPage(int(p), 612, 792);
+    for (const Ln& l : pages[p]) d->addText(int(p), {72, l.y}, l.text, l.size, {0, 0, 0, 255});
+  }
+  return Document::openMemory(d->saveToMemory());
+}
+
+// Big heading, smaller sub-heading, three lines of 12 pt body text per page.
+static std::unique_ptr<Document> makeHeadingDoc(int pages) {
+  std::vector<std::vector<Ln>> v;
+  for (int i = 1; i <= pages; ++i) {
+    std::string n = std::to_string(i);
+    v.push_back({{720, 24, "Chapter " + n},
+                 {690, 18, "Section " + n + ".1"},
+                 {660, 12, "Alice 123 writes the first line of body text here " + n},
+                 {644, 12, "Hello World is the second line of the body text"},
+                 {628, 12, "and a third line ends the paragraph of this page"}});
+  }
+  return docFromLines(v);
+}
+
+static std::unique_ptr<Document> roundTrip(Document& d) { return Document::openMemory(d.saveToMemory()); }
+
+// applyTransform with the error printed on failure.
+static std::unique_ptr<Document> xf(Document& d, const Transform& fn) {
+  std::string err;
+  auto r = applyTransform(d, fn, &err);
+  if (!r) std::cerr << "  transform error: " << err << "\n";
+  return r;
+}
+#define XF(doc, call) \
+  xf(doc, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) { return call; })
+
+static std::unique_ptr<Document> encryptedCopy(Document& d, const std::string& pw) {
+  Document::WriteOptions o;
+  o.encrypt = true;
+  o.userPassword = pw;
+  o.optimize = false;
+  std::string err;
+  if (!d.saveWithQpdf("f_enc.pdf", o, &err)) return nullptr;
+  return Document::open("f_enc.pdf", pw);
+}
+static bool needsPassword(Document& d) {
+  bool np = false;
+  auto x = Document::openMemory(d.saveToMemory(), {}, nullptr, &np);
+  return !x && np;
+}
+
+static Image solidImage(int w, int h, Color c) {
+  Image img;
+  img.width = w;
+  img.height = h;
+  img.stride = w * 4;
+  img.pixels.resize(size_t(img.stride) * h);
+  for (size_t i = 0; i < img.pixels.size(); i += 4) {
+    img.pixels[i] = c.b;
+    img.pixels[i + 1] = c.g;
+    img.pixels[i + 2] = c.r;
+    img.pixels[i + 3] = 255;
+  }
+  return img;
+}
+static Color pixel(const Image& img, int x, int y) {
+  const uint8_t* p = img.pixels.data() + size_t(y) * img.stride + x * 4;
+  return {p[2], p[1], p[0], 255};
+}
+// Colour at a page-space point, rendered at scale 1.
+static Color pixelAtPage(Document& d, int page, PointF pt) {
+  Image img = d.renderPage(page, 1.f);
+  float dx, dy;
+  d.pageToDevice(page, 1.f, pt, &dx, &dy);
+  return pixel(img, int(dx), int(dy));
+}
+static bool colorNear(Color a, Color b, int tol = 8) {
+  return std::abs(a.r - b.r) <= tol && std::abs(a.g - b.g) <= tol && std::abs(a.b - b.b) <= tol;
+}
+// Number of dark pixels inside a page-space rectangle.
+static int darkIn(Document& d, int page, RectF r, int below = 300) {
+  Image img = d.renderPage(page, 1.f);
+  r = r.normalized();
+  float x0, y0, x1, y1;
+  d.pageToDevice(page, 1.f, {r.left, r.top}, &x0, &y0);
+  d.pageToDevice(page, 1.f, {r.right, r.bottom}, &x1, &y1);
+  int n = 0;
+  for (int y = std::max(0, int(y0)); y < std::min(img.height, int(y1)); ++y)
+    for (int x = std::max(0, int(x0)); x < std::min(img.width, int(x1)); ++x) {
+      Color c = pixel(img, x, y);
+      n += c.r + c.g + c.b < below;
+    }
+  return n;
+}
+static int pixelDiff(const Image& a, const Image& b) {
+  if (a.width != b.width || a.height != b.height) return -1;
+  int n = 0;
+  for (int y = 0; y < a.height; ++y)
+    for (int x = 0; x < a.width; ++x) {
+      Color p = pixel(a, x, y), q = pixel(b, x, y);
+      n += !colorNear(p, q, 2);
+    }
+  return n;
+}
+static bool has(const std::string& hay, const std::string& needle) {
+  return hay.find(needle) != std::string::npos;
+}
+static int countTag(const std::vector<TagNode>& t, const std::string& type) {
+  int n = 0;
+  for (const auto& x : t) n += x.type == type;
+  return n;
+}
+static int countAnnot(const std::vector<AnnotInfo>& v, AnnotType t) {
+  int n = 0;
+  for (const auto& a : v) n += a.type == t;
+  return n;
+}
+static const FormFieldInfo* field(const std::vector<FormFieldInfo>& v, const std::string& name) {
+  for (const auto& f : v)
+    if (f.name == name) return &f;
+  return nullptr;
+}
+static std::string cjkFont() {
+  for (const char* c : {"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+                        "C:/Windows/Fonts/simhei.ttf"})
+    if (std::ifstream(c).good()) return c;
+  return {};
+}
+static double msSince(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+#define NEED_QPDF                                         \
+  if (!hasStructureSupport()) {                           \
+    std::cout << "  (skipped: built without qpdf)\n";     \
+    return;                                               \
+  }
+
+// Checks the tag tree of an autotagged document against its report.
+static void checkTags(Document& d, const AutotagReport& rep) {
+  auto tags = readTags(d);
+  CHECK(!tags.empty() && tags[0].type == "Document" && tags[0].page == -1 && tags[0].depth == 0);
+  CHECK(countTag(tags, "Document") == 1);
+  int heads = 0;
+  for (const auto& t : tags) heads += t.type.size() == 2 && t.type[0] == 'H' && isdigit(t.type[1]);
+  CHECK(heads == rep.headings);
+  CHECK(countTag(tags, "P") == rep.paragraphs);
+  CHECK(countTag(tags, "Figure") == rep.figures);
+  std::map<int, std::set<int>> perPage;
+  int mcids = 0;
+  for (const auto& t : tags)
+    for (int id : t.mcids) {
+      CHECK(id >= 0);
+      CHECK(t.page >= 0);
+      CHECK(perPage[t.page].insert(id).second);  // unique per page
+      ++mcids;
+    }
+  CHECK(mcids == rep.markedContent);
+}
+
+// --------------------------------------------------------------- autotag
+TEST(autotag_headings_paragraphs_figure) {
+  NEED_QPDF
+  auto d = makeHeadingDoc(2);
+  CHECK(d->addImage(0, {400, 500, 500, 400}, solidImage(20, 20, {255, 0, 0, 255})));
+  d = roundTrip(*d);
+  std::vector<std::string> text;
+  std::vector<Image> look;
+  for (int p = 0; p < 2; ++p) text.push_back(d->pageText(p)), look.push_back(d->renderPage(p, 1.f));
+
+  AutotagReport rep;
+  AutotagOptions opt;
+  opt.title = "Hello World";
+  auto t = XF(*d, autotag(in, pw, opt, out, &rep, e));
+  CHECK(t);
+  if (!t) return;
+  CHECK(rep.pages == 2);
+  CHECK(rep.headings == 4);    // Chapter + Section per page
+  CHECK(rep.paragraphs == 2);  // the three body lines join
+  CHECK(rep.figures == 1);
+  CHECK(rep.markedContent == 2 * 5 + 1);
+  auto tags = readTags(*t);
+  checkTags(*t, rep);
+  CHECK(countTag(tags, "H1") == 2 && countTag(tags, "H2") == 2);
+  for (const auto& n : tags)
+    if (n.type == "Figure") CHECK(n.page == 0 && n.title == "Figure");
+  CHECK(t->metadata("Title") == "Hello World");
+  for (int p = 0; p < 2; ++p) {
+    CHECK(t->pageText(p) == text[p]);
+    int diff = pixelDiff(look[p], t->renderPage(p, 1.f));
+    CHECK(diff >= 0 && diff < 20);
+  }
+
+  // Already tagged: refused without retag, replaced (not duplicated) with it.
+  AutotagReport rep2;
+  std::string err;
+  Bytes in = t->saveToMemory(), out;
+  CHECK(!autotag(in, {}, AutotagOptions{}, &out, &rep2, &err) && !err.empty());
+  AutotagOptions re;
+  re.retag = true;
+  auto t2 = XF(*t, autotag(in, pw, re, out, &rep2, e));
+  CHECK(t2);
+  if (!t2) return;
+  CHECK(rep2.headings == rep.headings && rep2.paragraphs == rep.paragraphs &&
+        rep2.figures == rep.figures && rep2.markedContent == rep.markedContent);
+  CHECK(readTags(*t2).size() == tags.size());
+  checkTags(*t2, rep2);
+  CHECK(t2->pageText(0) == text[0]);
+  int diff = pixelDiff(look[0], t2->renderPage(0, 1.f));
+  CHECK(diff >= 0 && diff < 20);
+}
+
+TEST(autotag_encrypted_input) {
+  NEED_QPDF
+  auto plain = makeHeadingDoc(1);
+  auto d = encryptedCopy(*plain, "pw123");
+  CHECK(d && d->isEncrypted());
+  if (!d) return;
+  AutotagReport rep;
+  auto t = XF(*d, autotag(in, pw, AutotagOptions{}, out, &rep, e));
+  CHECK(t);
+  if (!t) return;
+  CHECK(t->isEncrypted());
+  CHECK(needsPassword(*t));
+  CHECK(rep.headings == 2 && rep.paragraphs == 1);
+  checkTags(*t, rep);
+  CHECK(t->pageText(0) == plain->pageText(0));
+}
+
+// --------------------------------------------------------------- outline
+TEST(detect_headings_levels) {
+  auto d = makeHeadingDoc(2);
+  auto h = detectHeadings(*d);
+  CHECK(h.size() == 2);
+  if (h.size() != 2) return;
+  for (int i = 0; i < 2; ++i) {
+    std::string n = std::to_string(i + 1);
+    CHECK(h[i].title == "Chapter " + n);
+    CHECK(h[i].page == i);
+    CHECK(h[i].top > 720 && h[i].top < 750);  // baseline 720 + cap height
+    CHECK(h[i].children.size() == 1);
+    if (h[i].children.size() != 1) continue;
+    CHECK(h[i].children[0].title == "Section " + n + ".1");
+    CHECK(h[i].children[0].page == i);
+    CHECK(h[i].children[0].top > 690 && h[i].children[0].top < 715);
+    CHECK(h[i].children[0].children.empty());
+  }
+  // One level only: everything flat.
+  auto flat = detectHeadings(*d, 1);
+  CHECK(flat.size() == 4);
+  // Uniform text has no headings.
+  CHECK(detectHeadings(*makeTextDoc(1), 3, 2.0f).empty());
+}
+
+TEST(write_outline_round_trip) {
+  NEED_QPDF
+  auto d = makeTextDoc(3);
+  std::vector<OutlineItem> items(2);
+  items[0].title = "第一章";
+  items[0].page = 0;
+  items[0].top = 500;
+  OutlineItem child;
+  child.title = "Alice 123";
+  child.page = 1;
+  child.top = 300;
+  items[0].children.push_back(child);
+  items[1].title = "Hello World";
+  items[1].page = 2;  // top -1: fit page
+  auto r = XF(*d, writeOutline(in, pw, items, out, e));
+  CHECK(r);
+  if (!r) return;
+  auto o = r->outline();
+  CHECK(o.size() == 2);
+  if (o.size() != 2) return;
+  CHECK(o[0].title == "第一章" && o[0].page == 0 && std::abs(o[0].top - 500) < 1);
+  CHECK(o[0].children.size() == 1);
+  if (!o[0].children.empty())
+    CHECK(o[0].children[0].title == "Alice 123" && o[0].children[0].page == 1 &&
+          std::abs(o[0].children[0].top - 300) < 1);
+  CHECK(o[1].title == "Hello World" && o[1].page == 2 && o[1].top < 0 && o[1].children.empty());
+  // Detected headings feed straight in.
+  auto hd = makeHeadingDoc(2);
+  auto det = detectHeadings(*hd);
+  auto r2 = XF(*hd, writeOutline(in, pw, det, out, e));
+  CHECK(r2 && r2->outline().size() == 2 && r2->outline()[1].children.size() == 1);
+  // Empty list removes the outline.
+  auto r3 = XF(*r, writeOutline(in, pw, {}, out, e));
+  CHECK(r3 && r3->outline().empty());
+}
+
+// --------------------------------------------------------------- metadata
+TEST(set_metadata) {
+  NEED_QPDF
+  auto d = makeTextDoc(1);
+  std::map<std::string, std::string> kv = {{"Title", "Hello World"}, {"Author", "Alice 123"},
+                                           {"Subject", "第一章"}, {"Keywords", "a, b"}};
+  auto r = XF(*d, setMetadata(in, pw, kv, out, e));
+  CHECK(r);
+  if (!r) return;
+  CHECK(r->metadata("Title") == "Hello World");
+  CHECK(r->metadata("Author") == "Alice 123");
+  CHECK(r->metadata("Subject") == "第一章");
+  CHECK(r->metadata("Keywords") == "a, b");
+  auto r2 = XF(*r, setMetadata(in, pw, {{"Author", ""}}, out, e));
+  CHECK(r2 && r2->metadata("Author").empty() && r2->metadata("Title") == "Hello World");
+  // Encryption is kept.
+  auto enc = encryptedCopy(*d, "pw123");
+  CHECK(enc);
+  if (!enc) return;
+  auto r3 = XF(*enc, setMetadata(in, pw, {{"Title", "Bob 456"}}, out, e));
+  CHECK(r3 && r3->isEncrypted() && needsPassword(*r3) && r3->metadata("Title") == "Bob 456");
+}
+
+// --------------------------------------------------------------- page labels
+TEST(page_labels) {
+  std::vector<PageLabelRange> rs;
+  CHECK(parsePageLabelSpec("1:r,4:D", &rs));
+  CHECK(rs.size() == 2 && rs[0].startPage == 0 && rs[0].style == 'r' && rs[1].startPage == 3 &&
+        rs[1].style == 'D' && rs[1].firstNumber == 1 && rs[1].prefix.empty());
+  CHECK(parsePageLabelSpec("1:D:A-:5;3:a", &rs));
+  CHECK(rs.size() == 2 && rs[0].prefix == "A-" && rs[0].firstNumber == 5 && rs[1].style == 'a');
+  CHECK(parsePageLabelSpec("2:-:Cover", &rs) && rs.size() == 1 && rs[0].style == 0);
+  for (const char* bad : {"", "x:D", "1:Q", "0:D", "1:D:p:0", "1:D:p:x", "1:DD", "-1:D"})
+    CHECK(!parsePageLabelSpec(bad, &rs));
+  NEED_QPDF
+  auto d = makeTextDoc(6);
+  CHECK(d->pageLabel(0).empty());
+  CHECK(parsePageLabelSpec("1:r,4:D", &rs));
+  auto r = XF(*d, setPageLabels(in, pw, rs, out, e));
+  CHECK(r);
+  if (!r) return;
+  const char* want[] = {"i", "ii", "iii", "1", "2", "3"};
+  for (int i = 0; i < 6; ++i) CHECK(r->pageLabel(i) == want[i]);
+  CHECK(parsePageLabelSpec("1:D:A-:5,5:R", &rs));
+  auto r2 = XF(*d, setPageLabels(in, pw, rs, out, e));
+  CHECK(r2 && r2->pageLabel(0) == "A-5" && r2->pageLabel(3) == "A-8" && r2->pageLabel(4) == "I" &&
+        r2->pageLabel(5) == "II");
+  // A range that does not start on page 1 gets a default decimal range before it.
+  CHECK(parsePageLabelSpec("3:a", &rs));
+  auto r3 = XF(*d, setPageLabels(in, pw, rs, out, e));
+  CHECK(r3 && r3->pageLabel(0) == "1" && r3->pageLabel(2) == "a" && r3->pageLabel(3) == "b");
+  // Past the last page: rejected with a message.
+  CHECK(parsePageLabelSpec("1:r,7:D", &rs));
+  Bytes in = d->saveToMemory(), out;
+  std::string err;
+  CHECK(!setPageLabels(in, {}, rs, &out, &err) && !err.empty());
+  // Empty list removes the labels.
+  auto r4 = XF(*r, setPageLabels(in, pw, {}, out, e));
+  CHECK(r4 && r4->pageLabel(1).empty());
+}
+
+// --------------------------------------------------------------- sanitize
+TEST(sanitize_hidden_information) {
+  NEED_QPDF
+  auto d = makeTextDoc(2);
+  CHECK(d->addAttachment("a.txt", {'H', 'i'}));
+  CHECK(d->addNote(0, {500, 500}, "Hello World"));
+  auto m = XF(*d, setMetadata(in, pw, {{"Title", "Alice 123"}, {"Author", "Bob 456"}}, out, e));
+  CHECK(m);
+  if (!m) return;
+  std::vector<OutlineItem> bm(1);
+  bm[0].title = "Hello World";
+  bm[0].page = 1;
+  m = XF(*m, writeOutline(in, pw, bm, out, e));
+  FieldSpec fs;
+  fs.name = "name";
+  fs.rect = {100, 400, 300, 380};
+  fs.value = "Alice 123";
+  m = XF(*m, addFormField(in, pw, fs, out, e));
+  CHECK(m);
+  if (!m) return;
+  CHECK(m->metadata("Title") == "Alice 123" && m->attachments().size() == 1 &&
+        m->outline().size() == 1 && m->formFields().size() == 1);
+
+  SanitizeReport rep;
+  auto s = XF(*m, sanitize(in, pw, SanitizeOptions{}, out, &rep, e));
+  CHECK(s);
+  if (!s) return;
+  CHECK(rep.metadata >= 1 && rep.attachments == 1);
+  CHECK(rep.comments == 0 && rep.bookmarks == 0 && rep.formFields == 0);
+  CHECK(rep.total() == rep.metadata + rep.attachments + rep.javascript + rep.layers + rep.privateData);
+  CHECK(s->metadata("Title").empty() && s->metadata("Author").empty());
+  CHECK(s->attachments().empty());
+  CHECK(countAnnot(s->annotations(0), AnnotType::Text) == 1);
+  CHECK(s->outline().size() == 1);
+  CHECK(s->formFields().size() == 1);
+  CHECK(s->pageText(0) == m->pageText(0));
+
+  SanitizeOptions all;
+  all.comments = all.bookmarks = all.formFields = true;
+  SanitizeReport rep2;
+  auto s2 = XF(*s, sanitize(in, pw, all, out, &rep2, e));
+  CHECK(s2);
+  if (!s2) return;
+  CHECK(rep2.comments == 1 && rep2.bookmarks == 1 && rep2.formFields == 1);
+  CHECK(rep2.metadata == 0 && rep2.attachments == 0);  // already gone
+  CHECK(s2->annotations(0).empty());
+  CHECK(s2->outline().empty());
+  CHECK(s2->formFields().empty() && !s2->hasForm());
+  CHECK(s2->pageText(1) == m->pageText(1));
+}
+
+// --------------------------------------------------------------- form fields
+TEST(add_form_fields_xfdf_reset) {
+  NEED_QPDF
+  auto d = makeTextDoc(1);
+  FieldSpec t, ml, cb;
+  t.name = "name";
+  t.rect = {100, 400, 300, 380};
+  t.value = "Alice 123";
+  ml.kind = FieldSpec::Kind::MultiLineText;
+  ml.name = "notes";
+  ml.rect = {100, 360, 300, 300};
+  ml.value = "Hello World";
+  cb.kind = FieldSpec::Kind::CheckBox;
+  cb.name = "agree";
+  cb.rect = {100, 280, 115, 265};
+  cb.value = "Yes";
+  auto r = XF(*d, addFormField(in, pw, t, out, e));
+  if (r) r = XF(*r, addFormField(in, pw, ml, out, e));
+  if (r) r = XF(*r, addFormField(in, pw, cb, out, e));
+  CHECK(r);
+  if (!r) return;
+  // Duplicate name and bad page refused.
+  Bytes in = r->saveToMemory(), out;
+  std::string err;
+  CHECK(!addFormField(in, {}, t, &out, &err) && !err.empty());
+  FieldSpec bad = t;
+  bad.name = "other";
+  bad.page = 5;
+  err.clear();
+  CHECK(!addFormField(in, {}, bad, &out, &err) && !err.empty());
+
+  CHECK(r->hasForm());
+  auto ff = r->formFields();
+  CHECK(ff.size() == 3);
+  auto* fn = field(ff, "name");
+  auto* fm = field(ff, "notes");
+  auto* fc = field(ff, "agree");
+  CHECK(fn && fn->type == FPDF_FORMFIELD_TEXTFIELD && fn->value == "Alice 123" && fn->page == 0);
+  CHECK(fn && std::abs(fn->rect.left - 100) < 0.5 && std::abs(fn->rect.top - 400) < 0.5);
+  CHECK(fm && fm->type == FPDF_FORMFIELD_TEXTFIELD && fm->value == "Hello World");
+  CHECK(fc && fc->type == FPDF_FORMFIELD_CHECKBOX && fc->value == "on");
+  // The text value is drawn by the appearance stream.
+  CHECK(darkIn(*r, 0, {102, 398, 298, 382}, 450) > 20);
+
+  std::string x = r->exportFormXfdf("f.pdf");
+  CHECK(has(x, "name=\"name\"") && has(x, "Alice 123") && has(x, "<value>Yes</value>"));
+  CHECK(r->setFormFieldValue("name", "Bob 456"));
+  CHECK(r->setFormFieldValue("agree", "off"));
+  CHECK(field(r->formFields(), "name")->value == "Bob 456");
+  CHECK(r->importFormXfdf(x) == 3);
+  ff = r->formFields();
+  CHECK(field(ff, "name")->value == "Alice 123" && field(ff, "agree")->value == "on");
+  CHECK(r->importFormXfdf("not xml") == -1);
+
+  CHECK(r->resetForm() == 3);
+  ff = r->formFields();
+  CHECK(field(ff, "name")->value.empty() && field(ff, "notes")->value.empty() &&
+        field(ff, "agree")->value == "off");
+  CHECK(r->resetForm() == 0);
+  CHECK(darkIn(*r, 0, {102, 398, 298, 382}, 450) < 5);
+  // Values survive a save.
+  CHECK(r->setFormFieldValue("name", "Hello World"));
+  auto rt = roundTrip(*r);
+  CHECK(field(rt->formFields(), "name") && field(rt->formFields(), "name")->value == "Hello World");
+}
+
+// --------------------------------------------------------------- attachments
+TEST(attachments) {
+  auto d = makeTextDoc(1);
+  std::vector<uint8_t> data = {'H', 'e', 'l', 'l', 'o', 0, 1, 2, 255};
+  CHECK(d->attachments().empty());
+  CHECK(d->addAttachment("a.bin", data));
+  CHECK(d->addAttachment("empty.txt", {}));
+  CHECK(d->addAttachment("附件 一.txt", {'x'}));
+  CHECK(!d->addAttachment("a.bin", {'y'}));
+  CHECK(!d->addAttachment("", {'y'}));
+  auto r = roundTrip(*d);
+  auto list = r->attachments();
+  CHECK(list.size() == 3);
+  if (list.size() != 3) return;
+  CHECK(list[0].name == "a.bin" && list[0].size == data.size());
+  CHECK(list[1].name == "empty.txt" && list[1].size == 0);
+  CHECK(list[2].name == "附件 一.txt" && list[2].size == 1);
+  std::vector<uint8_t> got;
+  CHECK(r->attachmentData(0, &got) && got == data);
+  CHECK(r->attachmentData(1, &got) && got.empty());
+  CHECK(!r->attachmentData(7, &got));
+  CHECK(r->removeAttachment(0));
+  CHECK(!r->removeAttachment(9));
+  auto r2 = roundTrip(*r);
+  CHECK(r2->attachments().size() == 2 && r2->attachments()[0].name == "empty.txt");
+}
+
+// --------------------------------------------------------------- annotations
+TEST(link_line_textbox_stamp) {
+  auto d = makeTextDoc(1);
+  CHECK(d->addLink(0, {72, 720, 300, 695}, "https://example.com/"));
+  CHECK(!d->addLink(0, {72, 720, 300, 695}, ""));
+  CHECK(d->addLine(0, {100, 200}, {300, 200}, {255, 0, 0, 255}, 2, false, "Hello World"));
+  CHECK(d->addLine(0, {100, 150}, {300, 150}, {0, 0, 255, 255}, 2, true));
+  RectF box{350, 600, 550, 540};
+  CHECK(d->addTextBox(0, box, "Alice 123 in a text box that wraps onto lines", 12, {0, 0, 0, 255}));
+  CHECK(d->addStamp(0, {300, 400}, "APPROVED", {200, 0, 0, 255}));
+  std::string err;
+  CHECK(!d->addStamp(0, {300, 400}, "", {200, 0, 0, 255}, {}, 22, &err) && !err.empty());
+  CHECK(!d->addTextBox(0, box, "", 12, {}));
+  auto r = roundTrip(*d);
+  auto a = r->annotations(0);
+  CHECK(a.size() == 5);
+  CHECK(countAnnot(a, AnnotType::Link) == 1);
+  CHECK(countAnnot(a, AnnotType::Ink) == 2);
+  CHECK(countAnnot(a, AnnotType::Stamp) == 2);
+  bool lineNote = false, stampText = false;
+  RectF stampRect{}, boxRect{};
+  for (const auto& x : a) {
+    lineNote |= x.type == AnnotType::Ink && x.contents == "Hello World";
+    if (x.type == AnnotType::Stamp && x.contents == "APPROVED") stampText = true, stampRect = x.rect;
+    if (x.type == AnnotType::Stamp && has(x.contents, "Alice 123")) boxRect = x.rect;
+  }
+  CHECK(lineNote && stampText);
+  CHECK(std::abs((stampRect.left + stampRect.right) / 2 - 300) < 1 &&
+        std::abs((stampRect.top + stampRect.bottom) / 2 - 400) < 1);
+  CHECK(std::abs(boxRect.left - 350) < 1 && std::abs(boxRect.top - 600) < 1);
+  // Drawn: dark pixels in their rects, none without annotations.
+  CHECK(darkIn(*r, 0, boxRect) > 50);
+  CHECK(darkIn(*r, 0, stampRect) > 50);
+  Image noAnnots = r->renderPage(0, 1.f, false);
+  CHECK(pixel(noAnnots, 300, 792 - 400).r > 240);
+  Color line = pixelAtPage(*r, 0, {200, 200});
+  CHECK(line.r > 200 && line.g < 80);
+  Color arrow = pixelAtPage(*r, 0, {200, 150});
+  CHECK(arrow.b > 200 && arrow.r < 80);
+}
+
+// --------------------------------------------------------------- page boxes and pages
+TEST(crop_reverse_background) {
+  auto d = makeTextDoc(3);
+  RectF mb = d->mediaBox(0);
+  CHECK(std::abs(mb.right - 612) < 0.5 && std::abs(mb.top - 792) < 0.5);
+  CHECK(d->setCropBox(0, {50, 700, 500, 100}));
+  auto r = roundTrip(*d);
+  RectF cb = r->cropBox(0);
+  CHECK(std::abs(cb.left - 50) < 0.5 && std::abs(cb.top - 700) < 0.5 && std::abs(cb.right - 500) < 0.5 &&
+        std::abs(cb.bottom - 100) < 0.5);
+  CHECK(std::abs(r->pageSize(0).width - 450) < 0.5 && std::abs(r->pageSize(0).height - 600) < 0.5);
+  CHECK(std::abs(r->mediaBox(0).right - 612) < 0.5);
+  CHECK(std::abs(r->pageSize(1).width - 612) < 0.5);
+  CHECK(r->setCropBox(0, {}));  // reset
+  CHECK(std::abs(r->cropBox(0).right - 612) < 0.5 && std::abs(r->pageSize(0).height - 792) < 0.5);
+
+  CHECK(d->reversePages());
+  auto rv = roundTrip(*d);
+  for (int i = 0; i < 3; ++i) CHECK(has(rv->pageText(i), "page " + std::to_string(3 - i)));
+  auto one = makeTextDoc(1);
+  CHECK(one->reversePages() && one->pageCount() == 1);
+
+  auto b = makeTextDoc(2);
+  Color bg{200, 230, 255, 255};
+  CHECK(b->setBackground(bg, {1}));
+  auto rb = roundTrip(*b);
+  CHECK(colorNear(pixelAtPage(*rb, 1, {300, 300}), bg));
+  CHECK(colorNear(pixelAtPage(*rb, 0, {300, 300}), {255, 255, 255, 255}));
+  CHECK(darkIn(*rb, 1, {72, 730, 400, 690}) > 100);  // text still on top
+  CHECK(rb->pageText(1) == makeTextDoc(2)->pageText(1));
+}
+
+TEST(header_footer_bates) {
+  auto d = makeTextDoc(3);
+  HeaderFooterOptions o;
+  o.headerCenter = "Page {n} of {N}";
+  o.footerRight = "{bates}";
+  o.footerLeft = "{file} {date}";
+  o.fileName = "a.pdf";
+  o.date = "2026-01-02";
+  o.batesPrefix = "ABC";
+  CHECK(d->addHeaderFooter(o));
+  auto r = roundTrip(*d);
+  for (int i = 0; i < 3; ++i) {
+    std::string t = r->pageText(i), n = std::to_string(i + 1);
+    CHECK(has(t, "Page " + n + " of 3"));
+    CHECK(has(t, "ABC00000" + n));
+    CHECK(has(t, "a.pdf 2026-01-02"));
+  }
+  auto hits = r->search("Page 2 of 3");
+  CHECK(hits.size() == 1 && hits[0].page == 1 && hits[0].rects[0].bottom > 792 - 60);
+  hits = r->search("ABC000003");
+  CHECK(hits.size() == 1 && hits[0].rects[0].top < 60 && hits[0].rects[0].right > 500);
+  // Selected pages, start numbers and suffix.
+  auto d2 = makeTextDoc(3);
+  HeaderFooterOptions p;
+  p.footerCenter = "{n}/{N} {bates}";
+  p.pages = {1, 2};
+  p.startNumber = 10;
+  p.batesPrefix = "X-";
+  p.batesSuffix = "-Y";
+  p.batesStart = 7;
+  p.batesDigits = 4;
+  CHECK(d2->addHeaderFooter(p));
+  auto r2 = roundTrip(*d2);
+  CHECK(!has(r2->pageText(0), "X-"));
+  CHECK(has(r2->pageText(1), "11/12 X-0007-Y"));
+  CHECK(has(r2->pageText(2), "12/12 X-0008-Y"));
+  // Cropped and rotated pages: the text lands inside the visible area, at its displayed top.
+  auto d3 = makeTextDoc(2);
+  CHECK(d3->setCropBox(0, {50, 700, 500, 100}));
+  CHECK(d3->rotatePage(1, 1));
+  HeaderFooterOptions q;
+  q.headerRight = "Alice {n}";
+  CHECK(d3->addHeaderFooter(q));
+  auto r3 = roundTrip(*d3);
+  for (int pg = 0; pg < 2; ++pg) {
+    auto hh = r3->search("Alice " + std::to_string(pg + 1));
+    CHECK(hh.size() == 1);
+    if (hh.empty()) continue;
+    RectF hr = hh[0].rects[0];
+    float x0, y0, x1, y1;
+    r3->pageToDevice(pg, 1.f, {hr.left, hr.top}, &x0, &y0);
+    r3->pageToDevice(pg, 1.f, {hr.right, hr.bottom}, &x1, &y1);
+    SizeF ps = r3->pageSize(pg);
+    float top = std::min(y0, y1), right = std::max(x0, x1), left = std::min(x0, x1);
+    CHECK(top > 0 && top < 60);
+    CHECK(left > ps.width / 2 && right < ps.width);
+  }
+  // Non-Latin text needs a font.
+  HeaderFooterOptions c;
+  c.headerLeft = "第一章";
+  std::string err;
+  CHECK(!makeTextDoc(1)->addHeaderFooter(c, &err) && !err.empty());
+}
+
+// --------------------------------------------------------------- page objects
+TEST(page_object_editing) {
+  auto d = makeTextDoc(1);
+  auto objs = d->pageObjects(0);
+  CHECK(objs.size() == 2);
+  if (objs.size() != 2) return;
+  CHECK(objs[0].type == PageObjectInfo::Text && objs[0].text == "Hello World page 1" &&
+        std::abs(objs[0].fontSize - 24) < 0.1);
+  CHECK(objs[1].text == "The quick brown fox jumps over the lazy dog" &&
+        std::abs(objs[1].fontSize - 14) < 0.1);
+  RectF b = objs[0].bounds;
+  CHECK(d->pageObjectAt(0, {(b.left + b.right) / 2, (b.top + b.bottom) / 2}) == 0);
+  CHECK(d->pageObjectAt(0, {300, 100}) == -1);
+
+  CHECK(d->movePageObject(0, 0, 10, -300));
+  CHECK(!d->movePageObject(0, 5, 1, 1));
+  auto r = roundTrip(*d);
+  auto hits = r->search("Hello World page 1");
+  CHECK(hits.size() == 1 && std::abs(hits[0].rects[0].bottom - (b.bottom - 300)) < 2 &&
+        std::abs(hits[0].rects[0].left - (b.left + 10)) < 2);
+
+  // Same characters: original font kept, object replaced in place.
+  CHECK(r->setTextObjectText(0, 0, "World Hello"));
+  // New characters: re-created with Helvetica at the same place and size.
+  CHECK(r->setTextObjectText(0, 1, "Alice 123"));
+  std::string err;
+  CHECK(!r->setTextObjectText(0, 1, "第一章", {}, &err) && !err.empty());
+  auto r2 = roundTrip(*r);
+  auto o2 = r2->pageObjects(0);
+  CHECK(o2.size() == 2);
+  if (o2.size() == 2) {
+    CHECK(o2[0].text == "World Hello" && std::abs(o2[0].fontSize - 24) < 0.1);
+    CHECK(o2[1].text == "Alice 123" && std::abs(o2[1].fontSize - 14) < 0.1 &&
+          std::abs(o2[1].bounds.left - objs[1].bounds.left) < 2);
+  }
+  CHECK(has(r2->pageText(0), "World Hello") && !has(r2->pageText(0), "quick"));
+  if (std::string font = cjkFont(); !font.empty()) {
+    CHECK(r2->setTextObjectText(0, 1, "第一章 Alice", font, &err));
+    CHECK(has(roundTrip(*r2)->pageText(0), "第一章"));
+  } else {
+    std::cout << "  (CJK part skipped: no font)\n";
+  }
+  CHECK(r2->removePageObject(0, 0));
+  CHECK(!r2->removePageObject(0, 9));
+  auto r3 = roundTrip(*r2);
+  CHECK(r3->pageObjectCount(0) == 1 && !has(r3->pageText(0), "World Hello"));
+}
+
+// --------------------------------------------------------------- redaction
+TEST(redact_text_image_annotations) {
+  auto d = docFromLines({{{500, 14, "Alice 123 secret Bob 456"}, {450, 14, "Hello World"}}});
+  auto hits = d->search("secret");
+  CHECK(hits.size() == 1);
+  if (hits.empty()) return;
+  CHECK(d->redact(0, hits[0].rects) == 1);
+  CHECK(d->redact(0, {}) == -1);
+  auto r = roundTrip(*d);
+  std::string t = r->pageText(0);
+  CHECK(!has(t, "secret") && !has(t, "ecre"));
+  CHECK(has(t, "Alice 123") && has(t, "Bob 456") && has(t, "Hello World"));
+  RectF h = hits[0].rects[0];
+  CHECK(colorNear(pixelAtPage(*r, 0, {(h.left + h.right) / 2, (h.top + h.bottom) / 2}), {0, 0, 0, 255}));
+  // Neighbours keep their position.
+  auto bob = r->search("Bob 456");
+  CHECK(bob.size() == 1 && bob[0].rects[0].left > h.right - 1);
+
+  // Search-based: every occurrence on every page.
+  auto m = makeTextDoc(3);
+  int total = 0;
+  for (const auto& hit : m->search("quick")) total += m->redact(hit.page, hit.rects);
+  CHECK(total == 3);
+  auto rm = roundTrip(*m);
+  CHECK(rm->search("quick").empty() && rm->search("brown").size() == 3 &&
+        rm->search("Hello World").size() == 3);
+
+  // Image partly covered: covered pixels blanked in the image itself.
+  auto im = makeTextDoc(1);
+  CHECK(im->addImage(0, {300, 300, 400, 200}, solidImage(50, 50, {255, 0, 0, 255})));
+  CHECK(im->addNote(0, {320, 280}, "Hello World"));
+  CHECK(im->addNote(0, {500, 100}, "Alice 123"));
+  im = roundTrip(*im);
+  int n = im->redact(0, {{300, 300, 350, 200}}, {0, 0, 255, 255});
+  CHECK(n == 2);  // the image changed + one note removed
+  auto ri = roundTrip(*im);
+  auto notes = ri->annotations(0);
+  CHECK(countAnnot(notes, AnnotType::Text) == 1 && !notes.empty() && notes[0].contents == "Alice 123");
+  // Remove the drawn box to look at the image underneath.
+  for (const auto& o : ri->pageObjects(0))
+    if (o.type == PageObjectInfo::Path && std::abs(o.bounds.left - 300) < 1 &&
+        std::abs(o.bounds.right - 350) < 1) {
+      CHECK(ri->removePageObject(0, o.index));
+      break;
+    }
+  int images = 0;
+  for (const auto& o : ri->pageObjects(0)) images += o.type == PageObjectInfo::ImageObj;
+  CHECK(images == 1);
+  CHECK(colorNear(pixelAtPage(*ri, 0, {325, 250}), {0, 0, 255, 255}, 30));
+  CHECK(colorNear(pixelAtPage(*ri, 0, {375, 250}), {255, 0, 0, 255}, 30));
+  // Fully covered image is removed.
+  auto full = makeTextDoc(1);
+  CHECK(full->addImage(0, {300, 300, 400, 200}, solidImage(10, 10, {255, 0, 0, 255})));
+  CHECK(full->redact(0, {{290, 310, 410, 190}}) == 1);
+  int left = 0;
+  for (const auto& o : roundTrip(*full)->pageObjects(0)) left += o.type == PageObjectInfo::ImageObj;
+  CHECK(left == 0);
+}
+
+// --------------------------------------------------------------- comparison
+TEST(compare_text) {
+  auto lines = [](const std::string& p2) {
+    return docFromLines({{{700, 14, "Hello World"}, {680, 14, "first page"}},
+                         {{700, 14, "Alice 123"}, {680, 14, p2}},
+                         {{700, 14, "last page"}}});
+  };
+  auto a = lines("Bob 456"), same = lines("Bob 456"), changed = lines("Bob 789");
+  auto ops = [](const std::vector<TextDiffLine>& v, char op) {
+    std::vector<TextDiffLine> r;
+    for (const auto& l : v)
+      if (l.op == op) r.push_back(l);
+    return r;
+  };
+  auto s = compareText(*a, *same);
+  CHECK(s.size() == 5 && ops(s, '-').empty() && ops(s, '+').empty());
+  auto c = compareText(*a, *changed);
+  auto minus = ops(c, '-'), plus = ops(c, '+');
+  CHECK(minus.size() == 1 && plus.size() == 1);
+  if (minus.size() == 1 && plus.size() == 1) {
+    CHECK(minus[0].text == "Bob 456" && minus[0].pageA == 1 && minus[0].pageB == -1);
+    CHECK(plus[0].text == "Bob 789" && plus[0].pageB == 1 && plus[0].pageA == -1);
+  }
+  CHECK(ops(c, ' ').size() == 4);
+  // Inserted page.
+  auto ins = lines("Bob 456");
+  CHECK(ins->insertBlankPage(1, 612, 792));
+  CHECK(ins->addText(1, {72, 700}, "Inserted page", 14, {0, 0, 0, 255}));
+  ins = roundTrip(*ins);
+  auto i = compareText(*a, *ins);
+  CHECK(ops(i, '-').empty() && ops(i, '+').size() == 1);
+  if (ops(i, '+').size() == 1) CHECK(ops(i, '+')[0].text == "Inserted page" && ops(i, '+')[0].pageB == 1);
+  for (const auto& l : ops(i, ' '))
+    if (l.text == "last page") CHECK(l.pageA == 2 && l.pageB == 3);
+}
+
+// --------------------------------------------------------------- applyTransform
+TEST(apply_transform_helper) {
+  auto d = makeTextDoc(2);
+  std::string err;
+  size_t seen = 0;
+  auto same = applyTransform(*d, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string*) {
+    seen = in.size();
+    CHECK(pw.empty());
+    *out = in;
+    return true;
+  }, &err);
+  CHECK(same && same->pageCount() == 2 && seen > 0 && same->pageText(1) == d->pageText(1));
+  auto fail = applyTransform(*d, [](const Bytes&, const std::string&, Bytes*, std::string* e) {
+    *e = "nope";
+    return false;
+  }, &err);
+  CHECK(!fail && err == "nope");
+  err.clear();
+  auto junk = applyTransform(*d, [](const Bytes&, const std::string&, Bytes* out, std::string*) {
+    *out = {'x', 'y'};
+    return true;
+  }, &err);
+  CHECK(!junk && !err.empty());
+  // The password is passed through and used to reopen.
+  auto enc = encryptedCopy(*d, "pw123");
+  CHECK(enc);
+  if (!enc) return;
+  std::string gotPw;
+  auto e2 = applyTransform(*enc, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string*) {
+    gotPw = pw;
+    *out = in;
+    return true;
+  }, &err);
+  CHECK(gotPw == "pw123" && e2 && e2->isEncrypted() && e2->pageCount() == 2);
+}
+
+// --------------------------------------------------------------- performance
+TEST(performance_300_pages) {
+  auto d = makeHeadingDoc(10);
+  auto ten = d->clone();
+  while (d->pageCount() < 300) d->importPages(*ten);
+  d = roundTrip(*d);
+  CHECK(d->pageCount() == 300);
+  if (hasStructureSupport()) {
+    auto t0 = std::chrono::steady_clock::now();
+    AutotagReport rep;
+    auto t = XF(*d, autotag(in, pw, AutotagOptions{}, out, &rep, e));
+    double ms = msSince(t0);
+    std::cout << "  autotag 300 pages: " << ms << " ms\n";
+    CHECK(t && rep.pages == 300 && rep.headings == 600 && rep.paragraphs == 300);
+    CHECK(ms < 5000);
+  }
+  auto t1 = std::chrono::steady_clock::now();
+  auto hits = d->search("Hello World");
+  double searchMs = msSince(t1);
+  t1 = std::chrono::steady_clock::now();
+  int n = 0;
+  for (const auto& h : hits) n += d->redact(h.page, h.rects) > 0;
+  double ms = msSince(t1);
+  std::cout << "  search 300 pages: " << searchMs << " ms, redact 300 pages: " << ms << " ms\n";
+  CHECK(n == 300);
+  CHECK(ms < 5000);
+}
+
+// --------------------------------------------------------------- review fixes (redaction, diff)
+static bool rawHas(const std::vector<uint8_t>& bytes, const std::string& s) {
+  std::string hex, raw(bytes.begin(), bytes.end());
+  for (unsigned char c : s) {
+    char b[3];
+    std::snprintf(b, sizeof b, "%02X", c);
+    hex += b;
+  }
+  std::string lower = hex;
+  for (char& c : lower) c = char(std::tolower(c));
+  return has(raw, s) || has(raw, hex) || has(raw, lower);
+}
+
+TEST(redact_leaves_no_hidden_copies) {
+  const std::string fx = "0 0 1 rg 0 0 300 60 re f 1 1 1 rg BT /F1 18 Tf 10 20 Td (SECRETFORM KEEPFORM) Tj ET";
+  std::string pdf = buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R 9 0 R] /DA (/Helv 0 Tf 0 g) "
+      "/DR << /Font << /Helv 6 0 R >> >> >> >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 5 0 R] "
+      "/Resources << /Font << /F1 6 0 R >> /XObject << /Fx 7 0 R >> >> "
+      "/Annots [10 0 R 11 0 R 8 0 R 12 0 R] >>",
+      stream("", "BT /F1 20 Tf 72 700 Td (SECRETONE KEEPONE) Tj ET q 1 0 0 1 72 500 cm /Fx Do Q"),
+      stream("", "BT /F1 20 Tf 72 650 Td (SECRETSTREAM) Tj ET"),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 300 60] /Resources << /Font << /F1 6 0 R >> >>", fx),
+      "<< /Type /Annot /Subtype /Widget /FT /Tx /T (merged) /V (SECRETFIELD) /DV (SECRETDEFAULT) "
+      "/Rect [300 300 450 320] /P 3 0 R /DA (/Helv 12 Tf 0 g) >>",
+      "<< /FT /Tx /T (parent) /V (SECRETKID) /DA (/Helv 12 Tf 0 g) /Kids [12 0 R] >>",
+      "<< /Type /Annot /Subtype /Text /Rect [72 200 92 220] /Contents (SECRETNOTE) /Popup 11 0 R >>",
+      "<< /Type /Annot /Subtype /Popup /Rect [480 50 600 150] /Parent 10 0 R >>",
+      "<< /Type /Annot /Subtype /Widget /Parent 9 0 R /Rect [300 250 450 270] /P 3 0 R >>",
+  });
+  auto d = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(d && d->annotations(0).size() == 4);
+  if (!d) return;
+  std::vector<RectF> rects{{60, 330, 460, 190}};
+  for (const auto& h : d->search("SECRET")) rects.insert(rects.end(), h.rects.begin(), h.rects.end());
+  CHECK(rects.size() == 4);  // the area + SECRETONE, SECRETSTREAM and SECRETFORM (in the form)
+  CHECK(!d->needsFullSave());
+  CHECK(d->redact(0, rects) > 0);
+  CHECK(d->needsFullSave());
+  auto bytes = d->saveToMemory(true);  // incremental asked: must still be a full rewrite
+  CHECK(!bytes.empty() && !rawHas(bytes, "SECRET"));
+  auto r = Document::openMemory(bytes);
+  CHECK(r);
+  if (!r) return;
+  std::string t = r->pageText(0);
+  CHECK(!has(t, "SECRET") && has(t, "KEEPONE") && has(t, "KEEPFORM"));
+  CHECK(r->annotations(0).empty());  // note, its popup and both widgets
+  for (const auto& f : r->formFields()) CHECK(f.value.empty());
+  // The form's other content survives (its blue box), only the word is covered.
+  CHECK(colorNear(pixelAtPage(*r, 0, {350, 505}), {0, 0, 255, 255}, 30));
+  auto keep = r->search("KEEPFORM");
+  CHECK(keep.size() == 1 && !keep.empty() && keep[0].rects[0].left > 150);
+}
+
+// A note's popup goes with the note even when only the note is under the box.
+TEST(redact_removes_popup_of_removed_note) {
+  std::string pdf = buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R 6 0 R] >>",
+      "<< /Type /Annot /Subtype /Text /Rect [72 700 92 720] /Contents (SECRETNOTE) /Popup 5 0 R >>",
+      "<< /Type /Annot /Subtype /Popup /Rect [300 500 450 600] /Parent 4 0 R >>",
+      "<< /Type /Annot /Subtype /Text /Rect [72 100 92 120] /Contents (Other note) >>",
+  });
+  auto d = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(d && d->redact(0, {{60, 730, 100, 690}}) == 2);
+  auto bytes = d->saveToMemory();
+  CHECK(!rawHas(bytes, "SECRETNOTE"));
+  auto r = Document::openMemory(bytes);
+  auto a = r->annotations(0);
+  CHECK(a.size() == 1 && !a.empty() && a[0].contents == "Other note");
+}
+
+// Pages of `lines` at 12 pt, built directly as PDF (fast for big documents).
+static std::unique_ptr<Document> linesPdf(const std::vector<std::vector<std::string>>& pages) {
+  std::vector<std::string> objs{"<< /Type /Catalog /Pages 2 0 R >>", "",
+                                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"};
+  std::string kids;
+  for (const auto& lines : pages) {
+    std::string c;
+    for (size_t i = 0; i < lines.size(); ++i)
+      c += "BT /F1 12 Tf 72 " + std::to_string(760 - int(i) * 14) + " Td (" + lines[i] + ") Tj ET\n";
+    size_t n = objs.size() + 1;
+    kids += std::to_string(n) + " 0 R ";
+    objs.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+                   "<< /F1 3 0 R >> >> /Contents " + std::to_string(n + 1) + " 0 R >>");
+    objs.push_back(stream("", c));
+  }
+  objs[1] = "<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pages.size()) + " >>";
+  std::string pdf = buildPdf(objs);
+  return Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+}
+
+TEST(compare_text_large_documents) {
+  // 110 pages x 40 lines: too big for the LCS table, so the bounded Myers diff runs.
+  std::vector<std::vector<std::string>> pa(110);
+  for (int p = 0; p < 110; ++p)
+    for (int l = 0; l < 40; ++l) pa[p].push_back("Line " + std::to_string(l) + " of page " + std::to_string(p));
+  auto pb = pa;
+  pb[10][5] = "Changed line";
+  pb[50].erase(pb[50].begin() + 3);
+  pb[80].insert(pb[80].begin() + 7, "Inserted line");
+  auto a = linesPdf(pa), b = linesPdf(pb);
+  CHECK(a && b);
+  if (!a || !b) return;
+  auto t0 = std::chrono::steady_clock::now();
+  auto diff = compareText(*a, *b);
+  std::cout << "  compare 4400 lines: " << msSince(t0) << " ms\n";
+  std::vector<std::string> ra, rb, minus, plus;
+  for (const auto& l : diff) {
+    if (l.op != '+') ra.push_back(l.text);
+    if (l.op != '-') rb.push_back(l.text);
+    if (l.op == '-') minus.push_back(l.text);
+    if (l.op == '+') plus.push_back(l.text);
+  }
+  CHECK(ra.size() == 4400 && rb.size() == 4400 && ra[405] == "Line 5 of page 10");
+  CHECK(minus.size() == 2 && plus.size() == 2);
+  if (minus.size() == 2 && plus.size() == 2) {
+    CHECK(minus[0] == "Line 5 of page 10" && minus[1] == "Line 3 of page 50");
+    CHECK(plus[0] == "Changed line" && plus[1] == "Inserted line");
+  }
+  for (const auto& l : diff)
+    if (l.text == "Inserted line") CHECK(l.pageB == 80 && l.pageA == -1);
+  // Completely different documents: beyond the edit bound, reported coarsely, no throw.
+  std::vector<std::vector<std::string>> pc(110);
+  for (int p = 0; p < 110; ++p)
+    for (int l = 0; l < 40; ++l) pc[p].push_back("Other " + std::to_string(p * 40 + l));
+  auto c = linesPdf(pc);
+  auto coarse = compareText(*a, *c);
+  size_t m = 0, pl = 0;
+  for (const auto& l : coarse) m += l.op == '-', pl += l.op == '+';
+  CHECK(coarse.size() == 8800 && m == 4400 && pl == 4400);
+}
+
+TEST(is_tagged_release_page_attachment_size) {
+  auto d = makeHeadingDoc(2);
+  CHECK(!d->isTagged());
+  if (hasStructureSupport()) {
+    AutotagReport rep;
+    auto t = XF(*d, autotag(in, pw, AutotagOptions{}, out, &rep, e));
+    CHECK(t && t->isTagged());
+  }
+  std::string before = d->pageText(1);
+  d->releasePage(1);
+  d->releasePage(7);  // not loaded / out of range: no-op
+  CHECK(d->pageText(1) == before && !before.empty());
+  CHECK(d->addAttachment("b.bin", std::vector<uint8_t>(5000, 7)) && d->addAttachment("a.txt", {}));
+  auto r = roundTrip(*d);
+  auto list = r->attachments();
+  CHECK(list.size() == 2);
+  for (const auto& a : list) CHECK((a.name == "a.txt" && a.size == 0) || (a.name == "b.bin" && a.size == 5000));
+}
+
+// --------------------------------------------------------------- review fixes (structure.cpp)
+#include <fpdf_edit.h>
+
+static Bytes toBytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+static std::string toStr(const Bytes& b) { return std::string(b.begin(), b.end()); }
+static float leftOf(Document& d, const std::string& word) {
+  auto h = d.search(word);
+  return h.empty() || h[0].rects.empty() ? -1.f : h[0].rects[0].left;
+}
+
+// Hidden layers: content removed, state kept, text positions kept (font metrics), OCMDs,
+// annotations and form XObjects handled; unknown widths keep the content and the layers.
+TEST(sanitize_hidden_layers_exact) {
+  NEED_QPDF
+  std::string widths;
+  for (int i = 0; i < 26; ++i) widths += "500 ";
+  auto build = [&](const std::string& content) {
+    return toBytes(buildPdf({
+        "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R 7 0 R] "
+        "/D << /BaseState /OFF /ON [7 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R "
+        "/F2 5 0 R /F3 9 0 R >> /Properties << /L1 6 0 R /L2 7 0 R /M1 8 0 R >> "
+        "/XObject << /Fx 10 0 R >> >> /Contents 11 0 R /Annots [12 0 R] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 90 "
+        "/Widths [" + widths + "] >>",
+        "<< /Type /OCG /Name (Secret) >>",
+        "<< /Type /OCG /Name (Shown) >>",
+        "<< /Type /OCMD /OCGs [7 0 R] /P /AllOff >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        stream("/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /Properties "
+               "<< /L1 6 0 R >> >>",
+               "/OC /L1 BDC 1 0 0 rg 0 0 100 100 re f EMC"),
+        stream("", content),
+        "<< /Type /Annot /Subtype /Square /Rect [400 100 450 150] /C [1 0 0] /OC 6 0 R >>",
+    }));
+  };
+  const std::string safe =
+      "BT /F1 20 Tf 72 700 Td /OC /L1 BDC (HID) Tj EMC (VIA) Tj ET\n"
+      "BT /F2 20 Tf 72 650 Td /OC /M1 BDC [(HID) -200 (X)] TJ EMC (VIB) Tj ET\n"
+      "BT /F1 20 Tf 20 TL 72 600 Td /OC /L1 BDC 2 Tc (HQ) ' EMC (VIC) Tj ET\n"
+      "BT /F1 20 Tf 72 500 Td /OC /L2 BDC (ONL) Tj EMC ET\n"
+      "/OC /L1 BDC q 0 0 1 rg 0 0 612 792 re W n EMC 300 300 50 50 re f Q\n"
+      "q 1 0 0 1 300 500 cm /Fx Do Q";
+  Bytes in = build(safe), out;
+  SanitizeReport rep;
+  std::string err;
+  CHECK(sanitize(in, {}, SanitizeOptions{}, &out, &rep, &err));
+  auto a = Document::openMemory(in), b = Document::openMemory(out);
+  CHECK(a && b);
+  if (!a || !b) return;
+  CHECK(rep.keptUnsafe == 0 && rep.layers >= 6);  // 4 sequences, the form's, the annotation, OCGs
+  for (const char* w : {"VIA", "VIB", "VIC", "ONL"}) {
+    CHECK(leftOf(*b, w) > 0);
+    CHECK(std::fabs(leftOf(*a, w) - leftOf(*b, w)) < 0.5f);
+  }
+  CHECK(!has(b->pageText(0), "HID") && !has(b->pageText(0), "HQ"));
+  CHECK(countAnnot(b->annotations(0), AnnotType::Square) == 0);
+  // Same picture without /OCProperties: the hidden red form content and texts are gone, the
+  // colour set inside the hidden sequence still applies.
+  CHECK(pixelDiff(a->renderPage(0, 1.f, false, false), b->renderPage(0, 1.f, false, false)) == 0);
+  CHECK(colorNear(pixelAtPage(*b, 0, {325, 325}), {0, 0, 255, 255}));
+  CHECK(colorNear(pixelAtPage(*b, 0, {350, 550}), {255, 255, 255, 255}));
+
+  // Unknown glyph widths (standard Helvetica): the hidden text stays, still hidden.
+  in = build("BT /F3 20 Tf 72 700 Td /OC /L1 BDC (HID) Tj EMC (VIS) Tj ET");
+  SanitizeReport rep2;
+  CHECK(sanitize(in, {}, SanitizeOptions{}, &out, &rep2, &err));
+  a = Document::openMemory(in);
+  b = Document::openMemory(out);
+  CHECK(a && b && rep2.keptUnsafe >= 1);
+  if (!a || !b) return;
+  CHECK(std::fabs(leftOf(*a, "VIS") - leftOf(*b, "VIS")) < 0.5f);
+  CHECK(pixelDiff(a->renderPage(0, 1.f, false, false), b->renderPage(0, 1.f, false, false)) == 0);
+}
+
+TEST(sanitize_javascript_chains_and_deep_fields) {
+  NEED_QPDF
+  Bytes in = toBytes(buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /OpenAction << /S /GoTo /D [3 0 R /Fit] "
+      "/Next [<< /S /JavaScript /JS (app.alert\\(1\\)) >> << /S /Named /N /NextPage >>] >> >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Annots [8 0 R] "
+      "/AA << /O 9 0 R >> >>",
+      "<< >>",
+      stream("", "BT /F1 12 Tf 72 72 Td (x) Tj ET"),
+      "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+      "<< /Title (click) /Parent 6 0 R /A 9 0 R >>",
+      "<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /A << /S /URI /URI (http://a.example/) "
+      "/Next 9 0 R >> >>",
+      "<< /S /JavaScript /JS (app.alert\\(2\\)) /Next << /S /JavaScript /JS (x) >> >>",
+  }));
+  Bytes out;
+  SanitizeReport rep;
+  std::string err;
+  CHECK(sanitize(in, {}, SanitizeOptions{}, &out, &rep, &err));
+  std::string s = toStr(out);
+  CHECK(rep.javascript == 3);  // the OpenAction's script and the shared two-step chain
+  CHECK(!has(s, "JavaScript") && !has(s, "app.alert"));
+  CHECK(has(s, "/NextPage") && has(s, "a.example") && has(s, "/GoTo"));
+  auto d = Document::openMemory(out);
+  CHECK(d && d->outline().size() == 1);
+
+  // 100,000 nested form fields: no stack overflow.
+  std::vector<std::string> objs = {"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+                                   "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                                   "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"};
+  const int n = 100000;
+  for (int i = 0; i < n; ++i)
+    objs.push_back(i + 1 < n ? "<< /T (f) /Kids [" + std::to_string(i + 5) + " 0 R] /AA << >> >>"
+                             : "<< /T (f) >>");
+  in = toBytes(buildPdf(objs));
+  CHECK(sanitize(in, {}, SanitizeOptions{}, &out, &rep, &err));
+}
+
+// Number of marks with an /MCID on a page object.
+static int mcidMarks(FPDF_PAGEOBJECT o) {
+  int n = 0;
+  for (int i = 0; i < FPDFPageObj_CountMarks(o); ++i) {
+    int v = -1;
+    n += FPDFPageObjMark_GetParamIntValue(FPDFPageObj_GetMark(o, i), "MCID", &v) && v >= 0;
+  }
+  return n;
+}
+
+TEST(autotag_strips_stray_mcids) {
+  NEED_QPDF
+  Bytes in = toBytes(buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /StructParents 7 /Resources << "
+      "/Font << /F1 4 0 R >> /Properties << /MC0 << /MCID 1 >> >> /XObject << /Fx 6 0 R >> >> "
+      "/Contents 5 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      stream("", "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (Hello) Tj ET EMC\n"
+                 "/Span /MC0 BDC BT /F1 24 Tf 72 600 Td (Title) Tj ET EMC\n"
+                 "q 1 0 0 1 72 400 cm /Fx Do Q"),
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 300 50] /StructParents 9 /Resources << "
+             "/Font << /F1 4 0 R >> >>",
+             "/Span <</MCID 2>> BDC BT /F1 12 Tf 0 10 Td (Inner) Tj ET EMC"),
+  }));
+  for (bool retag : {false, true}) {
+    AutotagOptions opt;
+    opt.retag = retag;
+    Bytes out;
+    AutotagReport rep;
+    std::string err;
+    CHECK(autotag(in, {}, opt, &out, &rep, &err));
+    auto d = Document::openMemory(out);
+    CHECK(d);
+    if (!d) return;
+    checkTags(*d, rep);
+    CHECK(rep.markedContent == 3);
+    FPDF_PAGE p = d->page(0);
+    for (int i = 0; i < FPDFPage_CountObjects(p); ++i) {
+      FPDF_PAGEOBJECT o = FPDFPage_GetObject(p, i);
+      CHECK(mcidMarks(o) == 1);  // exactly ours
+      if (FPDFPageObj_GetType(o) == FPDF_PAGEOBJ_FORM)
+        for (int k = 0; k < FPDFFormObj_CountObjects(o); ++k)
+          CHECK(mcidMarks(FPDFFormObj_GetObject(o, k)) == 0);
+    }
+    CHECK(!has(toStr(out), "/StructParents 9") && !has(toStr(out), "/StructParents 7"));
+  }
+}
+
+TEST(edit_outline_in_place) {
+  NEED_QPDF
+  Bytes in = toBytes(buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+      "<< /Type /Outlines /First 6 0 R /Last 8 0 R /Count 5 >>",
+      "<< /Title (Web) /Parent 5 0 R /Next 7 0 R /C [1 0 0] /F 2 "
+      "/A << /S /URI /URI (http://example.com/x) >> >>",
+      "<< /Title (Ch1) /Parent 5 0 R /Prev 6 0 R /Next 8 0 R /First 9 0 R /Last 10 0 R /Count 2 "
+      "/Dest [3 0 R /Fit] >>",
+      "<< /Title (Ch2) /Parent 5 0 R /Prev 7 0 R /Dest [4 0 R /Fit] >>",
+      "<< /Title (S1) /Parent 7 0 R /Next 10 0 R /Dest [3 0 R /XYZ null 500 null] >>",
+      "<< /Title (S2) /Parent 7 0 R /Prev 9 0 R /Dest [4 0 R /XYZ null 400 null] >>",
+  }));
+  Bytes out;
+  std::string err;
+  auto ed = [&](OutlineEdit::Op op, std::vector<int> path, const std::string& t = {}, int page = 0) {
+    OutlineEdit e;
+    e.op = op;
+    e.path = std::move(path);
+    e.title = t;
+    e.page = page;
+    e.top = 300;
+    bool ok = editOutline(in, {}, e, &out, &err);
+    if (ok) in = out;
+    return ok;
+  };
+  using Op = OutlineEdit::Op;
+  CHECK(ed(Op::Rename, {0}, "Website"));
+  std::string s = toStr(in);
+  CHECK(has(s, "example.com/x") && has(s, "/URI") && has(s, "/F 2"));
+  auto d = Document::openMemory(in);
+  CHECK(d && d->outline().size() == 3 && d->outline()[0].title == "Website" &&
+        d->outline()[0].page == -1);
+  CHECK(ed(Op::Remove, {1, 0}));
+  CHECK(has(toStr(in), "/Count 4") && has(toStr(in), "/Count 1"));
+  CHECK(ed(Op::Insert, {1, 1}, "New", 1));
+  CHECK(ed(Op::Insert, {3}, "End", 0));
+  CHECK(!ed(Op::Insert, {5}, "Gap") && !ed(Op::Remove, {7}) && !ed(Op::Rename, {1, 9}, "x"));
+  CHECK(!ed(Op::Insert, {0}, "Bad page", 9));
+  d = Document::openMemory(in);
+  CHECK(d);
+  if (!d) return;
+  auto o = d->outline();
+  CHECK(o.size() == 4);
+  if (o.size() != 4) return;
+  CHECK(o[0].title == "Website" && o[1].title == "Ch1" && o[2].title == "Ch2" && o[3].title == "End");
+  CHECK(o[1].children.size() == 2 && o[1].children[0].title == "S2" && o[1].children[1].title == "New");
+  if (o[1].children.size() == 2)
+    CHECK(o[1].children[1].page == 1 && std::fabs(o[1].children[1].top - 300) < 1);
+  CHECK(has(toStr(in), "/Count 6") && has(toStr(in), "/Count 2"));
+  CHECK(ed(Op::Remove, {1}));  // with its children
+  d = Document::openMemory(in);
+  CHECK(d && d->outline().size() == 3 && d->outline()[1].title == "Ch2" && has(toStr(in), "/Count 3"));
+  CHECK(has(toStr(in), "example.com/x"));
+  // writeOutline: an item without page gets no destination (was: page 1).
+  std::vector<OutlineItem> items(1);
+  items[0].title = "Link";
+  CHECK(writeOutline(in, {}, items, &out, &err));
+  d = Document::openMemory(out);
+  CHECK(d && d->outline().size() == 1 && d->outline()[0].page == -1);
+}
+
+TEST(set_metadata_updates_xmp_and_label_style_0) {
+  std::vector<PageLabelRange> rs;
+  CHECK(parsePageLabelSpec("1:0:Cover", &rs) && rs.size() == 1 && rs[0].style == 0 &&
+        rs[0].prefix == "Cover");
+  NEED_QPDF
+  const std::string xmp =
+      "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+      "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+      "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+      "xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" pdf:Producer=\"OldProd\">"
+      "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Old Title</rdf:li></rdf:Alt></dc:title>"
+      "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+  Bytes in = toBytes(buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+      stream("/Type /Metadata /Subtype /XML", xmp),
+  }));
+  Bytes out;
+  std::string err;
+  CHECK(setMetadata(in, {}, {{"Title", "New <Title>"}, {"Author", "Alice"}, {"Producer", ""}}, &out, &err));
+  std::string s = toStr(out);
+  CHECK(has(s, "New &lt;Title&gt;") && !has(s, "Old Title") && !has(s, "OldProd"));
+  CHECK(has(s, "<dc:creator") && has(s, "Alice</rdf:li>") && has(s, "xmp:ModifyDate"));
+  auto d = Document::openMemory(out);
+  CHECK(d && d->metadata("Title") == "New <Title>");
+  // A packet that binds dc to another prefix is not edited but dropped.
+  std::string odd = xmp;
+  odd.replace(odd.find("xmlns:dc="), 9, "xmlns:d1=");
+  in = toBytes(buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+      stream("/Type /Metadata /Subtype /XML", odd),
+  }));
+  CHECK(setMetadata(in, {}, {{"Title", "T2"}}, &out, &err));
+  CHECK(!has(toStr(out), "xmpmeta"));
+}
+
+int main() {
+  initLibrary();
+  return runAllTests();
+}

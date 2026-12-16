@@ -4,3 +4,4 @@ dist/
 *.easypdf-tmp
 .DS_Store
 third_party/pdfium-win/
+__pycache__/

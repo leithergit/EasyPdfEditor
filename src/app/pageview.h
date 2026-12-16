@@ -3,6 +3,7 @@
 #include <QAbstractScrollArea>
 #include <QColor>
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QPixmap>
 #include <QPointer>
@@ -10,12 +11,25 @@
 
 #include "easypdf/document.h"
 
+// Find-bar state. A new query, or the first step after reset() (new document, undo, transform),
+// searches the document again; later steps cycle through the hits.
+struct TextSearch {
+  std::vector<easypdf::SearchHit> hits;
+  int index = -1;
+  QString query;
+  void reset() { hits.clear(); index = -1; query.clear(); }
+  // A new search starts at the first hit on or after `fromPage`. Returns the hit index, -1 = none.
+  int step(easypdf::Document& doc, const QString& q, bool forward, int fromPage);
+};
+
 class PageView : public QAbstractScrollArea {
   Q_OBJECT
  public:
   enum class Tool {
-    Select, Hand, Highlight, Underline, StrikeOut, Ink, Rect, Ellipse, Note, Text, Image, Eraser
+    Select, Hand, Highlight, Underline, StrikeOut, Squiggly, Ink, Rect, Ellipse, Line, Arrow,
+    Note, Text, TextBox, Stamp, Link, Image, Eraser, Redact, Crop, Measure, EditObject, FormField
   };
+  Q_ENUM(Tool)
   enum class FitMode { None, Width, Page };
 
   explicit PageView(QWidget* parent = nullptr);
@@ -50,6 +64,40 @@ class PageView : public QAbstractScrollArea {
   bool hasSelectedAnnotation() const { return selAnnotPage_ >= 0; }
   void deleteSelectedAnnotation();
 
+  // Tool actions (the mouse handlers ask for input, then call these; tests call them directly).
+  bool addTextBox(int page, const easypdf::RectF& r, const QString& text, float fontSize = 12);
+  bool addStamp(int page, easypdf::PointF center, const QString& text);
+  bool addLink(int page, const easypdf::RectF& r, const QString& url);
+  bool cropPages(int page, const easypdf::RectF& r, bool allPages);
+  // Redaction marks: collected with the Redact tool (or search), applied in one go.
+  void addRedactMark(int page, const easypdf::RectF& r);
+  void addRedactMarks(const std::vector<easypdf::SearchHit>& hits);
+  // Takes back marks added by addRedactMarks (one equal mark per rect; other marks stay).
+  void removeRedactMarks(const std::vector<easypdf::SearchHit>& hits);
+  int redactionCount() const;
+  void clearRedactions();
+  int applyRedactions();  // objects removed or changed, -1 on failure
+  // Edit Object tool: the selected page object.
+  bool selectObjectAt(int page, easypdf::PointF p);
+  bool hasSelectedObject() const { return selObjPage_ >= 0; }
+  easypdf::RectF selectedObjectBounds() const { return selObjBounds_; }
+  bool moveSelectedObject(float dx, float dy);
+  bool deleteSelectedObject();
+  bool setSelectedObjectText(const QString& text);
+  // Measure tool: last measured distance in points; label "12.3 pt  4.34 mm  0.171 in".
+  float lastMeasurement() const { return lastMeasure_; }
+  static QString measureLabel(float points);
+
+  // Display.
+  void setNightMode(bool on);
+  bool nightMode() const { return night_; }
+  void setFacingPages(bool on);
+  bool facingPages() const { return facing_; }
+  // BGRA page image -> QImage (deep copy); `invert` = night mode (brightness inverted, hue kept).
+  static QImage toQImage(const easypdf::Image& img, bool invert = false);
+  // True when the built-in Helvetica can show `s` (Latin-1 only); otherwise a CJK font is needed.
+  static bool isLatin(const QString& s);
+
   // Coordinate helpers (viewport <-> PDF page space).
   easypdf::PointF toPage(int page, const QPointF& viewportPos);
   QPointF toViewport(int page, easypdf::PointF p);
@@ -66,6 +114,8 @@ class PageView : public QAbstractScrollArea {
   void modified(int page);       // page content changed (-1 = all)
   void selectionChanged();
   void statusMessage(const QString& msg);
+  // Crop and FormField tools: a rectangle (page space) was dragged; the window decides.
+  void rectDrawn(PageView::Tool tool, int page, easypdf::RectF r);
 
  protected:
   void paintEvent(QPaintEvent*) override;
@@ -89,6 +139,10 @@ class PageView : public QAbstractScrollArea {
   void beginEdit();
   void endEdit(int page);
   easypdf::Color color() const;
+  // Font file for `text`: empty = built-in Helvetica. False (after a warning) when none fits.
+  bool fontFor(const QString& text, const QString& title, std::string* font);
+  easypdf::RectF dragRect(int page, const QPoint& a, const QPoint& b);
+  void refreshSelectedObject();
 
   easypdf::Document* doc_ = nullptr;
   Tool tool_ = Tool::Select;
@@ -114,6 +168,13 @@ class PageView : public QAbstractScrollArea {
   int selPage_ = -1, selAnchor_ = -1, selStart_ = 0, selCount_ = 0;
   // annotation selection
   int selAnnotPage_ = -1, selAnnotIndex_ = -1;
+  // page object selection (Edit Object tool)
+  int selObjPage_ = -1, selObjIndex_ = -1;
+  easypdf::RectF selObjBounds_;
+  bool selObjIsText_ = false;
+  QHash<int, QVector<easypdf::RectF>> redactMarks_;
+  float lastMeasure_ = 0;
+  bool night_ = false, facing_ = false;
 
   std::vector<easypdf::SearchHit> hits_;
   int currentHit_ = -1;

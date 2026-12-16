@@ -50,7 +50,40 @@ struct SearchHit {
 struct OutlineItem {
   std::string title;
   int page = -1;
+  float top = -1;  // destination y in page space; < 0 = fit page
   std::vector<OutlineItem> children;
+};
+
+struct AttachmentInfo {
+  std::string name;
+  size_t size = 0;
+};
+
+// One object in a page's content (text run, path, image, shading, form XObject).
+struct PageObjectInfo {
+  enum Type { Unknown = 0, Text = 1, Path = 2, ImageObj = 3, Shading = 4, Form = 5 };
+  int index = -1;
+  int type = Unknown;
+  RectF bounds;
+  std::string text;      // text objects only
+  float fontSize = 0;    // text objects only (before the object's matrix)
+};
+
+struct HeaderFooterOptions {
+  // Tokens: {n} page number, {N} last page number (= page count when
+  // startNumber is 1), {date}, {file}, {bates}.
+  std::string headerLeft, headerCenter, headerRight;
+  std::string footerLeft, footerCenter, footerRight;
+  float fontSize = 10;
+  Color color{0, 0, 0, 255};
+  float margin = 28;        // distance from the page edge (pt)
+  std::string fontFile;     // needed for non-Latin text
+  std::vector<int> pages;   // empty = all pages
+  int startNumber = 1;      // value of {n} on the first page of the document
+  std::string batesPrefix, batesSuffix;
+  int batesStart = 1, batesDigits = 6;
+  std::string date;         // {date}; empty = today (YYYY-MM-DD)
+  std::string fileName;     // {file}
 };
 
 enum class AnnotType {
@@ -99,8 +132,12 @@ class Document {
   static std::unique_ptr<Document> createNew();
 
   // Saving -----------------------------------------------------------------
+  // `incremental` is ignored (a full rewrite is done) once needsFullSave() is true: an
+  // incremental update would keep every original object, e.g. redacted text.
   std::vector<uint8_t> saveToMemory(bool incremental = false);
   bool save(const std::string& path, bool incremental = false, std::string* error = nullptr);
+  bool needsFullSave() const { return fullSaveOnly_; }
+  void requireFullSave() { fullSaveOnly_ = true; }  // set by redact(); for other destructive ops
   std::unique_ptr<Document> clone();  // via save+reload (used for undo snapshots)
 
   // Info -------------------------------------------------------------------
@@ -113,6 +150,8 @@ class Document {
   bool isEncrypted() const { return encrypted_; }
   const std::string& password() const { return password_; }
   bool hasForm() const;
+  bool isTagged() const;  // the catalog marks the document as tagged (cheap, no tree walk)
+  std::string pageLabel(int page);  // "" when the document defines no page labels
 
   // Rendering --------------------------------------------------------------
   Image renderPage(int page, float scale, bool annotations = true, bool forms = true);
@@ -140,6 +179,19 @@ class Document {
   std::unique_ptr<Document> extractPages(const std::vector<int>& pages);
   // N-up / resize helper.
   std::unique_ptr<Document> nUp(float outW, float outH, int cols, int rows);
+  bool reversePages();
+  // Crop box in page space (the visible area); setCropBox with an empty rect resets it.
+  RectF cropBox(int page);
+  RectF mediaBox(int page);
+  bool setCropBox(int page, RectF r);
+  // Background colour behind the existing content (empty list = all pages).
+  bool setBackground(Color c, const std::vector<int>& pages = {});
+
+  // Attachments (embedded files) ---------------------------------------------
+  std::vector<AttachmentInfo> attachments();
+  bool attachmentData(int index, std::vector<uint8_t>* out);
+  bool addAttachment(const std::string& name, const std::vector<uint8_t>& data);
+  bool removeAttachment(int index);
 
   // Annotations ------------------------------------------------------------
   std::vector<AnnotInfo> annotations(int page);
@@ -152,6 +204,19 @@ class Document {
   bool addNote(int page, PointF at, const std::string& text, Color c = {255, 220, 0, 255},
                const std::string& author = {});
   bool setAnnotationContents(int page, int index, const std::string& text);
+  // Web link (URI action) over a rectangle.
+  bool addLink(int page, RectF r, const std::string& uri);
+  // Line or arrow (stored as an ink annotation so every viewer draws it).
+  bool addLine(int page, PointF from, PointF to, Color c, float width, bool arrow,
+               const std::string& contents = {});
+  // Text box / typewriter comment (a stamp annotation that draws the text).
+  bool addTextBox(int page, RectF r, const std::string& text, float fontSize, Color c,
+                  const std::string& fontFile = {}, bool border = true,
+                  std::string* error = nullptr);
+  // Rubber stamp with a framed word, e.g. "APPROVED". `center` in page space.
+  bool addStamp(int page, PointF center, const std::string& text, Color c,
+                const std::string& fontFile = {}, float fontSize = 22,
+                std::string* error = nullptr);
   bool removeAnnotation(int page, int index);
 
   // Content (written into the page content stream) -------------------------
@@ -164,6 +229,20 @@ class Document {
   bool addRect(int page, RectF r, Color fill, Color stroke = {0, 0, 0, 0}, float strokeWidth = 0);
   bool flattenPage(int page);
   int pageObjectCount(int page);
+  // Edit-object support.
+  std::vector<PageObjectInfo> pageObjects(int page);
+  int pageObjectAt(int page, PointF p);  // topmost object under p, or -1
+  bool movePageObject(int page, int index, float dx, float dy);
+  bool removePageObject(int page, int index);
+  // Replace the text of a text object. Keeps the original font when it can show every new
+  // character (all characters already appear in the old text); otherwise the object is
+  // re-created at the same place with Helvetica or `fontFile`.
+  bool setTextObjectText(int page, int index, const std::string& utf8,
+                         const std::string& fontFile = {}, std::string* error = nullptr);
+  // Redaction: permanently removes text, paths and annotations under the rectangles, blanks
+  // the covered pixels of images and draws filled boxes. Returns the number of objects
+  // removed or changed, or -1 on failure.
+  int redact(int page, const std::vector<RectF>& rects, Color fill = {0, 0, 0, 255});
 
   // Convenience features built on the primitives above --------------------
   bool addWatermark(const std::string& text, float fontSize, Color c, float rotationDeg,
@@ -171,6 +250,7 @@ class Document {
   // Pattern: {n} = page number, {N} = page count. position: 0 bottom-centre, 1 bottom-right, 2 top-right
   bool addPageNumbers(const std::string& pattern, float fontSize, int position = 0,
                       Color c = {0, 0, 0, 255});
+  bool addHeaderFooter(const HeaderFooterOptions& o, std::string* error = nullptr);
   // Create a new page per image (page size = image size in pt at 96 dpi or fit to A4 if fitA4).
   bool appendImagePage(const std::string& imagePath, bool fitA4, std::string* error = nullptr);
 
@@ -186,6 +266,10 @@ class Document {
   bool formHasFieldAt(int page, PointF p);
   void formKillFocus();
   std::function<void(int page)> onFormInvalidate;
+  // Form data exchange (XFDF). Import returns the number of fields set, -1 on parse error.
+  std::string exportFormXfdf(const std::string& fileName = {});
+  int importFormXfdf(const std::string& xml);
+  int resetForm();  // clears text fields; returns count
 
   // Encryption / optimisation (via qpdf) ----------------------------------
   struct WriteOptions {
@@ -201,7 +285,11 @@ class Document {
   // Low-level access
   fpdf_document_t__* handle() const { return doc_; }
   fpdf_page_t__* page(int index);  // cached; valid until a page-structure change
+  fpdf_textpage_t__* textPage(int index);  // cached text page
   void closePages();               // drop cached page handles
+  // Drop one cached page (and its text page), e.g. after a bulk scan visited it. Edits are
+  // already written by every editing call, so nothing is lost.
+  void releasePage(int index);
 
   bool modified() const { return modified_; }
   void setModified(bool m) { modified_ = m; }
@@ -211,7 +299,6 @@ class Document {
   bool commitPage(int page);   // FPDFPage_GenerateContent
   void initForm();
   void destroyForm();
-  fpdf_textpage_t__* textPage(int page);
 
   fpdf_document_t__* doc_ = nullptr;
   fpdf_form_handle_t__* form_ = nullptr;
@@ -221,6 +308,7 @@ class Document {
   std::map<int, fpdf_textpage_t__*> textPages_;
   bool encrypted_ = false;
   bool modified_ = false;
+  bool fullSaveOnly_ = false;  // a destructive edit happened: never save incrementally
   std::string password_;
 };
 
@@ -240,6 +328,14 @@ class History {
   size_t max_;
   std::vector<std::vector<uint8_t>> undo_, redo_;
 };
+
+// Line-based text comparison of two documents.
+struct TextDiffLine {
+  char op = ' ';  // ' ' same, '-' only in A, '+' only in B
+  int pageA = -1, pageB = -1;
+  std::string text;
+};
+std::vector<TextDiffLine> compareText(Document& a, Document& b);
 
 // UTF helpers
 std::u16string utf8ToUtf16(const std::string& s);

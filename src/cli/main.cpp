@@ -1,13 +1,18 @@
 // easypdf-cli - command line front-end for the EasyPdf Editor core.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "easypdf/document.h"
+#include "easypdf/structure.h"
+#include "fileio.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,7 +31,8 @@ namespace {
 
 struct Args {
   std::vector<std::string> pos;
-  std::map<std::string, std::string> opt;
+  std::map<std::string, std::string> opt;                   // last value of each option
+  std::vector<std::pair<std::string, std::string>> list;    // every option, in order
   bool has(const std::string& k) const { return opt.count(k) > 0; }
   std::string get(const std::string& k, const std::string& def = {}) const {
     auto it = opt.find(k);
@@ -36,22 +42,39 @@ struct Args {
     auto it = opt.find(k);
     return it == opt.end() ? def : std::stof(it->second);
   }
+  int geti(const std::string& k, int def) const {
+    auto it = opt.find(k);
+    return it == opt.end() ? def : std::stoi(it->second);
+  }
+  std::vector<std::string> all(const std::string& k) const {
+    std::vector<std::string> v;
+    for (const auto& kv : list)
+      if (kv.first == k) v.push_back(kv.second);
+    return v;
+  }
 };
 
-const std::set<std::string> kFlags = {"a4", "case", "word", "no-print", "no-copy", "no-modify",
-                                      "incremental", "linearize"};
+const std::set<std::string> kFlags = {
+    "a4", "case", "word", "no-print", "no-copy", "no-modify", "incremental", "linearize",
+    "ellipse", "retag", "comments", "bookmarks", "forms", "keep-metadata", "keep-attachments",
+    "keep-js", "arrow", "no-border"};
+// Options that take several values (joined with spaces), e.g. --rect PAGE X1 Y1 X2 Y2.
+const std::map<std::string, int> kArity = {{"rect", 5}};
 
 Args parse(int argc, char** argv, int start) {
   Args a;
   for (int i = start; i < argc; ++i) {
     std::string s = argv[i];
     if (s.size() > 2 && s.rfind("--", 0) == 0) {
-      std::string k = s.substr(2);
-      if (kFlags.count(k) || i + 1 >= argc) {
-        a.opt[k] = "1";
-      } else {
-        a.opt[k] = argv[++i];
+      std::string k = s.substr(2), v = "1";
+      auto ar = kArity.find(k);
+      int n = kFlags.count(k) ? 0 : ar != kArity.end() ? ar->second : 1;
+      if (n > 0 && i + n < argc) {
+        v.clear();
+        for (int j = 0; j < n; ++j) v += (j ? " " : "") + std::string(argv[++i]);
       }
+      a.opt[k] = v;
+      a.list.emplace_back(k, v);
     } else {
       a.pos.push_back(s);
     }
@@ -64,6 +87,11 @@ int fail(const std::string& msg) {
   return 1;
 }
 
+// "<what> failed[: err]"
+int fail(const std::string& what, const std::string& err) {
+  return fail(what + " failed" + (err.empty() ? "" : ": " + err));
+}
+
 std::unique_ptr<Document> load(const std::string& path, const Args& a) {
   std::string err;
   auto d = Document::open(path, a.get("password"), &err);
@@ -73,12 +101,42 @@ std::unique_ptr<Document> load(const std::string& path, const Args& a) {
 
 bool save(Document& d, const std::string& path, const Args& a) {
   std::string err;
+  if (a.has("incremental") && d.needsFullSave())
+    std::cerr << "note: --incremental ignored: after redaction the file is fully rewritten so "
+                 "no original object stays in it\n";
   if (!d.save(path, a.has("incremental"), &err)) {
     std::cerr << "error: " << err << "\n";
     return false;
   }
   std::cout << "saved " << path << "\n";
   return true;
+}
+
+bool readBytes(const std::string& path, Bytes* out) {
+  if (fileio::readAll(path, out)) return true;
+  std::cerr << "error: cannot read " << path << "\n";
+  return false;
+}
+
+int writeBytes(const std::string& path, const Bytes& data) {
+  if (!fileio::writeAll(path, data)) return fail("cannot write " + path);
+  std::cout << "saved " << path << "\n";
+  return 0;
+}
+
+// Read IN, run a qpdf structure transform (structure.h) and write the result to OUT.
+int transformFile(const Args& a, const std::string& in, const std::string& out,
+                  const Transform& fn) {
+  Bytes src, dst;
+  std::string err;
+  if (!readBytes(in, &src)) return 1;
+  if (!fn(src, a.get("password"), &dst, &err)) return fail(err.empty() ? "operation failed" : err);
+  return writeBytes(out, dst);
+}
+
+std::string baseName(const std::string& path) {
+  auto s = path.find_last_of("/\\");
+  return s == std::string::npos ? path : path.substr(s + 1);
 }
 
 bool range(Document& d, const std::string& spec, std::vector<int>* out) {
@@ -90,10 +148,40 @@ bool range(Document& d, const std::string& spec, std::vector<int>* out) {
   return true;
 }
 
+// --range R when given; empty list (= all pages) otherwise.
+bool optRange(Document& d, const Args& a, std::vector<int>* out) {
+  out->clear();
+  return !a.has("range") || range(d, a.get("range"), out);
+}
+
+// 1-based page argument -> 0-based index, -1 (with a message) when out of range.
+int pageArg(Document& d, const std::string& s) {
+  int pg = std::stoi(s) - 1;
+  if (pg >= 0 && pg < d.pageCount()) return pg;
+  std::cerr << "error: page " << s << " out of range (document has " << d.pageCount()
+            << " pages)\n";
+  return -1;
+}
+
+// Four numbers X1 Y1 X2 Y2 starting at p[i] (any two opposite corners).
+RectF rectArg(const std::vector<std::string>& p, size_t i) {
+  return RectF{std::stof(p[i]), std::stof(p[i + 1]), std::stof(p[i + 2]), std::stof(p[i + 3])}
+      .normalized();
+}
+
 Color parseColor(const std::string& s, Color def) {
   if (s.size() != 7 || s[0] != '#') return def;
   unsigned v = static_cast<unsigned>(std::stoul(s.substr(1), nullptr, 16));
   return {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v), 255};
+}
+
+// Index of the attachment called `name`, -1 (with a message) when there is none.
+int attachmentIndex(Document& d, const std::string& name) {
+  auto list = d.attachments();
+  for (size_t i = 0; i < list.size(); ++i)
+    if (list[i].name == name) return static_cast<int>(i);
+  std::cerr << "error: no attachment named " << name << "\n";
+  return -1;
 }
 
 void printOutline(const std::vector<OutlineItem>& items, int depth) {
@@ -103,39 +191,127 @@ void printOutline(const std::vector<OutlineItem>& items, int depth) {
   }
 }
 
+// Lines "level<TAB>page<TAB>title" (both 1-based) -> nested outline. Returns false on bad input.
+bool parseOutlineFile(const std::string& text, std::vector<OutlineItem>* roots) {
+  std::vector<std::pair<int, OutlineItem*>> stack;  // level, item
+  std::istringstream in(text);
+  std::string ln;
+  while (std::getline(in, ln)) {
+    if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+    if (ln.empty()) continue;
+    auto t1 = ln.find('\t'), t2 = t1 == std::string::npos ? t1 : ln.find('\t', t1 + 1);
+    if (t2 == std::string::npos) return false;
+    int lvl = std::stoi(ln.substr(0, t1));
+    OutlineItem item;
+    item.page = std::stoi(ln.substr(t1 + 1, t2 - t1 - 1)) - 1;
+    item.title = ln.substr(t2 + 1);
+    if (lvl < 1 || item.page < 0) return false;
+    while (!stack.empty() && stack.back().first >= lvl) stack.pop_back();
+    auto* list = stack.empty() ? roots : &stack.back().second->children;
+    list->push_back(item);
+    stack.push_back({lvl, &list->back()});
+  }
+  return true;
+}
+
+// Header/footer position names, in the order of hfSlot's slots.
+const char* kHfNames[] = {"header-left", "header-center", "header-right",
+                          "footer-left", "footer-center", "footer-right"};
+
+// Text slot of a position name ("header-left" ... "footer-right"), or nullptr.
+std::string* hfSlot(HeaderFooterOptions& o, const std::string& name) {
+  std::string* slots[] = {&o.headerLeft, &o.headerCenter, &o.headerRight,
+                          &o.footerLeft, &o.footerCenter, &o.footerRight};
+  for (int i = 0; i < 6; ++i)
+    if (name == kHfNames[i]) return slots[i];
+  return nullptr;
+}
+
+const char* kMetaKeys[] = {"Title", "Author", "Subject", "Keywords", "Creator", "Producer"};
+
 void usage() {
   std::cout <<
       R"(EasyPdf Editor command line tool
 
 usage: easypdf-cli <command> [args] [--password PW]
+Pages are 1-based, coordinates are PDF points (origin bottom-left), colours #rrggbb.
 
-  info IN                               document information, outline, annotations
-  render IN PAGE OUT.png [--scale 2]    render one page (PAGE is 1-based)
+Viewing
+  info IN                               document information, outline, labels, annotations
+  render IN PAGE OUT.png [--scale 2]    render one page
   text IN [RANGE]                       extract text
   search IN QUERY [--case] [--word]     find text
+  compare A B                           text diff (+/-); exit 0 identical, 1 different
+
+Pages
   merge OUT IN1 IN2 ...                 concatenate documents
   extract IN RANGE OUT                  copy pages (e.g. 1-3,7) into a new file
   split IN OUTPREFIX                    one file per page
   delete IN RANGE OUT                   delete pages
   rotate IN RANGE DEG OUT               rotate pages by 90/180/270
-  move IN RANGE DEST OUT                move pages before DEST (1-based)
-  insert-blank IN AT OUT                insert an A4 page before AT (1-based, 0 = end)
+  move IN RANGE DEST OUT                move pages before DEST
+  reverse IN OUT                        reverse the page order
+  insert-blank IN AT OUT                insert an A4 page before AT (0 = end)
   insert IN AT OTHER OUT [--range R]    insert pages of OTHER before AT
+  crop IN RANGE X1 Y1 X2 Y2 OUT         set the crop box (0 0 0 0 resets it)
+  nup IN OUT COLS ROWS                  N-up imposition onto A4
+  img2pdf OUT IMG1 IMG2 ... [--a4]      images to PDF
+
+Annotations
   highlight IN QUERY OUT [--color #ffee00] [--type highlight|underline|strikeout]
   note IN PAGE X Y TEXT OUT             sticky-note annotation
   rect IN PAGE X1 Y1 X2 Y2 OUT [--ellipse] [--color #ff0000] [--width 2]
   ink IN PAGE OUT X1,Y1 X2,Y2 ...       freehand ink stroke
+  line IN PAGE X1 Y1 X2 Y2 OUT [--arrow] [--color #dc0000] [--width 2]
+  link IN PAGE X1 Y1 X2 Y2 URL OUT      web link over a rectangle
+  textbox IN PAGE X1 Y1 X2 Y2 TEXT OUT [--size 12] [--color] [--font F.ttf] [--no-border]
+  stamp IN PAGE X Y TEXT OUT [--color #d00000] [--size 22] [--font F]
   annots IN                             list annotations
   delete-annot IN PAGE INDEX OUT        remove an annotation
-  add-text IN PAGE X Y TEXT OUT [--size 12] [--color #000000] [--font F.ttf]
+
+Content
+  add-text IN PAGE X Y TEXT OUT [--size 12] [--color #000000] [--font F.ttf] [--angle 0]
   add-image IN PAGE X Y W H IMAGE OUT   place a PNG/JPEG (signature, stamp, ...)
   watermark IN TEXT OUT [--size 60] [--angle 45] [--color #ff0000] [--opacity 0.25] [--font F]
   page-numbers IN OUT [--pattern "{n} / {N}"] [--size 10] [--pos 0|1|2]
-  img2pdf OUT IMG1 IMG2 ... [--a4]      images to PDF
-  nup IN OUT COLS ROWS                  N-up imposition onto A4
+  header-footer IN OUT [--header-left|--header-center|--header-right TEXT]
+        [--footer-left|--footer-center|--footer-right TEXT] [--size 10] [--color] [--margin 28]
+        [--range R] [--start 1] [--font F]   tokens {n} {N} {date} {file} {bates}
+        ({bates}: [--prefix P] [--suffix S] [--digits 6] [--bates-start 1])
+  bates IN OUT [--prefix P] [--suffix S] [--start 1] [--digits 6] [--pos footer-right]
+  background IN COLOR OUT [--range R]   colour behind the page content
+  objects IN PAGE                       list page objects
+  edit-text IN PAGE INDEX TEXT OUT [--font F]   replace the text of a text object
+  move-object IN PAGE INDEX DX DY OUT   move a page object
+  delete-object IN PAGE INDEX OUT       delete a page object
+  redact IN OUT [--query TEXT [--case] [--word]] [--rect PAGE X1 Y1 X2 Y2]... [--color #000000]
+  flatten IN OUT                        merge annotations/forms into page content
+
+Structure
+  autotag IN OUT [--retag] [--lang zh-CN] [--title T] [--ratio 1.2]   make a tagged PDF
+  tags IN                               show the structure tree
+  bookmarks-auto IN OUT [--levels 3] [--ratio 1.2]   bookmarks from headings
+  bookmarks-set IN OUT FILE.txt         bookmarks from lines "level<TAB>page<TAB>title"
+  meta IN [OUT --set Key=Value ...]     show or set Title/Author/Subject/Keywords/Creator/Producer
+  page-labels IN OUT SPEC               e.g. "1:r,5:D" (page:style[:prefix[:first]])
+  sanitize IN OUT [--comments] [--bookmarks] [--forms] [--keep-metadata] [--keep-attachments]
+        [--keep-js]                     remove hidden information
+
+Attachments
+  attachments IN                        list embedded files
+  attach IN FILE OUT [--name N]         embed a file
+  detach IN NAME OUTFILE                save an embedded file
+  unattach IN NAME OUT                  remove an embedded file
+
+Forms
   fields IN                             list form fields
   fill IN OUT NAME=VALUE ...            fill form fields
-  flatten IN OUT                        merge annotations/forms into page content
+  add-field IN PAGE X1 Y1 X2 Y2 NAME OUT [--type text|checkbox|multiline] [--value V] [--size 0]
+  form-export IN OUT.xfdf               export field values
+  form-import IN XFDF OUT               import field values
+  form-reset IN OUT                     clear text fields
+
+Security
   encrypt IN OUT --user PW [--owner PW] [--no-print] [--no-copy] [--no-modify]
   decrypt IN OUT --password PW          remove password
   compress IN OUT [--linearize]         recompress streams, object streams
@@ -168,10 +344,7 @@ static void utf8Argv(int* argc, char*** argv) {
 }
 #endif
 
-int main(int argc, char** argv) {
-#ifdef _WIN32
-  utf8Argv(&argc, &argv);
-#endif
+static int run(int argc, char** argv) {
   if (argc < 2) {
     usage();
     return 1;
@@ -201,15 +374,20 @@ int main(int argc, char** argv) {
     std::cout << "pages:     " << d->pageCount() << "\n";
     std::cout << "encrypted: " << (d->isEncrypted() ? "yes" : "no") << "\n";
     std::cout << "form:      " << (d->hasForm() ? "yes" : "no") << "\n";
-    for (const char* k : {"Title", "Author", "Subject", "Creator", "Producer"}) {
+    for (const char* k : kMetaKeys) {
       auto v = d->metadata(k);
       if (!v.empty()) std::cout << k << ": " << v << "\n";
     }
     for (int i = 0; i < d->pageCount() && i < 20; ++i) {
       auto s = d->pageSize(i);
       std::cout << "  page " << i + 1 << ": " << s.width << " x " << s.height << " pt, rot "
-                << d->pageRotation(i) * 90 << ", annots " << d->annotations(i).size() << "\n";
+                << d->pageRotation(i) * 90 << ", annots " << d->annotations(i).size();
+      auto label = d->pageLabel(i);
+      if (!label.empty()) std::cout << ", label " << label;
+      std::cout << "\n";
     }
+    auto files = d->attachments();
+    if (!files.empty()) std::cout << "attachments: " << files.size() << "\n";
     auto ol = d->outline();
     if (!ol.empty()) {
       std::cout << "outline:\n";
@@ -338,7 +516,7 @@ int main(int argc, char** argv) {
     auto o = load(p[2], a);
     if (!d || !o) return 1;
     std::vector<int> pages;
-    if (a.has("range") && !range(*o, a.get("range"), &pages)) return 1;
+    if (!optRange(*o, a, &pages)) return 1;
     int at = std::stoi(p[1]) - 1;
     if (!d->importPages(*o, pages, at < 0 ? -1 : at)) return fail("insert failed");
     return save(*d, p[3], a) ? 0 : 1;
@@ -426,7 +604,7 @@ int main(int argc, char** argv) {
     if (!d->addText(std::stoi(p[1]) - 1, {std::stof(p[2]), std::stof(p[3])}, p[4],
                     a.getf("size", 12), parseColor(a.get("color"), {0, 0, 0, 255}), a.get("font"),
                     a.getf("angle", 0), &err))
-      return fail("add-text failed: " + err);
+      return fail(cmd, err);
     return save(*d, p[5], a) ? 0 : 1;
   }
 
@@ -538,6 +716,389 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  // ---- annotations and content -------------------------------------------------------
+  if (cmd == "link" || cmd == "line" || cmd == "textbox") {
+    const bool text = cmd != "line";  // link and textbox take one more argument
+    if (!need(text ? 8 : 7)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int pg = pageArg(*d, p[1]);
+    if (pg < 0) return 1;
+    RectF r = rectArg(p, 2);
+    std::string err;
+    bool ok;
+    if (cmd == "link") {
+      ok = d->addLink(pg, r, p[6]);
+    } else if (cmd == "line") {
+      // Not normalised: the arrow points from (X1,Y1) to (X2,Y2).
+      ok = d->addLine(pg, {std::stof(p[2]), std::stof(p[3])}, {std::stof(p[4]), std::stof(p[5])},
+                      parseColor(a.get("color"), {220, 0, 0, 255}), a.getf("width", 2),
+                      a.has("arrow"));
+    } else {
+      ok = d->addTextBox(pg, r, p[6], a.getf("size", 12), parseColor(a.get("color"), {0, 0, 0, 255}),
+                         a.get("font"), !a.has("no-border"), &err);
+    }
+    if (!ok) return fail(cmd, err);
+    return save(*d, p[text ? 7 : 6], a) ? 0 : 1;
+  }
+
+  if (cmd == "stamp") {
+    if (!need(6)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int pg = pageArg(*d, p[1]);
+    if (pg < 0) return 1;
+    std::string err;
+    if (!d->addStamp(pg, {std::stof(p[2]), std::stof(p[3])}, p[4],
+                     parseColor(a.get("color"), {208, 0, 0, 255}), a.get("font"),
+                     a.getf("size", 22), &err))
+      return fail(cmd, err);
+    return save(*d, p[5], a) ? 0 : 1;
+  }
+
+  if (cmd == "crop") {
+    if (!need(7)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    std::vector<int> pages;
+    if (!range(*d, p[1], &pages)) return 1;
+    RectF r = rectArg(p, 2);
+    for (int i : pages)
+      if (!d->setCropBox(i, r)) return fail("crop failed");
+    return save(*d, p[6], a) ? 0 : 1;
+  }
+
+  if (cmd == "background") {
+    if (!need(3)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    std::vector<int> pages;
+    if (!optRange(*d, a, &pages)) return 1;
+    if (p[1].size() != 7 || p[1][0] != '#') return fail("colour must be #rrggbb");
+    if (!d->setBackground(parseColor(p[1], {}), pages)) return fail("background failed");
+    return save(*d, p[2], a) ? 0 : 1;
+  }
+
+  if (cmd == "header-footer" || cmd == "bates") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    HeaderFooterOptions o;
+    if (!optRange(*d, a, &o.pages)) return 1;
+    o.fontSize = a.getf("size", 10);
+    o.color = parseColor(a.get("color"), {0, 0, 0, 255});
+    o.margin = a.getf("margin", 28);
+    o.fontFile = a.get("font");
+    o.batesPrefix = a.get("prefix");
+    o.batesSuffix = a.get("suffix");
+    o.batesDigits = a.geti("digits", 6);
+    o.fileName = baseName(p[0]);
+    // --start numbers the pages for header-footer and the Bates sequence for bates.
+    if (cmd == "bates") {
+      o.batesStart = a.geti("start", 1);
+      std::string* slot = hfSlot(o, a.get("pos", "footer-right"));
+      if (!slot) return fail("bad --pos (use header-left ... footer-right)");
+      *slot = "{bates}";
+    } else {
+      o.startNumber = a.geti("start", 1);
+      o.batesStart = a.geti("bates-start", 1);
+      for (const char* k : kHfNames)
+        if (a.has(k)) *hfSlot(o, k) = a.get(k);
+    }
+    std::string err;
+    if (!d->addHeaderFooter(o, &err)) return fail(cmd, err);
+    return save(*d, p[1], a) ? 0 : 1;
+  }
+
+  if (cmd == "redact") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    std::map<int, std::vector<RectF>> areas;
+    size_t count = 0;
+    if (a.has("query"))
+      for (const auto& h : d->search(a.get("query"), a.has("case"), a.has("word"))) {
+        areas[h.page].insert(areas[h.page].end(), h.rects.begin(), h.rects.end());
+        count += h.rects.size();
+      }
+    for (const auto& spec : a.all("rect")) {
+      std::istringstream ss(spec);
+      std::vector<std::string> f{std::istream_iterator<std::string>(ss), {}};
+      if (f.size() != 5) return fail("--rect needs PAGE X1 Y1 X2 Y2");
+      int pg = pageArg(*d, f[0]);
+      if (pg < 0) return 1;
+      areas[pg].push_back(rectArg(f, 1));
+      ++count;
+    }
+    if (!a.has("query") && !a.has("rect")) return fail("give --query TEXT and/or --rect ...");
+    Color fill = parseColor(a.get("color"), {0, 0, 0, 255});
+    int changed = 0;
+    for (const auto& kv : areas) {
+      int n = d->redact(kv.first, kv.second, fill);
+      if (n < 0) return fail("redact failed on page " + std::to_string(kv.first + 1));
+      changed += n;
+    }
+    std::cout << "redacted " << count << " area(s) on " << areas.size() << " page(s), " << changed
+              << " object(s) removed or changed\n";
+    return save(*d, p[1], a) ? 0 : 1;
+  }
+
+  if (cmd == "objects") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int pg = pageArg(*d, p[1]);
+    if (pg < 0) return 1;
+    static const char* kTypes[] = {"unknown", "text", "path", "image", "shading", "form"};
+    for (const auto& o : d->pageObjects(pg)) {
+      const RectF& b = o.bounds;
+      std::cout << "#" << o.index << " " << kTypes[o.type >= 0 && o.type <= 5 ? o.type : 0] << " ["
+                << b.left << "," << b.bottom << "," << b.right << "," << b.top << "]";
+      if (o.type == PageObjectInfo::Text)
+        std::cout << " size " << o.fontSize << " \"" << o.text << "\"";
+      std::cout << "\n";
+    }
+    return 0;
+  }
+
+  if (cmd == "edit-text" || cmd == "move-object" || cmd == "delete-object") {
+    const size_t n = cmd == "delete-object" ? 4 : cmd == "edit-text" ? 5 : 6;
+    if (!need(n)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int pg = pageArg(*d, p[1]);
+    if (pg < 0) return 1;
+    int idx = std::stoi(p[2]);
+    std::string err;
+    bool ok = cmd == "delete-object" ? d->removePageObject(pg, idx)
+              : cmd == "edit-text"   ? d->setTextObjectText(pg, idx, p[3], a.get("font"), &err)
+                                     : d->movePageObject(pg, idx, std::stof(p[3]), std::stof(p[4]));
+    if (!ok) return fail(cmd, err);
+    return save(*d, p[n - 1], a) ? 0 : 1;
+  }
+
+  if (cmd == "reverse") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    if (!d->reversePages()) return fail("reverse failed");
+    return save(*d, p[1], a) ? 0 : 1;
+  }
+
+  if (cmd == "compare") {
+    if (!need(2)) return 2;
+    auto da = load(p[0], a), db = load(p[1], a);
+    if (!da || !db) return 2;
+    int diffs = 0;
+    for (const auto& l : compareText(*da, *db)) {
+      if (l.op == ' ') continue;
+      ++diffs;
+      std::cout << l.op << " p" << (l.op == '-' ? l.pageA : l.pageB) + 1 << ": " << l.text << "\n";
+    }
+    std::cout << (diffs ? std::to_string(diffs) + " line(s) differ" : "identical") << "\n";
+    return diffs ? 1 : 0;
+  }
+
+  // ---- attachments -------------------------------------------------------------------
+  if (cmd == "attachments") {
+    if (!need(1)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    auto list = d->attachments();
+    for (size_t i = 0; i < list.size(); ++i)
+      std::cout << "#" << i << " " << list[i].name << " (" << list[i].size << " bytes)\n";
+    std::cout << list.size() << " attachment(s)\n";
+    return 0;
+  }
+
+  if (cmd == "attach") {
+    if (!need(3)) return 1;
+    auto d = load(p[0], a);
+    Bytes data;
+    if (!d || !readBytes(p[1], &data)) return 1;
+    if (!d->addAttachment(a.get("name", baseName(p[1])), data)) return fail("attach failed");
+    return save(*d, p[2], a) ? 0 : 1;
+  }
+
+  if (cmd == "detach" || cmd == "unattach") {
+    if (!need(3)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int idx = attachmentIndex(*d, p[1]);
+    if (idx < 0) return 1;
+    if (cmd == "unattach") {
+      if (!d->removeAttachment(idx)) return fail("remove failed");
+      return save(*d, p[2], a) ? 0 : 1;
+    }
+    Bytes data;
+    if (!d->attachmentData(idx, &data)) return fail("cannot read attachment " + p[1]);
+    return writeBytes(p[2], data);
+  }
+
+  // ---- forms -------------------------------------------------------------------------
+  if (cmd == "form-export") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    std::string x = d->exportFormXfdf(baseName(p[0]));
+    return writeBytes(p[1], Bytes(x.begin(), x.end()));
+  }
+
+  if (cmd == "form-import" || cmd == "form-reset") {
+    const bool imp = cmd == "form-import";
+    if (!need(imp ? 3 : 2)) return 1;
+    auto d = load(p[0], a);
+    Bytes x;
+    if (!d || (imp && !readBytes(p[1], &x))) return 1;
+    int n = imp ? d->importFormXfdf(std::string(x.begin(), x.end())) : d->resetForm();
+    if (n < 0) return fail("cannot parse " + p[1]);
+    std::cout << (imp ? "set " : "cleared ") << n << " field(s)\n";
+    return save(*d, p[imp ? 2 : 1], a) ? 0 : 1;
+  }
+
+  if (cmd == "add-field") {
+    if (!need(7)) return 1;
+    FieldSpec f;
+    std::string t = a.get("type", "text");
+    if (t == "checkbox")
+      f.kind = FieldSpec::Kind::CheckBox;
+    else if (t == "multiline")
+      f.kind = FieldSpec::Kind::MultiLineText;
+    else if (t != "text")
+      return fail("--type must be text, checkbox or multiline");
+    f.page = std::stoi(p[1]) - 1;
+    f.rect = rectArg(p, 2);
+    f.name = p[6];
+    f.value = a.get("value");
+    f.fontSize = a.getf("size", 0);
+    return transformFile(a, p[0], p[7], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                            std::string* e) { return addFormField(in, pw, f, out, e); });
+  }
+
+  // ---- structure ---------------------------------------------------------------------
+  if (cmd == "autotag") {
+    if (!need(2)) return 1;
+    AutotagOptions o;
+    o.retag = a.has("retag");
+    o.lang = a.get("lang", o.lang);
+    o.title = a.get("title");
+    o.headingRatio = a.getf("ratio", o.headingRatio);
+    AutotagReport r;
+    int rc = transformFile(a, p[0], p[1], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                              std::string* e) { return autotag(in, pw, o, out, &r, e); });
+    if (rc == 0)
+      std::cout << "tagged " << r.pages << " page(s): " << r.headings << " heading(s), "
+                << r.paragraphs << " paragraph(s), " << r.figures << " figure(s), "
+                << r.markedContent << " marked-content sequence(s)\n";
+    return rc;
+  }
+
+  if (cmd == "tags") {
+    if (!need(1)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    auto tags = readTags(*d);
+    for (const auto& t : tags)
+      std::cout << std::string(t.depth * 2, ' ') << t.type
+                << (t.page >= 0 ? "  p" + std::to_string(t.page + 1) : std::string())
+                << " mcids " << t.mcids.size()
+                << (t.title.empty() ? "" : " \"" + t.title + "\"") << "\n";
+    if (tags.empty()) std::cout << "no structure tree\n";
+    return 0;
+  }
+
+  if (cmd == "bookmarks-auto" || cmd == "bookmarks-set") {
+    const bool set = cmd == "bookmarks-set";
+    if (!need(set ? 3 : 2)) return 1;
+    std::vector<OutlineItem> items;
+    if (set) {
+      Bytes txt;
+      if (!readBytes(p[2], &txt)) return 1;
+      if (!parseOutlineFile(std::string(txt.begin(), txt.end()), &items))
+        return fail(p[2] + ": expected lines \"level<TAB>page<TAB>title\"");
+    } else {
+      auto d = load(p[0], a);
+      if (!d) return 1;
+      items = detectHeadings(*d, a.geti("levels", 3), a.getf("ratio", 1.2f));
+    }
+    int rc = transformFile(a, p[0], p[1], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                              std::string* e) { return writeOutline(in, pw, items, out, e); });
+    if (rc == 0) {
+      std::cout << (items.empty() ? "no bookmarks (outline removed)\n" : "bookmarks:\n");
+      printOutline(items, 0);
+    }
+    return rc;
+  }
+
+  if (cmd == "meta") {
+    if (!need(1)) return 1;
+    if (p.size() < 2) {
+      auto d = load(p[0], a);
+      if (!d) return 1;
+      for (const char* k : kMetaKeys) std::cout << k << ": " << d->metadata(k) << "\n";
+      return 0;
+    }
+    std::map<std::string, std::string> info;
+    for (const auto& kv : a.all("set")) {
+      auto eq = kv.find('=');
+      std::string k = kv.substr(0, eq);
+      if (eq == std::string::npos ||
+          std::find(std::begin(kMetaKeys), std::end(kMetaKeys), k) == std::end(kMetaKeys))
+        return fail("--set expects Key=Value with Key one of Title Author Subject Keywords "
+                    "Creator Producer");
+      info[k] = kv.substr(eq + 1);
+    }
+    if (info.empty()) return fail("nothing to set (use --set Key=Value)");
+    return transformFile(a, p[0], p[1], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                            std::string* e) { return setMetadata(in, pw, info, out, e); });
+  }
+
+  if (cmd == "page-labels") {
+    if (!need(3)) return 1;
+    std::vector<PageLabelRange> ranges;
+    if (!parsePageLabelSpec(p[2], &ranges)) return fail("bad page-label spec '" + p[2] + "'");
+    return transformFile(a, p[0], p[1], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                            std::string* e) { return setPageLabels(in, pw, ranges, out, e); });
+  }
+
+  if (cmd == "sanitize") {
+    if (!need(2)) return 1;
+    SanitizeOptions o;
+    o.comments = a.has("comments");
+    o.bookmarks = a.has("bookmarks");
+    o.formFields = a.has("forms");
+    o.metadata = !a.has("keep-metadata");
+    o.attachments = !a.has("keep-attachments");
+    o.javascript = !a.has("keep-js");
+    SanitizeReport r;
+    int rc = transformFile(a, p[0], p[1], [&](const Bytes& in, const std::string& pw, Bytes* out,
+                                              std::string* e) {
+      Bytes flat;  // fields' values would vanish with the fields: bake them into the pages first
+      if (o.formFields && !flattenFormPages(in, pw, o.comments, &flat, e)) return false;
+      return sanitize(o.formFields ? flat : in, pw, o, out, &r, e);
+    });
+    if (rc == 0)
+      std::cout << "removed " << r.total() << " item(s): metadata " << r.metadata << ", attachments "
+                << r.attachments << ", javascript " << r.javascript << ", comments " << r.comments
+                << ", bookmarks " << r.bookmarks << ", layers " << r.layers << ", private data "
+                << r.privateData << ", form fields " << r.formFields << "\n";
+    if (rc == 0 && r.keptUnsafe)
+      std::cout << "note: " << r.keptUnsafe
+                << " hidden item(s) could not be removed safely and stay hidden by the layer settings\n";
+    return rc;
+  }
+
   usage();
   return fail("unknown command: " + cmd);
+}
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+  utf8Argv(&argc, &argv);
+#endif
+  try {
+    return run(argc, argv);
+  } catch (const std::exception& e) {  // std::stoi / std::stof on a bad number
+    return fail(std::string("bad argument (") + e.what() + ")");
+  }
 }

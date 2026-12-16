@@ -26,7 +26,9 @@
 #include <QPrintDialog>
 #include <QPrinter>
 
+#include "dialogs.h"
 #include "icons.h"
+#include "theme.h"
 
 using namespace easypdf;
 
@@ -55,66 +57,87 @@ QString findCjkTrueTypeFont() {
   return {};
 }
 
-Color toColor(const QColor& c) {
-  return {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), uint8_t(c.alpha())};
+// Round colour swatch for the colour menu and button.
+QIcon swatch(const QColor& c) {
+  QPixmap pm(32, 32);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(QPen(QColor(0, 0, 0, 60), 1.5));
+  p.setBrush(c);
+  p.drawEllipse(QRectF(4, 4, 24, 24));
+  return QIcon(pm);
 }
 
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-  setWindowIcon(makeIcon("app"));
+  // window icon comes from QApplication (see main.cpp)
   setAcceptDrops(true);
   QSettings s;
   cjkFont_ = s.value("cjkFont").toString();
   if (cjkFont_.isEmpty() || !QFileInfo::exists(cjkFont_)) cjkFont_ = findCjkTrueTypeFont();
   buildUi();
   view_->setCjkFont(cjkFont_);
+  if (s.value("night").toBool()) nightAct_->setChecked(true);
   restoreGeometry(s.value("geometry").toByteArray());
   updateTitle();
   updateActions();
 }
 
-QAction* MainWindow::addToolAction(QMenu* menu, QToolBar* bar, const QString& icon,
-                                   const QString& text, PageView::Tool tool,
-                                   const QKeySequence& key, const QColor& defColor) {
+QAction* MainWindow::toolAction(QMenu* menu, const QString& icon, const QString& text,
+                                PageView::Tool tool, const QKeySequence& key,
+                                const QColor& defColor) {
   QAction* a = new QAction(makeIcon(icon), text, this);
   a->setCheckable(true);
   a->setShortcut(key);
   a->setToolTip(key.isEmpty() ? text : text + " (" + key.toString(QKeySequence::NativeText) + ")");
   toolGroup_->addAction(a);
   menu->addAction(a);
-  bar->addAction(a);
   connect(a, &QAction::triggered, this, [this, tool, defColor] {
     view_->setTool(tool);
-    if (defColor.isValid()) {
-      view_->setAnnotColor(defColor);
-      QPixmap pm(16, 16);
-      pm.fill(defColor);
-      colorButton_->setIcon(QIcon(pm));
-    }
+    if (defColor.isValid()) setAnnotColor(defColor);
   });
   docActions_ << a;
   return a;
 }
 
+void MainWindow::addGroupButton(QToolBar* bar, const QList<QAction*>& actions) {
+  auto* b = new QToolButton;
+  auto* m = new QMenu(b);
+  m->addActions(actions);
+  b->setMenu(m);
+  b->setPopupMode(QToolButton::MenuButtonPopup);
+  b->setDefaultAction(actions.first());
+  for (QAction* a : actions)  // also when picked from the Tools menu or by shortcut
+    connect(a, &QAction::triggered, b, [b, a] { b->setDefaultAction(a); });
+  bar->addWidget(b);
+}
+
+void MainWindow::setAnnotColor(const QColor& c) {
+  view_->setAnnotColor(c);
+  colorButton_->setIcon(swatch(c));
+}
+
 void MainWindow::buildUi() {
+  setUnifiedTitleAndToolBarOnMac(true);
   view_ = new PageView;
   sidebar_ = new Sidebar;
   auto* split = new QSplitter;
   split->addWidget(sidebar_);
   split->addWidget(view_);
   split->setStretchFactor(1, 1);
-  split->setSizes({230, 970});
+  split->setSizes({220, 980});
+  split->setHandleWidth(1);
   setCentralWidget(split);
 
+  // One clean, unified toolbar; everything else lives in the menus.
   auto* tb = addToolBar(tr("Main"));
   tb->setObjectName("main");
   tb->setIconSize(QSize(20, 20));
-  auto* tools = new QToolBar(tr("Tools"));
-  tools->setObjectName("tools");
-  tools->setIconSize(QSize(20, 20));
-  addToolBarBreak();
-  addToolBar(tools);
+  tb->setMovable(false);
+  tb->setFloatable(false);
+  tb->setContextMenuPolicy(Qt::PreventContextMenu);
 
   // ---- File
   QMenu* file = menuBar()->addMenu(tr("&File"));
@@ -127,19 +150,19 @@ void MainWindow::buildUi() {
     if (needsDoc) docActions_ << a;
     return a;
   };
-  QAction* openAct = act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
+  act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
   act(file, tr("New from &Images..."), &MainWindow::createFromImages, {}, {}, false);
   file->addSeparator();
-  QAction* saveAct = act(file, tr("&Save"), &MainWindow::save, QKeySequence::Save, "save");
+  act(file, tr("&Save"), &MainWindow::save, QKeySequence::Save, "save");
   act(file, tr("Save &As..."), &MainWindow::saveAs, QKeySequence::SaveAs);
   act(file, tr("Save &Optimized Copy..."), &MainWindow::saveOptimized);
   file->addSeparator();
-  act(file, tr("&Protect with Password..."), &MainWindow::protect);
-  act(file, tr("&Remove Password..."), &MainWindow::removePassword);
+  act(file, tr("&Protect with Password..."), &MainWindow::protect, {}, "lock");
+  act(file, tr("&Remove Password..."), &MainWindow::removePassword, {}, "unlock");
   file->addSeparator();
-  act(file, tr("&Export Pages..."), &MainWindow::exportPages);
-  act(file, tr("Propert&ies..."), &MainWindow::properties, QKeySequence(tr("Ctrl+D")));
-  act(file, tr("&Print..."), &MainWindow::print, QKeySequence::Print);
+  act(file, tr("&Export Pages..."), &MainWindow::exportPages, {}, "export");
+  act(file, tr("Propert&ies..."), &MainWindow::properties, QKeySequence(tr("Ctrl+D")), "info");
+  act(file, tr("&Print..."), &MainWindow::print, QKeySequence::Print, "print");
   file->addSeparator();
   act(file, tr("&Quit"), [this] { close(); }, QKeySequence::Quit, {}, false);
 
@@ -154,18 +177,37 @@ void MainWindow::buildUi() {
   act(edit, tr("Delete Selected &Annotation"), [this] { view_->deleteSelectedAnnotation(); });
   edit->addSeparator();
   act(edit, tr("&Find..."), [this] { searchEdit_->setFocus(); searchEdit_->selectAll(); },
-      QKeySequence::Find);
+      QKeySequence::Find, "search");
   act(edit, tr("Find &Next"), [this] { find(true); }, QKeySequence::FindNext);
   act(edit, tr("Find &Previous"), [this] { find(false); }, QKeySequence::FindPrevious);
 
   // ---- View
   QMenu* view = menuBar()->addMenu(tr("&View"));
+  QAction* side = view->addAction(makeIcon("sidebar"), tr("&Sidebar"));
+  side->setCheckable(true);
+  side->setChecked(true);
+  side->setShortcut(QKeySequence(tr("F4")));
+  side->setToolTip(tr("Show or hide the sidebar (F4)"));
+  connect(side, &QAction::toggled, sidebar_, &QWidget::setVisible);
+  view->addSeparator();
   QAction* zin = act(view, tr("Zoom &In"), [this] { view_->zoomIn(); }, QKeySequence::ZoomIn, "zoom-in");
   QAction* zout = act(view, tr("Zoom &Out"), [this] { view_->zoomOut(); }, QKeySequence::ZoomOut, "zoom-out");
-  QAction* fitw = act(view, tr("Fit &Width"), [this] { view_->setZoom(1, PageView::FitMode::Width); },
-                      QKeySequence(tr("Ctrl+2")), "fit-width");
+  act(view, tr("Fit &Width"), [this] { view_->setZoom(1, PageView::FitMode::Width); },
+      QKeySequence(tr("Ctrl+2")), "fit-width");
   act(view, tr("Fit &Page"), [this] { view_->setZoom(1, PageView::FitMode::Page); }, QKeySequence(tr("Ctrl+1")));
   act(view, tr("&Actual Size"), [this] { view_->setZoom(1.0f); }, QKeySequence(tr("Ctrl+0")));
+  view->addSeparator();
+  QAction* facing = view->addAction(makeIcon("facing-pages"), tr("&Two Pages"));
+  facing->setCheckable(true);
+  connect(facing, &QAction::toggled, view_, &PageView::setFacingPages);
+  nightAct_ = view->addAction(makeIcon("night"), tr("&Night Mode"));
+  nightAct_->setCheckable(true);
+  nightAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+N")));
+  connect(nightAct_, &QAction::toggled, this, &MainWindow::setNightMode);
+  QAction* full = view->addAction(makeIcon("fullscreen"), tr("&Full Screen"));
+  full->setCheckable(true);
+  full->setShortcuts({QKeySequence(QKeySequence::FullScreen), QKeySequence(Qt::Key_F11)});
+  connect(full, &QAction::toggled, this, [this](bool on) { on ? showFullScreen() : showNormal(); });
   view->addSeparator();
   act(view, tr("&Go to Page..."), [this] {
     bool ok;
@@ -173,44 +215,50 @@ void MainWindow::buildUi() {
                                  doc_->pageCount(), 1, &ok);
     if (ok) view_->goToPage(p - 1);
   }, QKeySequence(tr("Ctrl+G")));
-  QAction* side = view->addAction(tr("&Sidebar"));
-  side->setCheckable(true);
-  side->setChecked(true);
-  side->setShortcut(QKeySequence(tr("F4")));
-  connect(side, &QAction::toggled, sidebar_, &QWidget::setVisible);
 
-  // ---- Page
+  // ---- Pages
   QMenu* page = menuBar()->addMenu(tr("&Pages"));
   QAction* rl = act(page, tr("Rotate &Left"), [this] { rotate(-1); }, QKeySequence(tr("Ctrl+Shift+-")), "rotate-left");
   QAction* rr = act(page, tr("Rotate &Right"), [this] { rotate(1); }, QKeySequence(tr("Ctrl+Shift++")), "rotate-right");
   page->addSeparator();
   QAction* ins = act(page, tr("Insert &Blank Page"), &MainWindow::insertBlank, {}, "insert-page");
-  act(page, tr("Insert Pages from &File..."), &MainWindow::insertFromFile, QKeySequence(tr("Ctrl+Shift+I")));
+  act(page, tr("Insert Pages from &File..."), &MainWindow::insertFromFile, QKeySequence(tr("Ctrl+Shift+I")), "merge");
   QAction* del = act(page, tr("&Delete Pages"), &MainWindow::deletePages, QKeySequence(tr("Ctrl+Shift+D")), "delete-page");
   page->addSeparator();
   act(page, tr("Move Page &Up"), [this] { movePage(-1); });
   act(page, tr("Move Page Do&wn"), [this] { movePage(1); });
-  act(page, tr("E&xtract Pages..."), &MainWindow::exportPages);
+  act(page, tr("Re&verse Pages"), &MainWindow::reversePages);
+  QAction* ext = act(page, tr("E&xtract Pages..."), &MainWindow::exportPages, {}, "extract");
+  sidebar_->setPageActions({rl, rr, ins, del, ext});
 
-  // ---- Tools
+  // ---- Tools (grouped the way they appear in the toolbar)
   QMenu* toolMenu = menuBar()->addMenu(tr("&Tools"));
   toolGroup_ = new QActionGroup(this);
-  QAction* sel = addToolAction(toolMenu, tools, "select", tr("Select / Fill Forms"), PageView::Tool::Select, QKeySequence(tr("V")), {});
-  addToolAction(toolMenu, tools, "hand", tr("Hand"), PageView::Tool::Hand, QKeySequence(tr("H")), {});
+  using T = PageView::Tool;
+  const QColor yellow(255, 204, 0), red(255, 59, 48), blue(0, 122, 255), black(0, 0, 0);
+  selectAct_ = toolAction(toolMenu, "select", tr("Select / Fill Forms"), T::Select, QKeySequence(tr("V")));
+  QAction* hand = toolAction(toolMenu, "hand", tr("Hand"), T::Hand, QKeySequence(tr("H")));
   toolMenu->addSeparator();
-  tools->addSeparator();
-  addToolAction(toolMenu, tools, "highlight", tr("Highlight"), PageView::Tool::Highlight, QKeySequence(tr("Ctrl+Shift+H")), QColor(255, 220, 0));
-  addToolAction(toolMenu, tools, "underline", tr("Underline"), PageView::Tool::Underline, {}, QColor(220, 0, 0));
-  addToolAction(toolMenu, tools, "strikeout", tr("Strikeout"), PageView::Tool::StrikeOut, {}, QColor(220, 0, 0));
-  addToolAction(toolMenu, tools, "ink", tr("Pen"), PageView::Tool::Ink, QKeySequence(tr("P")), QColor(0, 80, 220));
-  addToolAction(toolMenu, tools, "rect", tr("Rectangle"), PageView::Tool::Rect, {}, QColor(220, 0, 0));
-  addToolAction(toolMenu, tools, "ellipse", tr("Ellipse"), PageView::Tool::Ellipse, {}, QColor(220, 0, 0));
-  addToolAction(toolMenu, tools, "note", tr("Sticky Note"), PageView::Tool::Note, QKeySequence(tr("N")), QColor(255, 220, 0));
-  addToolAction(toolMenu, tools, "eraser", tr("Eraser (delete annotation)"), PageView::Tool::Eraser, QKeySequence(tr("E")), {});
+  QList<QAction*> markup = {
+      toolAction(toolMenu, "highlight", tr("Highlight"), T::Highlight, QKeySequence(tr("Ctrl+Shift+H")), yellow),
+      toolAction(toolMenu, "underline", tr("Underline"), T::Underline, {}, red),
+      toolAction(toolMenu, "strikeout", tr("Strikeout"), T::StrikeOut, {}, red),
+      toolAction(toolMenu, "squiggly", tr("Squiggly Underline"), T::Squiggly, {}, red)};
   toolMenu->addSeparator();
-  tools->addSeparator();
-  addToolAction(toolMenu, tools, "text", tr("Add Text"), PageView::Tool::Text, QKeySequence(tr("T")), QColor(0, 0, 0));
-  addToolAction(toolMenu, tools, "image", tr("Add Image"), PageView::Tool::Image, {}, {});
+  QList<QAction*> draw = {
+      toolAction(toolMenu, "ink", tr("Pen"), T::Ink, QKeySequence(tr("P")), blue),
+      toolAction(toolMenu, "rect", tr("Rectangle"), T::Rect, {}, red),
+      toolAction(toolMenu, "ellipse", tr("Ellipse"), T::Ellipse, {}, red),
+      toolAction(toolMenu, "line", tr("Line"), T::Line, QKeySequence(tr("L")), red),
+      toolAction(toolMenu, "arrow", tr("Arrow"), T::Arrow, {}, red)};
+  toolMenu->addSeparator();
+  QList<QAction*> text = {
+      toolAction(toolMenu, "text", tr("Add Text"), T::Text, QKeySequence(tr("T")), black),
+      toolAction(toolMenu, "textbox", tr("Text Box"), T::TextBox, {}, black),
+      toolAction(toolMenu, "note", tr("Sticky Note"), T::Note, QKeySequence(tr("N")), yellow),
+      toolAction(toolMenu, "stamp", tr("Stamp"), T::Stamp, {}, red)};
+  toolMenu->addSeparator();
+  imageAct_ = toolAction(toolMenu, "image", tr("Add Image"), T::Image);
   QAction* signAct = new QAction(makeIcon("sign"), tr("Place Signature..."), this);
   connect(signAct, &QAction::triggered, this, [this] {
     QSettings s;
@@ -219,60 +267,87 @@ void MainWindow::buildUi() {
         tr("Images (*.png *.jpg *.jpeg)"));
     if (path.isEmpty()) return;
     s.setValue("signature", path);
-    for (QAction* a : toolGroup_->actions())
-      if (a->text() == tr("Add Image")) a->setChecked(true);
+    imageAct_->setChecked(true);
     view_->setTool(PageView::Tool::Image);
     view_->setPendingImage(path);
     statusBar()->showMessage(tr("Click on the page to place the signature, or drag to size it"));
   });
   toolMenu->addAction(signAct);
-  tools->addAction(signAct);
   docActions_ << signAct;
+  QList<QAction*> insert = {imageAct_, signAct,
+                            toolAction(toolMenu, "link", tr("Link"), T::Link, {}, blue)};
   toolMenu->addSeparator();
+  QAction* editObj = toolAction(toolMenu, "edit-object", tr("Edit Object"), T::EditObject, QKeySequence(tr("O")));
+  toolAction(toolMenu, "eraser", tr("Eraser (delete annotation)"), T::Eraser, QKeySequence(tr("E")));
+  QAction* redact = toolAction(toolMenu, "redact", tr("Mark for Redaction"), T::Redact);
+  toolAction(toolMenu, "crop", tr("Crop"), T::Crop, QKeySequence(tr("C")));
+  toolAction(toolMenu, "measure", tr("Measure"), T::Measure, QKeySequence(tr("M")));
+  toolMenu->addSeparator();
+
+  // Colour + line width: one pop-up button, like the shape style menu in Preview.
   colorButton_ = new QToolButton;
-  colorButton_->setToolTip(tr("Colour"));
-  {
-    QPixmap pm(16, 16);
-    pm.fill(view_->annotColor());
-    colorButton_->setIcon(QIcon(pm));
+  colorButton_->setToolTip(tr("Colour and line width"));
+  colorButton_->setPopupMode(QToolButton::InstantPopup);
+  auto* colorMenu = new QMenu(colorButton_);
+  const std::pair<QColor, QString> palette[] = {
+      {red, tr("Red")}, {QColor(255, 149, 0), tr("Orange")}, {yellow, tr("Yellow")},
+      {QColor(52, 199, 89), tr("Green")}, {blue, tr("Blue")}, {QColor(175, 82, 222), tr("Purple")},
+      {black, tr("Black")}};
+  for (const auto& [c, name] : palette)
+    colorMenu->addAction(swatch(c), name, this, [this, c] { setAnnotColor(c); });
+  colorMenu->addAction(tr("Other Colour..."), this, &MainWindow::chooseColor);
+  colorMenu->addSection(tr("Line Width"));
+  auto* widths = new QActionGroup(colorMenu);
+  for (float w : {1.f, 2.f, 3.f, 5.f, 8.f}) {
+    QAction* a = colorMenu->addAction(QString("%1 pt").arg(w), this, [this, w] { view_->setStrokeWidth(w); });
+    a->setCheckable(true);
+    a->setChecked(w == 2.f);
+    widths->addAction(a);
   }
-  connect(colorButton_, &QToolButton::clicked, this, &MainWindow::chooseColor);
-  tools->addSeparator();
-  tools->addWidget(colorButton_);
-  auto* widthSpin = new QDoubleSpinBox;
-  widthSpin->setRange(0.5, 20);
-  widthSpin->setValue(2);
-  widthSpin->setSuffix(" pt");
-  widthSpin->setToolTip(tr("Line width"));
-  connect(widthSpin, &QDoubleSpinBox::valueChanged, this,
-          [this](double v) { view_->setStrokeWidth(float(v)); });
-  tools->addWidget(widthSpin);
+  colorButton_->setMenu(colorMenu);
+  setAnnotColor(view_->annotColor());
   act(toolMenu, tr("&Colour..."), &MainWindow::chooseColor);
   act(toolMenu, tr("Text &Font for CJK..."), &MainWindow::chooseFont, {}, {}, false);
-  sel->setChecked(true);
+  selectAct_->setChecked(true);
 
   // ---- Document
   QMenu* docMenu = menuBar()->addMenu(tr("&Document"));
-  act(docMenu, tr("Add &Watermark..."), &MainWindow::watermark);
+  act(docMenu, tr("Add &Watermark..."), &MainWindow::watermark, {}, "watermark");
   act(docMenu, tr("Add Page &Numbers..."), &MainWindow::pageNumbers);
+  act(docMenu, tr("&Header && Footer / Bates..."), &MainWindow::headerFooter, {}, "header-footer");
+  act(docMenu, tr("Back&ground Colour..."), &MainWindow::background, {}, "background");
+  docMenu->addSeparator();
+  act(docMenu, tr("Auto&tag (Tagged PDF)..."), &MainWindow::autotagDoc, {}, "tag");
+  act(docMenu, tr("Auto &Bookmarks from Headings"), &MainWindow::autoBookmarks, {}, "bookmark-auto");
+  act(docMenu, tr("Page &Labels..."), &MainWindow::pageLabels);
+  docMenu->addSeparator();
+  act(docMenu, tr("Apply &Redactions..."), &MainWindow::applyRedactions, {}, "redact");
+  act(docMenu, tr("&Search && Redact..."), &MainWindow::searchRedact, {}, "find-replace");
+  act(docMenu, tr("Remove &Hidden Information..."), &MainWindow::sanitizeDoc, {}, "sanitize");
+  docMenu->addSeparator();
+  QMenu* forms = docMenu->addMenu(makeIcon("form-field"), tr("F&orms"));
+  QAction* field = toolAction(forms, "form-field", tr("Add Form &Field..."), T::FormField);
+  connect(field, &QAction::triggered, this, &MainWindow::chooseFormField);
+  act(forms, tr("&Export Data (XFDF)..."), &MainWindow::exportXfdf);
+  act(forms, tr("&Import Data (XFDF)..."), &MainWindow::importXfdf);
+  act(forms, tr("&Reset Form"), &MainWindow::resetForm);
   act(docMenu, tr("&Flatten Annotations and Forms"), &MainWindow::flatten);
+  docMenu->addSeparator();
+  act(docMenu, tr("&Compare with Another PDF..."), &MainWindow::compareDoc, {}, "compare");
 
   // ---- Help
   QMenu* help = menuBar()->addMenu(tr("&Help"));
   act(help, tr("&About EasyPdf Editor"), &MainWindow::about, {}, {}, false);
 
-  // ---- main toolbar
-  tb->addAction(openAct);
-  tb->addAction(saveAct);
-  tb->addSeparator();
-  tb->addAction(undoAct_);
-  tb->addAction(redoAct_);
+  // ---- toolbar: view controls | tools | colour ... search
+  tb->addAction(side);
   tb->addSeparator();
   tb->addAction(zout);
   zoomCombo_ = new QComboBox;
   zoomCombo_->setEditable(true);
   for (int z : {50, 75, 100, 125, 150, 200, 300, 400}) zoomCombo_->addItem(QString("%1%").arg(z));
-  zoomCombo_->setMinimumContentsLength(5);
+  zoomCombo_->setMinimumContentsLength(4);
+  zoomCombo_->setToolTip(tr("Zoom"));
   connect(zoomCombo_, &QComboBox::textActivated, this, [this](const QString& t) {
     QString s = t;
     s.remove('%');
@@ -282,11 +357,14 @@ void MainWindow::buildUi() {
   });
   tb->addWidget(zoomCombo_);
   tb->addAction(zin);
-  tb->addAction(fitw);
   tb->addSeparator();
   pageSpin_ = new QSpinBox;
   pageSpin_->setRange(1, 1);
   pageSpin_->setKeyboardTracking(false);
+  pageSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+  pageSpin_->setAlignment(Qt::AlignCenter);
+  pageSpin_->setMinimumWidth(44);
+  pageSpin_->setToolTip(tr("Page"));
   connect(pageSpin_, &QSpinBox::valueChanged, this, [this](int v) {
     if (view_->currentPage() != v - 1) view_->goToPage(v - 1);
   });
@@ -294,10 +372,16 @@ void MainWindow::buildUi() {
   pageCountLabel_ = new QLabel(" / 0 ");
   tb->addWidget(pageCountLabel_);
   tb->addSeparator();
-  tb->addAction(rl);
-  tb->addAction(rr);
-  tb->addAction(ins);
-  tb->addAction(del);
+  tb->addAction(selectAct_);
+  tb->addAction(hand);
+  tb->addSeparator();
+  addGroupButton(tb, markup);
+  addGroupButton(tb, draw);
+  addGroupButton(tb, text);
+  addGroupButton(tb, insert);
+  tb->addAction(editObj);
+  tb->addAction(redact);
+  tb->addWidget(colorButton_);
   auto* spacer = new QWidget;
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   tb->addWidget(spacer);
@@ -305,21 +389,20 @@ void MainWindow::buildUi() {
   searchEdit_->setPlaceholderText(tr("Find in document"));
   searchEdit_->setClearButtonEnabled(true);
   searchEdit_->addAction(makeIcon("search"), QLineEdit::LeadingPosition);
-  searchEdit_->setMaximumWidth(260);
+  searchEdit_->setMaximumWidth(220);
   connect(searchEdit_, &QLineEdit::returnPressed, this, [this] {
     find(!(QApplication::keyboardModifiers() & Qt::ShiftModifier));
   });
   connect(searchEdit_, &QLineEdit::textChanged, this, [this](const QString& t) {
     if (t.isEmpty()) {
-      hits_.clear();
-      lastQuery_.clear();
+      search_.reset();
       view_->clearSearch();
       searchLabel_->clear();
     }
   });
-  tb->addWidget(searchEdit_);
   searchLabel_ = new QLabel;
   tb->addWidget(searchLabel_);
+  tb->addWidget(searchEdit_);
 
   // ---- wiring
   connect(view_, &PageView::currentPageChanged, this, [this](int p) {
@@ -327,14 +410,16 @@ void MainWindow::buildUi() {
     QSignalBlocker b(pageSpin_);
     pageSpin_->setValue(p + 1);
     sidebar_->setCurrentPage(p);
+    updatePageIndicator(p);
   });
   connect(view_, &PageView::zoomChanged, this, [this](float z) {
     zoomCombo_->setEditText(QString("%1%").arg(qRound(z * 100)));
   });
   connect(view_, &PageView::aboutToModify, this, &MainWindow::snapshot);
   connect(view_, &PageView::modified, this, &MainWindow::afterEdit);
+  connect(view_, &PageView::rectDrawn, this, &MainWindow::rectDrawn);
   connect(view_, &PageView::statusMessage, this,
-          [this](const QString& m) { statusBar()->showMessage(m, 4000); });
+          [this](const QString& m) { statusBar()->showMessage(m, 6000); });
   connect(sidebar_, &Sidebar::pageActivated, this,
           [this](int p, float y) { view_->goToPage(p, y); });
   connect(sidebar_, &Sidebar::pageMoveRequested, this, [this](int from, int to) {
@@ -346,8 +431,33 @@ void MainWindow::buildUi() {
       afterStructureChange(to);
     });
   });
+  // Queued: the bookmark tree is still inside its context menu when it asks.
+  connect(sidebar_, &Sidebar::outlineEdited, this, &MainWindow::writeBookmarks, Qt::QueuedConnection);
+  connect(sidebar_, &Sidebar::aboutToModify, this, &MainWindow::snapshot);
+  connect(sidebar_, &Sidebar::modified, this, [this] {
+    dirty_ = true;
+    updateTitle();
+    updateActions();
+  });
+  statusBar()->setSizeGripEnabled(false);
   statusBar()->showMessage(tr("Ready"));
   resize(1200, 850);
+}
+
+void MainWindow::updatePageIndicator(int p) {
+  const int n = doc_ ? doc_->pageCount() : 0;
+  QString label = doc_ && p >= 0 ? QString::fromStdString(doc_->pageLabel(p)) : QString();
+  if (!label.isEmpty() && label != QString::number(p + 1))
+    pageCountLabel_->setText(QString(" / %1  (%2) ").arg(n).arg(label));
+  else
+    pageCountLabel_->setText(QString(" / %1 ").arg(n));
+}
+
+void MainWindow::setNightMode(bool on) {
+  theme::apply(*qApp, on || theme::systemPrefersDark());
+  view_->setNightMode(on);
+  sidebar_->setNightMode(on);
+  QSettings().setValue("night", on);
 }
 
 // ---------------------------------------------------------------- document state
@@ -359,8 +469,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc, const QString& path,
   path_ = path;
   view_->setDocument(doc_.get(), keepPosition);
   sidebar_->setDocument(doc_.get());
-  hits_.clear();
-  hitIndex_ = -1;
+  search_.reset();  // the old hits (and query) belong to the old document
   searchLabel_->clear();
   updateTitle();
   updateActions();
@@ -428,7 +537,7 @@ void MainWindow::updateActions() {
   undoAct_->setEnabled(has && history_.canUndo());
   redoAct_->setEnabled(has && history_.canRedo());
   pageSpin_->setRange(1, has ? std::max(1, doc_->pageCount()) : 1);
-  pageCountLabel_->setText(QString(" / %1 ").arg(has ? doc_->pageCount() : 0));
+  updatePageIndicator(has ? view_->currentPage() : -1);
 }
 
 bool MainWindow::maybeSave() {
@@ -519,33 +628,16 @@ void MainWindow::saveOptimized() {
 }
 
 void MainWindow::protect() {
-  QDialog dlg(this);
-  dlg.setWindowTitle(tr("Protect with Password"));
-  auto* form = new QFormLayout(&dlg);
-  auto* user = new QLineEdit;
-  user->setEchoMode(QLineEdit::Password);
-  auto* user2 = new QLineEdit;
-  user2->setEchoMode(QLineEdit::Password);
-  auto* owner = new QLineEdit;
-  owner->setEchoMode(QLineEdit::Password);
-  auto* print = new QCheckBox(tr("Allow printing"));
-  print->setChecked(true);
-  auto* copy = new QCheckBox(tr("Allow copying text"));
-  copy->setChecked(true);
-  auto* modify = new QCheckBox(tr("Allow editing"));
-  modify->setChecked(true);
-  form->addRow(tr("Open password:"), user);
-  form->addRow(tr("Confirm:"), user2);
-  form->addRow(tr("Permissions password:"), owner);
-  form->addRow(print);
-  form->addRow(copy);
-  form->addRow(modify);
-  form->addRow(new QLabel(tr("Encryption: AES-256")));
-  auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  form->addRow(bb);
-  connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-  connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-  if (dlg.exec() != QDialog::Accepted) return;
+  FormDialog dlg(this, tr("Protect with Password"));
+  QLineEdit* user = dlg.addText(tr("Open password:"));
+  QLineEdit* user2 = dlg.addText(tr("Confirm:"));
+  QLineEdit* owner = dlg.addText(tr("Permissions password:"));
+  for (QLineEdit* e : {user, user2, owner}) e->setEchoMode(QLineEdit::Password);
+  QCheckBox* print = dlg.addCheck(tr("Allow printing"), true);
+  QCheckBox* copy = dlg.addCheck(tr("Allow copying text"), true);
+  QCheckBox* modify = dlg.addCheck(tr("Allow editing"), true);
+  dlg.addNote(tr("Encryption: AES-256"));
+  if (!dlg.run()) return;
   if (user->text() != user2->text()) {
     QMessageBox::warning(this, dlg.windowTitle(), tr("The passwords do not match."));
     return;
@@ -624,23 +716,6 @@ void MainWindow::exportPages() {
     statusBar()->showMessage(tr("Exported %1 page(s) to %2").arg(list.size()).arg(path), 5000);
 }
 
-void MainWindow::properties() {
-  QString info;
-  info += tr("File: %1\n").arg(path_.isEmpty() ? tr("(unsaved)") : path_);
-  if (!path_.isEmpty()) info += tr("Size: %1 KB\n").arg(QFileInfo(path_).size() / 1024);
-  info += tr("PDF version: %1.%2\n").arg(doc_->fileVersion() / 10).arg(doc_->fileVersion() % 10);
-  info += tr("Pages: %1\n").arg(doc_->pageCount());
-  info += tr("Encrypted: %1\n").arg(doc_->isEncrypted() ? tr("yes") : tr("no"));
-  info += tr("Form: %1\n").arg(doc_->hasForm() ? tr("yes") : tr("no"));
-  for (const char* k : {"Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate"}) {
-    std::string v = doc_->metadata(k);
-    if (!v.empty()) info += QString("%1: %2\n").arg(k, QString::fromStdString(v));
-  }
-  SizeF s = doc_->pageSize(std::max(0, view_->currentPage()));
-  info += tr("Page size: %1 x %2 mm").arg(s.width / 72 * 25.4, 0, 'f', 0).arg(s.height / 72 * 25.4, 0, 'f', 0);
-  QMessageBox::information(this, tr("Document Properties"), info);
-}
-
 void MainWindow::print() {
   QPrinter printer(QPrinter::HighResolution);
   printer.setDocName(QFileInfo(path_).fileName());
@@ -716,21 +791,8 @@ void MainWindow::insertBlank() {
 }
 
 void MainWindow::insertFromFile() {
-  QString path = QFileDialog::getOpenFileName(this, tr("Insert Pages from File"), QSettings().value("lastDir").toString(),
-                                              tr("PDF files (*.pdf)"));
-  if (path.isEmpty()) return;
-  std::string err;
-  bool needPw = false;
-  auto other = Document::open(path.toStdString(), {}, &err, &needPw);
-  if (!other && needPw) {
-    bool ok;
-    QString pw = QInputDialog::getText(this, tr("Password"), tr("Password:"), QLineEdit::Password, {}, &ok);
-    if (ok) other = Document::open(path.toStdString(), pw.toStdString(), &err);
-  }
-  if (!other) {
-    QMessageBox::critical(this, tr("Insert"), QString::fromStdString(err));
-    return;
-  }
+  auto other = openOther(tr("Insert Pages from File"));
+  if (!other) return;
   QStringList where = {tr("After current page"), tr("Before current page"), tr("At the end"), tr("At the beginning")};
   bool ok;
   QString choice = QInputDialog::getItem(this, tr("Insert %n page(s)", nullptr, other->pageCount()), tr("Position:"), where, 0, false, &ok);
@@ -753,38 +815,20 @@ void MainWindow::movePage(int delta) {
 
 // ---------------------------------------------------------------- document tools
 void MainWindow::watermark() {
-  QDialog dlg(this);
-  dlg.setWindowTitle(tr("Add Watermark"));
-  auto* form = new QFormLayout(&dlg);
-  auto* text = new QLineEdit(tr("CONFIDENTIAL"));
-  auto* size = new QSpinBox;
-  size->setRange(8, 300);
-  size->setValue(60);
-  auto* angle = new QSpinBox;
-  angle->setRange(-180, 180);
-  angle->setValue(45);
-  auto* opacity = new QSpinBox;
-  opacity->setRange(5, 100);
-  opacity->setValue(25);
-  opacity->setSuffix("%");
+  FormDialog dlg(this, tr("Add Watermark"));
+  QLineEdit* text = dlg.addText(tr("Text:"), tr("CONFIDENTIAL"));
+  auto* size = dlg.addNumber(tr("Font size:"), 8, 300, 60);
+  auto* angle = dlg.addNumber(tr("Angle:"), -180, 180, 45);
+  auto* opacity = dlg.addNumber(tr("Opacity:"), 5, 100, 25, 0, "%");
   QColor color(220, 0, 0);
   auto* colorBtn = new QPushButton(tr("Colour..."));
   connect(colorBtn, &QPushButton::clicked, &dlg, [&] {
     QColor c = QColorDialog::getColor(color, &dlg);
     if (c.isValid()) color = c;
   });
-  form->addRow(tr("Text:"), text);
-  form->addRow(tr("Font size:"), size);
-  form->addRow(tr("Angle:"), angle);
-  form->addRow(tr("Opacity:"), opacity);
-  form->addRow(colorBtn);
-  auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  form->addRow(bb);
-  connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-  connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-  if (dlg.exec() != QDialog::Accepted || text->text().isEmpty()) return;
-  bool latin = true;
-  for (QChar c : text->text()) latin &= c.unicode() <= 0xFF;
+  dlg.form()->addRow(QString(), colorBtn);
+  if (!dlg.run() || text->text().isEmpty()) return;
+  const bool latin = PageView::isLatin(text->text());
   if (!latin && cjkFont_.isEmpty()) {
     QMessageBox::warning(this, dlg.windowTitle(), tr("Choose a CJK TrueType font first (Tools > Text Font for CJK)."));
     return;
@@ -844,30 +888,16 @@ void MainWindow::find(bool forward) {
   if (!doc_) return;
   QString q = searchEdit_->text();
   if (q.isEmpty()) return;
-  if (q != lastQuery_) {
-    lastQuery_ = q;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    hits_ = doc_->search(q.toStdString());
-    QApplication::restoreOverrideCursor();
-    // Start from the first hit at/after the current page.
-    hitIndex_ = -1;
-    int cur = view_->currentPage();
-    for (int i = 0; i < int(hits_.size()); ++i)
-      if (hits_[i].page >= cur) {
-        hitIndex_ = i;
-        break;
-      }
-    if (hitIndex_ < 0 && !hits_.empty()) hitIndex_ = 0;
-  } else if (!hits_.empty()) {
-    hitIndex_ = (hitIndex_ + (forward ? 1 : -1) + int(hits_.size())) % int(hits_.size());
-  }
-  if (hits_.empty()) {
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  int i = search_.step(*doc_, q, forward, view_->currentPage());
+  QApplication::restoreOverrideCursor();
+  if (i < 0) {
     searchLabel_->setText(tr(" No matches "));
     view_->clearSearch();
     return;
   }
-  searchLabel_->setText(QString(" %1/%2 ").arg(hitIndex_ + 1).arg(hits_.size()));
-  view_->setSearchHits(hits_, hitIndex_);
+  searchLabel_->setText(QString(" %1/%2 ").arg(i + 1).arg(search_.hits.size()));
+  view_->setSearchHits(search_.hits, i);
 }
 
 void MainWindow::about() {

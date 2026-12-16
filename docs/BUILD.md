@@ -20,7 +20,7 @@ sudo apt install build-essential cmake ninja-build pkg-config \
 scripts/fetch-pdfium.sh                 # 下载 PDFium 到 third_party/pdfium
 cmake -S . -B build -G Ninja            # 用其他 Qt 时加 -DCMAKE_PREFIX_PATH=<Qt 安装目录>
 cmake --build build
-(cd build && ctest)                     # 核心测试 + 图形界面交互测试（无需显示器）
+(cd build && ctest)                     # core_tests、feature_tests、gui_tests（无需显示器）、cli_tests（命令行端到端）
 ./build/EasyPdfEditor                   # 启动；--lang zh_CN 或 --lang en 可强制界面语言
 scripts/package-linux.sh                # 生成 dist/EasyPdfEditor-<版本>-linux-x86_64.tar.xz
 ```
@@ -48,7 +48,7 @@ scripts/cross-build-windows.sh          # 结果：dist/EasyPdfEditor-<版本>-w
 
 已经编好依赖或 Qt 时，可以用 `SKIP_DEPS=1`、`SKIP_QT=1` 跳过对应步骤。编 Qt 在 4 核机器上大约要一小时。
 
-Wine 测试说明（2026-12-16，Wine 9.0）：Windows 版的 17 项核心测试全部通过（包括中文文件名的读写）；命令行工具在 Wine 里能正常加水印、加密、渲染中文文件名的文件；打包后的图形界面程序能启动、打开 PDF、显示中文界面（用的是 Qt 的 offscreen 平台插件截图，见 docs/screenshot-windows-wine-zh_CN.png）。6 项界面交互测试里有 5 项通过；弹出对话框的那一项在 Wine 里卡住，最小的 Qt 示例程序在 Wine 里也同样关不掉对话框，所以是 Wine 的问题，不是本程序的问题。Qt 6.12 的 Windows 平台插件在 Wine 9.0 里起不来（Wine 没有实现它要用的一个颜色管理函数 WcsCreateIccProfile），真正的 Windows 10/11 都有这个函数。**这个 Windows 包还没有在真正的 Windows 电脑上运行过**，第一次在 Windows 上试的时候请留意启动和对话框。
+Wine 测试说明（2026-12-16，Wine 9.0）：Windows 版的 17 项核心测试全部通过（包括中文文件名的读写）；命令行工具在 Wine 里能正常加水印、加密、渲染中文文件名的文件；打包后的图形界面程序能启动、打开 PDF、显示中文界面（用的是 Qt 的 offscreen 平台插件截图，见 docs/screenshot-windows-wine-zh_CN.png）。0.2 版：核心 130 项、新功能 503 项检查全部通过；20 项界面测试里 19 项的检查全部通过（124 项），弹出对话框的那一项仍在 Wine 里卡住，另有一项检查都通过但退出时卡住（逐项单独运行：`EASYPDF_TEST_FILTER=<测试名>`，需把 Qt6Test.dll 和 qoffscreen.dll 放到程序旁）。0.1 版：6 项界面交互测试里有 5 项通过；弹出对话框的那一项在 Wine 里卡住，最小的 Qt 示例程序在 Wine 里也同样关不掉对话框，所以是 Wine 的问题，不是本程序的问题。Qt 6.12 的 Windows 平台插件在 Wine 9.0 里起不来（Wine 没有实现它要用的一个颜色管理函数 WcsCreateIccProfile），真正的 Windows 10/11 都有这个函数。**这个 Windows 包还没有在真正的 Windows 电脑上运行过**，第一次在 Windows 上试的时候请留意启动和对话框。
 
 ## Windows 10/11 x64：在 Windows 上用 Visual Studio 编译（脚本已写好，还没有实测）
 
@@ -94,13 +94,15 @@ Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可�
 
 | 内容 | 大小 |
 |---|---|
-| Linux：图形界面程序 EasyPdfEditor + 命令行工具（已 strip） | 1.1 MB |
+| Linux：图形界面程序 EasyPdfEditor + 命令行工具（已 strip） | 1.8 MB（0.1 版 1.1 MB） |
 | Linux：PDFium 动态库 | 6.8 MB |
 | Linux：只含本程序 + PDFium 的包（系统已有 Qt 时） | 约 8 MB，tar.xz 约 3 MB |
-| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 53 MB / 16 MB |
-| Windows x64：解压后 / zip | 53 MB / 22 MB |
+| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.2 MB / 16.28 MB（0.1 版 53.5 / 16.04） |
+| Windows x64：解压后 / zip | 53.5 MB / 22.58 MB（0.1 版 52.6 / 22.13） |
 
-Windows 包里各部分的大小（已 strip）：Qt 的 4 个 DLL 共 30.4 MB（Core 11.5、Gui 11.1、Widgets 7.4、PrintSupport 0.5），pdfium.dll 7.8 MB，EasyPdfEditor.exe 5.3 MB，easypdf-cli.exe 5.0 MB（两个程序都静态链接了 qpdf 和 HarfBuzz，所以比 Linux 上大），GCC 运行库 2.4 MB，Windows 平台插件和样式插件 1.6 MB。不需要命令行工具的话可以删掉 easypdf-cli.exe，省 5 MB。
+Windows 包里各部分的大小（已 strip）：Qt 的 4 个 DLL 共 30.4 MB（Core 11.5、Gui 11.1、Widgets 7.4、PrintSupport 0.5），pdfium.dll 7.8 MB，EasyPdfEditor.exe 5.8 MB，easypdf-cli.exe 5.4 MB（两个程序都静态链接了 qpdf 和 HarfBuzz，所以比 Linux 上大），GCC 运行库 2.4 MB，Windows 平台插件和样式插件 1.6 MB。不需要命令行工具的话可以删掉 easypdf-cli.exe，省 5 MB。
+
+0.2 版（对照 Foxit 补功能、自动标签、Apple 风格）让两个程序合计多了约 0.75 MB（Linux）/ 0.87 MB（Windows）。为控制体积，界面代码、命令行和自动标签模块按 `-Os` 编译（自动标签 300 页约 45 ms，和 `-O3` 一样快），渲染、页面视图和其余核心代码仍按 `-O3`；图标全部用代码绘制，只有应用图标的 7 张 PNG（约 30 KB）放进程序。
 
 和上一版相比，Linux 包从 78 MB（tar.xz 23 MB）降到 53 MB（tar.xz 16 MB），主要是因为自己编的 Qt 6.12.1 不依赖 ICU，少了约 35 MB。Linux 包里还有约 7 MB 是 Ubuntu 的 qpdf 用到的 GnuTLS。
 
@@ -117,3 +119,16 @@ python3 scripts/fill_zh_CN.py           # 用脚本里的对照表填中文；�
 ```
 
 程序启动时按系统语言自动选择界面语言，也可以用 `--lang zh_CN`、`--lang en` 或环境变量 `EASYPDF_LANG` 指定。
+
+## 应用图标
+
+图标由 `tools/make-icons/` 里的小程序用代码画出（Apple 风格：蓝色圆角方形底、白色文档、“PDF”字样和铅笔），生成 `assets/icon/` 下 16–1024 像素的 PNG、Windows 的 `easypdf.ico`、macOS 的 `easypdf.icns` 和 SVG：
+
+```bash
+cmake -S tools/make-icons -B /tmp/make-icons-build -G Ninja -DCMAKE_PREFIX_PATH=/opt/qt6.12-linux
+cmake --build /tmp/make-icons-build
+QT_QPA_PLATFORM=offscreen /tmp/make-icons-build/make-icons assets/icon --preview assets/icon/preview.png
+python3 tools/make-icons/pack_icons.py assets/icon
+```
+
+`cmake/AppIcon.cmake` 负责接入：所有平台把 16–256 的 PNG 编进程序作窗口图标；Windows 把 .ico 和版本信息写进 exe；macOS 放进 app 包；Linux 安装到 `share/icons/hicolor` 并安装 `easypdf-editor.desktop`。

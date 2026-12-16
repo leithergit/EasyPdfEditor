@@ -85,11 +85,93 @@ ZH = {
  'Images (*.png *.jpg *.jpeg *.bmp *.gif)': '图片 (*.png *.jpg *.jpeg *.bmp *.gif)',
  'Insert Image': '插入图片', 'No annotation here': '这里没有批注', 'Edit Comment': '编辑批注',
  'Pages': '页面', 'Bookmarks': '书签', 'Page': '页', 'Type': '类型', 'Comment': '内容', 'Comments': '批注',
+ # v0.3: new tools, Document menu, sidebar panels
+ 'Show or hide the sidebar (F4)': '显示或隐藏侧边栏（F4）', '&Two Pages': '双页显示(&T)',
+ '&Night Mode': '夜间模式(&N)', '&Full Screen': '全屏(&F)', 'Re&verse Pages': '倒序排列页面(&V)',
+ 'Squiggly Underline': '波浪线', 'Line': '直线', 'Arrow': '箭头', 'Text Box': '文本框', 'Stamp': '图章',
+ 'Link': '链接', 'Edit Object': '编辑对象', 'Mark for Redaction': '标记涂黑', 'Measure': '测量',
+ 'Colour and line width': '颜色和线宽', 'Red': '红色', 'Orange': '橙色', 'Yellow': '黄色', 'Green': '绿色',
+ 'Blue': '蓝色', 'Purple': '紫色', 'Black': '黑色', 'Other Colour...': '其他颜色...', 'Line Width': '线宽',
+ '&Header && Footer / Bates...': '页眉页脚 / Bates 编号(&H)...', 'Back&ground Colour...': '背景颜色(&G)...',
+ 'Auto&tag (Tagged PDF)...': '自动添加标签（Tagged PDF）(&T)...',
+ 'Auto &Bookmarks from Headings': '根据标题自动生成书签(&B)', 'Page &Labels...': '页码标签(&L)...',
+ 'Apply &Redactions...': '执行涂黑(&R)...', '&Search && Redact...': '查找并涂黑(&S)...',
+ 'Remove &Hidden Information...': '清除隐藏信息(&H)...', 'F&orms': '表单(&O)',
+ 'Add Form &Field...': '添加表单域(&F)...', '&Export Data (XFDF)...': '导出数据 (XFDF)(&E)...',
+ '&Import Data (XFDF)...': '导入数据 (XFDF)(&I)...', '&Reset Form': '重置表单(&R)',
+ '&Compare with Another PDF...': '与另一个 PDF 比较(&C)...', 'Zoom': '缩放',
+ 'The operation failed.': '操作失败。', 'Title:': '标题：', 'Author:': '作者：', 'Subject:': '主题：',
+ 'Keywords:': '关键词：', 'Creator:': '创建程序：', 'Producer:': '生成程序：',
+ 'Document properties updated': '文档属性已更新', 'Background Colour': '背景颜色',
+ 'Header & Footer': '页眉和页脚', 'Left': '左', 'Centre': '中', 'Right': '右', 'Header:': '页眉：',
+ 'Footer:': '页脚：', 'First page number:': '起始页码：', 'Bates prefix:': 'Bates 前缀：',
+ 'Bates start:': 'Bates 起始号：', 'Bates digits:': 'Bates 位数：',
+ 'Tokens: {n} page number, {N} page count, {date} today, {file} file name, {bates} Bates number (prefix + zero-padded counter).':
+   '可用占位符：{n} 页码，{N} 总页数，{date} 今天日期，{file} 文件名，{bates} Bates 编号（前缀 + 补零的序号）。',
+ 'Autotag (Tagged PDF)': '自动添加标签（Tagged PDF）',
+ 'Adds a structure tree (headings, paragraphs, figures) so screen readers and reflow can follow the reading order.':
+   '为文档添加结构树（标题、段落、图片），让屏幕阅读器和重排版能按阅读顺序处理。',
+ 'Language:': '语言：', 'Heading size ratio:': '标题字号倍数：', 'Replace the existing tags': '替换已有的标签',
+ 'Tagged %1 page(s): %2 heading(s), %3 paragraph(s), %4 figure(s).':
+   '已为 %1 页添加标签：%2 个标题，%3 个段落，%4 张图片。',
+ 'Auto Bookmarks': '自动生成书签', 'No headings were found (all text has the same size).':
+   '没有找到标题（所有文字字号相同）。', 'Replace the existing bookmarks?': '是否替换已有的书签？',
+ 'Created %n bookmark(s)': '已生成 %n 个书签', 'Page Labels': '页码标签', 'Ranges:': '范围：',
+ 'page:style[:prefix[:first number]], separated by commas. Styles: D 1 2 3, R I II III, r i ii iii, A A B C, a a b c, 0 prefix only.\nExample: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty to remove the labels.':
+   '格式：页:样式[:前缀[:起始数字]]，多段用逗号分隔。样式：D 1 2 3，R I II III，r i ii iii，A A B C，a a b c，0 仅前缀。\n例如 1:r,5:D 表示第 1-4 页编为 i-iv，第 5 页起重新从 1 开始。留空则删除页码标签。',
+ 'Invalid page label ranges.': '页码标签范围无效。', 'Remove Hidden Information': '清除隐藏信息',
+ 'Metadata (author, title, XMP)': '元数据（作者、标题、XMP）', 'Attached files': '附件',
+ 'JavaScript': 'JavaScript 脚本', 'Hidden layers': '隐藏图层', 'Private application data': '应用程序私有数据',
+ 'Comments and markup': '批注和标记', 'Form fields': '表单域',
+ 'Nothing to remove - the document was already clean.': '没有需要清除的内容，文档已经是干净的。',
+ 'Removed %1 item(s): metadata %2, attachments %3, scripts %4, layers %5, private data %6, comments %7, bookmarks %8, form fields %9.':
+   '共清除 %1 项：元数据 %2，附件 %3，脚本 %4，图层 %5，私有数据 %6，批注 %7，书签 %8，表单域 %9。',
+ "%n hidden item(s) could not be removed safely; they stay hidden by the document's layer settings.":
+   '有 %n 项隐藏内容无法安全删除，仍由文档的图层设置保持隐藏。',
+ 'Redact': '涂黑', 'Mark areas with the Redact tool (or use Search & Redact) first.':
+   '请先用涂黑工具标记区域（或使用“查找并涂黑”）。',
+ 'Permanently remove the text, images and drawings under %n marked area(s)?':
+   '永久删除 %n 个标记区域下的文字、图片和图形？',
+ 'Once the document is saved this cannot be undone.': '保存文档后将无法恢复。', 'Remove Marks': '清除标记',
+ 'Some areas could not be redacted.': '部分区域无法涂黑。', 'Redacted %n object(s)': '已涂黑 %n 个对象',
+ 'Search & Redact': '查找并涂黑', 'Text to redact everywhere:': '要在全文涂黑的文字：', 'No matches.': '没有找到匹配项。',
+ 'Compare with': '比较对象', 'Compare Text': '比较文字', 'p. %1': '第 %1 页',
+ 'The text of both documents is the same.': '两个文档的文字相同。',
+ '%1 line(s) only in the other document (+), %2 line(s) only in this one (-).':
+   '另一个文档独有 %1 行（+），本文档独有 %2 行（-）。',
+ 'Export Form Data': '导出表单数据', 'XFDF files (*.xfdf)': 'XFDF 文件 (*.xfdf)',
+ 'Saved form data to %1': '表单数据已保存到 %1', 'Import Form Data': '导入表单数据',
+ 'XFDF files (*.xfdf);;All files (*)': 'XFDF 文件 (*.xfdf);;所有文件 (*)',
+ 'The file is not valid XFDF.': '该文件不是有效的 XFDF。', 'Filled %n field(s)': '已填写 %n 个表单域',
+ 'Reset Form': '重置表单', 'Clear all form fields?': '清空所有表单域？', 'Cleared %n field(s)': '已清空 %n 个表单域',
+ 'Text field': '单行文本', 'Check box': '复选框', 'Multi-line text': '多行文本', 'Add Form Field': '添加表单域',
+ 'Field type:': '表单域类型：', 'Drag a rectangle on the page for the new field': '在页面上拖出新表单域的位置',
+ 'Crop': '裁剪', 'Crop to the selected area?': '裁剪到选中的区域？', 'This Page': '当前页', 'All Pages': '所有页面',
+ 'Field name:': '表单域名称：', 'Edit Text': '编辑文字', 'No object here': '这里没有对象',
+ 'Drag to move, Delete to remove, double-click to edit text': '拖动可移动，按 Delete 删除，双击编辑文字',
+ 'Drag to move, Delete to remove': '拖动可移动，按 Delete 删除', 'Distance: %1': '距离：%1',
+ '%n area(s) marked - choose Document > Apply Redactions to remove the content':
+   '已标记 %n 个区域，选择“文档 > 执行涂黑”即可删除其中的内容',
+ 'Drag a rectangle over the area that should open the link': '在要打开链接的区域上拖出一个矩形',
+ 'Add Link': '添加链接', 'Web address (URL):': '网址（URL）：', 'APPROVED': '已批准', 'DRAFT': '草稿',
+ 'FINAL': '定稿', 'REVIEWED': '已审阅', 'Stamp text:': '图章文字：', 'Tag': '标签', 'Tags': '标签',
+ 'Attachments': '附件', 'Not tagged - use Document > Autotag': '没有标签，可使用“文档 > 自动添加标签”',
+ 'Add attachment...': '添加附件...', 'Add Attachment': '添加附件', 'Remove attachment': '删除附件',
+ 'Save attachment as...': '附件另存为...', 'Save Attachment': '保存附件',
+ 'Add Bookmark for Page %1...': '为第 %1 页添加书签...', 'Add Bookmark': '添加书签', 'Page %1': '第 %1 页',
+ 'Rename...': '重命名...', 'Rename Bookmark': '重命名书签', 'Delete': '删除',
+ '%1: working...': '%1：正在处理...',
+ 'Form fields: the pages with fields are flattened first, so filled-in values stay visible as '
+ 'page content. Links, and comments that are kept, on those pages become part of the page as well.':
+   '表单域：先拼合含有表单域的页面，填写的内容会作为页面内容保留下来。这些页面上的链接以及保留的注释也会一起并入页面。',
+ 'The documents could not be compared:\n%1': '无法比较这两个文档：\n%1',
+ 'An attachment named "%1" already exists. Attach it as:': '已有名为“%1”的附件。改用以下名称附加：',
+ 'Could not attach "%1".': '无法附加“%1”。',
 }
 # Shortcuts and formats that must stay as they are.
 KEEP = {'Ctrl+D', 'Ctrl+2', 'Ctrl+1', 'Ctrl+0', 'Ctrl+G', 'F4', 'Ctrl+Shift+-', 'Ctrl+Shift++',
         'Ctrl+Shift+I', 'Ctrl+Shift+D', 'V', 'H', 'Ctrl+Shift+H', 'P', 'N', 'E', 'T',
-        'Page {n} of {N}'}
+        'Page {n} of {N}', 'L', 'O', 'C', 'M', 'Ctrl+Shift+N'}
 
 path = sys.argv[1] if len(sys.argv) > 1 else 'translations/easypdf_zh_CN.ts'
 ts = open(path, encoding='utf-8').read()

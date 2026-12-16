@@ -20,12 +20,6 @@ constexpr int kMargin = 16;
 constexpr int kSpacing = 12;
 constexpr int kCacheSize = 24;
 
-bool isLatin(const QString& s) {
-  for (QChar c : s)
-    if (c.unicode() > 0xFF) return false;
-  return true;
-}
-
 // Qt key -> PDFium FWL virtual key code.
 int toFwlKey(int key) {
   switch (key) {
@@ -62,6 +56,8 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
   cacheOrder_.clear();
   clearSelection();
   selAnnotPage_ = selAnnotIndex_ = -1;
+  selObjPage_ = selObjIndex_ = -1;
+  redactMarks_.clear();
   formActive_ = false;
   hits_.clear();
   currentHit_ = -1;
@@ -83,13 +79,16 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
 void PageView::setTool(Tool t) {
   tool_ = t;
   clearSelection();
+  selObjPage_ = selObjIndex_ = -1;
   switch (t) {
     case Tool::Hand: viewport()->setCursor(Qt::OpenHandCursor); break;
     case Tool::Select:
     case Tool::Highlight:
     case Tool::Underline:
-    case Tool::StrikeOut: viewport()->setCursor(Qt::IBeamCursor); break;
+    case Tool::StrikeOut:
+    case Tool::Squiggly: viewport()->setCursor(Qt::IBeamCursor); break;
     case Tool::Eraser: viewport()->setCursor(Qt::PointingHandCursor); break;
+    case Tool::EditObject: viewport()->setCursor(Qt::ArrowCursor); break;
     default: viewport()->setCursor(Qt::CrossCursor); break;
   }
   if (t != Tool::Image) pendingImage_.clear();
@@ -131,18 +130,28 @@ void PageView::relayout() {
     maxH = std::max(maxH, s.height);
   }
   const int vw = viewport()->width(), vh = viewport()->height();
+  const int cols = facing_ && n > 1 ? 2 : 1;  // facing pages: two per row, meeting at the spine
+  const float availW = float(vw - 2 * kMargin - (cols - 1) * kSpacing) / cols;
   if (fit_ == FitMode::Width) {
-    zoom_ = qBound(0.1f, (vw - 2 * kMargin) / maxW, 8.0f);
+    zoom_ = qBound(0.1f, availW / maxW, 8.0f);
   } else if (fit_ == FitMode::Page) {
-    zoom_ = qBound(0.1f, std::min((vw - 2 * kMargin) / maxW, (vh - 2 * kMargin) / maxH), 8.0f);
+    zoom_ = qBound(0.1f, std::min(availW / maxW, (vh - 2 * kMargin) / maxH), 8.0f);
   }
-  int contentW = std::max(vw, int(maxW * zoom_) + 2 * kMargin);
+  const int colW = int(maxW * zoom_);
+  const int rowW = cols * colW + (cols - 1) * kSpacing;
+  int contentW = std::max(vw, rowW + 2 * kMargin);
+  const int x0 = (contentW - rowW) / 2;
   int y = kMargin;
-  for (int i = 0; i < n; ++i) {
-    SizeF s = doc_->pageSize(i);
-    int w = int(std::lround(s.width * zoom_)), h = int(std::lround(s.height * zoom_));
-    layout_.push_back(QRect((contentW - w) / 2, y, w, h));
-    y += h + kSpacing;
+  for (int i = 0; i < n; i += cols) {
+    int rowH = 0;
+    for (int c = 0; c < cols && i + c < n; ++c) {
+      SizeF s = doc_->pageSize(i + c);
+      int w = int(std::lround(s.width * zoom_)), h = int(std::lround(s.height * zoom_));
+      int x = cols == 1 ? (contentW - w) / 2 : c == 0 ? x0 + colW - w : x0 + colW + kSpacing;
+      layout_.push_back(QRect(x, y, w, h));
+      rowH = std::max(rowH, h);
+    }
+    y += rowH + kSpacing;
   }
   contentSize_ = QSize(contentW, y - kSpacing + kMargin);
   verticalScrollBar()->setPageStep(vh);
@@ -207,14 +216,62 @@ QPixmap PageView::pagePixmap(int page) {
     return it.value();
   }
   const qreal dpr = devicePixelRatioF();
-  Image img = doc_->renderPage(page, float(zoom_ * dpr));
-  QImage qi(img.pixels.data(), img.width, img.height, img.stride, QImage::Format_ARGB32);
-  QPixmap pm = QPixmap::fromImage(qi.copy());
+  QPixmap pm = QPixmap::fromImage(toQImage(doc_->renderPage(page, float(zoom_ * dpr)), night_));
   pm.setDevicePixelRatio(dpr);
   cache_.insert(page, pm);
   cacheOrder_.append(page);
   while (cacheOrder_.size() > kCacheSize) cache_.remove(cacheOrder_.takeFirst());
   return pm;
+}
+
+bool PageView::isLatin(const QString& s) {
+  for (QChar c : s)
+    if (c.unicode() > 0xFF) return false;
+  return true;
+}
+
+QImage PageView::toQImage(const Image& img, bool invert) {
+  QImage qi = QImage(img.pixels.data(), img.width, img.height, img.stride, QImage::Format_ARGB32)
+                  .copy();
+  if (!invert) return qi;
+  // Night mode: invert the brightness but keep the hue ("smart invert"), so white paper turns
+  // black while a blue link stays blue. Done once per render, never per paint.
+  for (int y = 0; y < qi.height(); ++y) {
+    auto* px = reinterpret_cast<QRgb*>(qi.scanLine(y));
+    for (int x = 0; x < qi.width(); ++x) {
+      const int r = qRed(px[x]), g = qGreen(px[x]), b = qBlue(px[x]);
+      const int d = 255 - 2 * ((r * 77 + g * 150 + b * 29) >> 8);
+      px[x] = qRgba(qBound(0, r + d, 255), qBound(0, g + d, 255), qBound(0, b + d, 255),
+                    qAlpha(px[x]));
+    }
+  }
+  return qi;
+}
+
+void PageView::setNightMode(bool on) {
+  if (night_ == on) return;
+  night_ = on;
+  cache_.clear();
+  cacheOrder_.clear();
+  viewport()->update();
+}
+
+void PageView::setFacingPages(bool on) {
+  if (facing_ == on) return;
+  int page = currentPage();
+  facing_ = on;
+  cache_.clear();
+  cacheOrder_.clear();
+  relayout();
+  goToPage(page);
+  viewport()->update();
+}
+
+QString PageView::measureLabel(float pt) {
+  return QString("%1 pt   %2 mm   %3 in")
+      .arg(pt, 0, 'f', 1)
+      .arg(pt / 72.f * 25.4f, 0, 'f', 1)
+      .arg(pt / 72.f, 0, 'f', 2);
 }
 
 void PageView::invalidatePage(int page) {
@@ -236,9 +293,13 @@ void PageView::invalidateAll() {
 
 void PageView::paintEvent(QPaintEvent*) {
   QPainter p(viewport());
-  p.fillRect(viewport()->rect(), QColor(0x52, 0x56, 0x5c));
+  const QPalette& pal = palette();
+  QColor bg = pal.color(QPalette::Window);
+  p.fillRect(viewport()->rect(), bg.lightness() < 128 ? bg.darker(135) : bg.darker(108));
+  const QColor accent = pal.color(QPalette::Highlight);
+  const QColor redact(255, 59, 48);
   if (!doc_) {
-    p.setPen(QColor(220, 220, 220));
+    p.setPen(pal.color(QPalette::PlaceholderText));
     p.drawText(viewport()->rect(), Qt::AlignCenter,
                tr("Open a PDF (Ctrl+O) or drop a file here"));
     return;
@@ -247,8 +308,27 @@ void PageView::paintEvent(QPaintEvent*) {
   for (int i = 0; i < layout_.size(); ++i) {
     QRect r = pageRectInViewport(i);
     if (!r.intersects(vr)) continue;
-    p.fillRect(r.translated(3, 3), QColor(0, 0, 0, 70));
+    // Soft, Apple-like page shadow.
+    QColor sh = pal.color(QPalette::Shadow);
+    sh.setAlpha(sh.alpha() / 3);
+    p.fillRect(r.adjusted(-1, -1, 1, 1), sh);
+    p.fillRect(r.adjusted(-1, 1, 1, 3), sh);
     p.drawPixmap(r.topLeft(), pagePixmap(i));
+    for (const RectF& rr : redactMarks_.value(i)) {
+      QColor f = redact;
+      f.setAlpha(70);
+      p.fillRect(toViewport(i, rr), f);
+      p.setPen(QPen(redact, 1.5));
+      p.setBrush(Qt::NoBrush);
+      p.drawRect(toViewport(i, rr));
+    }
+    if (selObjPage_ == i) {
+      QRectF b = toViewport(i, selObjBounds_).adjusted(-2, -2, 2, 2);
+      if (dragging_ && tool_ == Tool::EditObject) b.translate(lastPos_ - pressPos_);
+      p.setPen(QPen(accent, 1.5, Qt::DashLine));
+      p.setBrush(Qt::NoBrush);
+      p.drawRect(b);
+    }
 
     // Search hits
     for (int h = 0; h < int(hits_.size()); ++h) {
@@ -287,6 +367,37 @@ void PageView::paintEvent(QPaintEvent*) {
       p.drawRect(QRectF(pressPos_, lastPos_).normalized());
     } else if (tool_ == Tool::Ellipse) {
       p.drawEllipse(QRectF(pressPos_, lastPos_).normalized());
+    } else if (tool_ == Tool::Line || tool_ == Tool::Arrow || tool_ == Tool::Measure) {
+      QLineF l(pressPos_, lastPos_);
+      if (tool_ == Tool::Measure) p.setPen(QPen(accent, 1.5));
+      p.drawLine(l);
+      if (tool_ == Tool::Arrow && l.length() > 2) {
+        const qreal len = std::max(8.0, strokeWidth_ * zoom_ * 4.0);
+        for (qreal da : {150.0, -150.0}) {
+          QLineF h = QLineF::fromPolar(len, l.angle() + da).translated(l.p2());
+          p.drawLine(h);
+        }
+      }
+      if (tool_ == Tool::Measure) {
+        const QString t = measureLabel(lastMeasure_);
+        QRectF tr = QRectF(p.fontMetrics().boundingRect(t)).adjusted(-6, -3, 6, 3);
+        tr.moveTopLeft(lastPos_ + QPointF(12, 8));
+        p.setPen(Qt::NoPen);
+        p.setBrush(pal.color(QPalette::ToolTipBase));
+        p.drawRoundedRect(tr, 5, 5);
+        p.setPen(pal.color(QPalette::ToolTipText));
+        p.drawText(tr, Qt::AlignCenter, t);
+      }
+    } else if (tool_ == Tool::Redact) {
+      QColor f = redact;
+      f.setAlpha(70);
+      p.setPen(QPen(redact, 1.5));
+      p.setBrush(f);
+      p.drawRect(QRectF(pressPos_, lastPos_).normalized());
+    } else if (tool_ == Tool::Crop || tool_ == Tool::TextBox || tool_ == Tool::Link ||
+               tool_ == Tool::FormField) {
+      p.setPen(QPen(accent, 1.5, Qt::DashLine));
+      p.drawRect(QRectF(pressPos_, lastPos_).normalized());
     }
   }
   int cp = currentPage();
@@ -349,6 +460,7 @@ void PageView::commitMarkup() {
   }
   AnnotType t = tool_ == Tool::Highlight   ? AnnotType::Highlight
                 : tool_ == Tool::Underline ? AnnotType::Underline
+                : tool_ == Tool::Squiggly  ? AnnotType::Squiggly
                                            : AnnotType::StrikeOut;
   auto rects = doc_->textRects(selPage_, selStart_, selCount_);
   int page = selPage_;
@@ -375,6 +487,23 @@ void PageView::setSearchHits(const std::vector<SearchHit>& hits, int current) {
   viewport()->update();
 }
 
+int TextSearch::step(Document& doc, const QString& q, bool forward, int fromPage) {
+  if (q != query) {
+    query = q;
+    hits = doc.search(q.toStdString());
+    index = -1;
+    for (int i = 0; i < int(hits.size()); ++i)
+      if (hits[i].page >= fromPage) {
+        index = i;
+        break;
+      }
+    if (index < 0 && !hits.empty()) index = 0;
+  } else if (!hits.empty()) {
+    index = (index + (forward ? 1 : -1) + int(hits.size())) % int(hits.size());
+  }
+  return hits.empty() ? -1 : index;
+}
+
 void PageView::clearSearch() {
   hits_.clear();
   currentHit_ = -1;
@@ -388,6 +517,168 @@ void PageView::deleteSelectedAnnotation() {
   doc_->removeAnnotation(page, selAnnotIndex_);
   selAnnotPage_ = selAnnotIndex_ = -1;
   endEdit(page);
+}
+
+bool PageView::fontFor(const QString& text, const QString& title, std::string* font) {
+  font->clear();
+  if (isLatin(text)) return true;
+  if (cjkFont_.isEmpty()) {
+    QMessageBox::warning(this, title,
+                         tr("No TrueType CJK font was found on this system. Choose one in "
+                            "Tools > Text Font."));
+    return false;
+  }
+  *font = cjkFont_.toStdString();
+  return true;
+}
+
+RectF PageView::dragRect(int page, const QPoint& a, const QPoint& b) {
+  PointF pa = toPage(page, a), pb = toPage(page, b);
+  return RectF{pa.x, pa.y, pb.x, pb.y}.normalized();
+}
+
+bool PageView::addTextBox(int page, const RectF& r, const QString& text, float fontSize) {
+  std::string font, err;
+  if (text.isEmpty() || !fontFor(text, tr("Text Box"), &font)) return false;
+  beginEdit();
+  bool ok = doc_->addTextBox(page, r, text.toStdString(), fontSize, color(), font, true, &err);
+  endEdit(page);
+  if (!ok) QMessageBox::warning(this, tr("Text Box"), QString::fromStdString(err));
+  return ok;
+}
+
+bool PageView::addStamp(int page, PointF center, const QString& text) {
+  std::string font, err;
+  if (text.isEmpty() || !fontFor(text, tr("Stamp"), &font)) return false;
+  beginEdit();
+  bool ok = doc_->addStamp(page, center, text.toStdString(), color(), font, 22, &err);
+  endEdit(page);
+  if (!ok) QMessageBox::warning(this, tr("Stamp"), QString::fromStdString(err));
+  return ok;
+}
+
+bool PageView::addLink(int page, const RectF& r, const QString& url) {
+  if (url.trimmed().isEmpty()) return false;
+  beginEdit();
+  bool ok = doc_->addLink(page, r, url.trimmed().toStdString());
+  endEdit(page);
+  return ok;
+}
+
+bool PageView::cropPages(int page, const RectF& r, bool allPages) {
+  if (!doc_ || page < 0) return false;
+  beginEdit();
+  bool ok = true;
+  for (int i = allPages ? 0 : page; i <= (allPages ? doc_->pageCount() - 1 : page); ++i)
+    ok &= doc_->setCropBox(i, r);
+  endEdit(-1);  // page sizes change
+  return ok;
+}
+
+void PageView::addRedactMark(int page, const RectF& r) {
+  redactMarks_[page].push_back(r.normalized());
+  viewport()->update();
+}
+
+void PageView::addRedactMarks(const std::vector<SearchHit>& hits) {
+  for (const auto& h : hits)
+    for (const auto& r : h.rects) redactMarks_[h.page].push_back(r.normalized());
+  viewport()->update();
+}
+
+void PageView::removeRedactMarks(const std::vector<SearchHit>& hits) {
+  for (const auto& h : hits) {
+    auto it = redactMarks_.find(h.page);
+    if (it == redactMarks_.end()) continue;
+    for (const auto& r : h.rects) {
+      const RectF n = r.normalized();
+      for (int i = int(it->size()) - 1; i >= 0; --i) {  // newest first: the search added it last
+        const RectF& m = (*it)[i];
+        if (m.left == n.left && m.top == n.top && m.right == n.right && m.bottom == n.bottom) {
+          it->remove(i);
+          break;
+        }
+      }
+    }
+    if (it->isEmpty()) redactMarks_.erase(it);
+  }
+  viewport()->update();
+}
+
+int PageView::redactionCount() const {
+  int n = 0;
+  for (const auto& v : redactMarks_) n += int(v.size());
+  return n;
+}
+
+void PageView::clearRedactions() {
+  redactMarks_.clear();
+  viewport()->update();
+}
+
+int PageView::applyRedactions() {
+  if (!doc_ || redactMarks_.isEmpty()) return 0;
+  beginEdit();
+  int total = 0;
+  for (auto it = redactMarks_.cbegin(); it != redactMarks_.cend(); ++it) {
+    int n = doc_->redact(it.key(), std::vector<RectF>(it.value().begin(), it.value().end()));
+    total = (n < 0 || total < 0) ? -1 : total + n;
+  }
+  redactMarks_.clear();
+  endEdit(-1);
+  return total;
+}
+
+void PageView::refreshSelectedObject() {
+  if (selObjPage_ < 0) return;
+  for (const auto& o : doc_->pageObjects(selObjPage_))
+    if (o.index == selObjIndex_) {
+      selObjBounds_ = o.bounds.normalized();
+      selObjIsText_ = o.type == PageObjectInfo::Text;
+      return;
+    }
+  selObjPage_ = selObjIndex_ = -1;  // gone
+}
+
+bool PageView::selectObjectAt(int page, PointF pt) {
+  selObjIndex_ = doc_ ? doc_->pageObjectAt(page, pt) : -1;
+  selObjPage_ = selObjIndex_ >= 0 ? page : -1;
+  refreshSelectedObject();
+  viewport()->update();
+  return selObjPage_ >= 0;
+}
+
+bool PageView::moveSelectedObject(float dx, float dy) {
+  if (selObjPage_ < 0) return false;
+  int page = selObjPage_;
+  beginEdit();
+  bool ok = doc_->movePageObject(page, selObjIndex_, dx, dy);
+  refreshSelectedObject();
+  endEdit(page);
+  return ok;
+}
+
+bool PageView::deleteSelectedObject() {
+  if (selObjPage_ < 0) return false;
+  int page = selObjPage_;
+  beginEdit();
+  bool ok = doc_->removePageObject(page, selObjIndex_);
+  selObjPage_ = selObjIndex_ = -1;
+  endEdit(page);
+  return ok;
+}
+
+bool PageView::setSelectedObjectText(const QString& text) {
+  if (selObjPage_ < 0 || !selObjIsText_ || text.isEmpty()) return false;
+  int page = selObjPage_;
+  std::string font, err;
+  if (!isLatin(text) && !cjkFont_.isEmpty()) font = cjkFont_.toStdString();
+  beginEdit();
+  bool ok = doc_->setTextObjectText(page, selObjIndex_, text.toStdString(), font, &err);
+  selObjPage_ = selObjIndex_ = -1;  // the object may have been re-created
+  endEdit(page);
+  if (!ok) QMessageBox::warning(this, tr("Edit Text"), QString::fromStdString(err));
+  return ok;
 }
 
 void PageView::mousePressEvent(QMouseEvent* e) {
@@ -441,7 +732,8 @@ void PageView::mousePressEvent(QMouseEvent* e) {
     }
     case Tool::Highlight:
     case Tool::Underline:
-    case Tool::StrikeOut: {
+    case Tool::StrikeOut:
+    case Tool::Squiggly: {
       clearSelection();
       selPage_ = pressPage_;
       selAnchor_ = doc_->charIndexAt(pressPage_, pt, 8.f / zoom_ + 2);
@@ -450,6 +742,13 @@ void PageView::mousePressEvent(QMouseEvent* e) {
     case Tool::Ink:
       inkPoints_ = {pt};
       inkViewport_ = {e->position()};
+      return;
+    case Tool::EditObject:
+      if (!selectObjectAt(pressPage_, pt)) emit statusMessage(tr("No object here"));
+      else
+        emit statusMessage(selObjIsText_
+                               ? tr("Drag to move, Delete to remove, double-click to edit text")
+                               : tr("Drag to move, Delete to remove"));
       return;
     default:
       return;
@@ -495,6 +794,7 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
     case Tool::Highlight:
     case Tool::Underline:
     case Tool::StrikeOut:
+    case Tool::Squiggly:
       if (selAnchor_ < 0) {
         int ci = doc_->charIndexAt(selPage_, toPage(selPage_, pos), 8.f / zoom_ + 2);
         if (ci >= 0) selAnchor_ = ci;
@@ -506,11 +806,21 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
       inkViewport_.push_back(e->position());
       viewport()->update();
       return;
-    case Tool::Rect:
-    case Tool::Ellipse:
+    case Tool::Measure: {
+      PointF a = toPage(pressPage_, pressPos_), b = toPage(pressPage_, pos);
+      lastMeasure_ = std::hypot(b.x - a.x, b.y - a.y);
       viewport()->update();
       return;
-    default:
+    }
+    case Tool::Hand:
+    case Tool::Note:
+    case Tool::Text:
+    case Tool::Stamp:
+    case Tool::Image:
+    case Tool::Eraser:
+      return;
+    default:  // rectangle and line drags
+      viewport()->update();
       return;
   }
 }
@@ -545,6 +855,7 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
     case Tool::Highlight:
     case Tool::Underline:
     case Tool::StrikeOut:
+    case Tool::Squiggly:
       commitMarkup();
       return;
     case Tool::Ink:
@@ -571,6 +882,74 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       endEdit(page);
       return;
     }
+    case Tool::Line:
+    case Tool::Arrow: {
+      viewport()->update();
+      if (click) return;
+      beginEdit();
+      doc_->addLine(page, toPage(page, pressPos_), toPage(page, pos), color(), strokeWidth_,
+                    tool_ == Tool::Arrow);
+      endEdit(page);
+      return;
+    }
+    case Tool::Measure: {
+      viewport()->update();
+      PointF a = toPage(page, pressPos_), b = toPage(page, pos);
+      lastMeasure_ = std::hypot(b.x - a.x, b.y - a.y);
+      if (!click) emit statusMessage(tr("Distance: %1").arg(measureLabel(lastMeasure_)));
+      return;
+    }
+    case Tool::Redact:
+      if (!click) addRedactMark(page, dragRect(page, pressPos_, pos));
+      emit statusMessage(tr("%n area(s) marked - choose Document > Apply Redactions to remove "
+                            "the content", nullptr, redactionCount()));
+      return;
+    case Tool::Crop:
+    case Tool::FormField: {
+      viewport()->update();
+      RectF r = dragRect(page, pressPos_, pos);
+      if (tool_ == Tool::FormField && click)  // a click gives a default-sized field
+        r = dragRect(page, pressPos_, pressPos_ + QPoint(int(150 * zoom_), int(22 * zoom_)));
+      if (!click || tool_ == Tool::FormField) emit rectDrawn(tool_, page, r);
+      return;
+    }
+    case Tool::TextBox: {
+      viewport()->update();
+      RectF r = dragRect(page, pressPos_,
+                         click ? pressPos_ + QPoint(int(200 * zoom_), int(60 * zoom_)) : pos);
+      bool ok = false;
+      QString text = QInputDialog::getMultiLineText(this, tr("Text Box"), tr("Text:"), {}, &ok);
+      if (ok) addTextBox(page, r, text);
+      return;
+    }
+    case Tool::Link: {
+      viewport()->update();
+      if (click) {
+        emit statusMessage(tr("Drag a rectangle over the area that should open the link"));
+        return;
+      }
+      bool ok = false;
+      QString url = QInputDialog::getText(this, tr("Add Link"), tr("Web address (URL):"),
+                                          QLineEdit::Normal, "https://", &ok);
+      if (ok) addLink(page, dragRect(page, pressPos_, pos), url);
+      return;
+    }
+    case Tool::Stamp: {
+      const QStringList words = {tr("APPROVED"), tr("DRAFT"), tr("CONFIDENTIAL"), tr("FINAL"),
+                                 tr("REVIEWED")};
+      bool ok = false;
+      QString text = QInputDialog::getItem(this, tr("Stamp"), tr("Stamp text:"), words, 0, true,
+                                           &ok);
+      if (ok) addStamp(page, toPage(page, pos), text.trimmed());
+      return;
+    }
+    case Tool::EditObject:
+      if (!click && selObjPage_ == page) {
+        PointF a = toPage(page, pressPos_), b = toPage(page, pos);
+        moveSelectedObject(b.x - a.x, b.y - a.y);
+      }
+      viewport()->update();
+      return;
     case Tool::Note: {
       bool ok = false;
       QString text = QInputDialog::getMultiLineText(this, tr("Add Note"), tr("Comment:"), {}, &ok);
@@ -590,15 +969,7 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       size = QInputDialog::getInt(this, tr("Add Text"), tr("Font size (pt):"), size, 4, 400, 1, &ok);
       if (!ok) return;
       std::string font;
-      if (!isLatin(text)) {
-        if (cjkFont_.isEmpty()) {
-          QMessageBox::warning(this, tr("Add Text"),
-                               tr("No TrueType CJK font was found on this system. Choose one in "
-                                  "Tools > Text Font."));
-          return;
-        }
-        font = cjkFont_.toStdString();
-      }
+      if (!fontFor(text, tr("Add Text"), &font)) return;
       // The click marks the top-left of the text; convert to a baseline.
       PointF base = toPage(page, QPointF(pressPos_) + QPointF(0, size * 0.8 * zoom_));
       std::string err;
@@ -655,6 +1026,16 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void PageView::mouseDoubleClickEvent(QMouseEvent* e) {
+  if (doc_ && tool_ == Tool::EditObject && selObjPage_ >= 0 && selObjIsText_) {
+    QString cur;
+    for (const auto& o : doc_->pageObjects(selObjPage_))
+      if (o.index == selObjIndex_) cur = QString::fromStdString(o.text);
+    bool ok = false;
+    QString text = QInputDialog::getText(this, tr("Edit Text"), tr("Text:"), QLineEdit::Normal,
+                                         cur, &ok);
+    if (ok && text != cur) setSelectedObjectText(text);
+    return;
+  }
   if (!doc_ || tool_ != Tool::Select) return;
   QPoint pos = e->position().toPoint();
   int page = pageAt(pos);
@@ -711,7 +1092,16 @@ void PageView::keyPressEvent(QKeyEvent* e) {
     emit modified(formPage_);
     return;
   }
+  if (e->key() == Qt::Key_Escape && (selObjPage_ >= 0 || hasSelectedAnnotation())) {
+    selObjPage_ = selObjIndex_ = selAnnotPage_ = selAnnotIndex_ = -1;
+    viewport()->update();
+    return;
+  }
   if (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) {
+    if (tool_ == Tool::EditObject && hasSelectedObject()) {
+      deleteSelectedObject();
+      return;
+    }
     if (hasSelectedAnnotation()) {
       deleteSelectedAnnotation();
       return;

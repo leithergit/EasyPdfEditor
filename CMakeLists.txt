@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.1.0 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.2.0 LANGUAGES C CXX)
+include(cmake/AppIcon.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,7 +52,8 @@ if(EASYPDF_WITH_QPDF)
 endif()
 
 # ---------------------------------------------------------------- core
-add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp)
+add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp
+  src/core/features.cpp src/core/structure.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 target_link_libraries(easypdf_core PUBLIC pdfium)
 if(EASYPDF_WITH_QPDF)
@@ -94,9 +96,20 @@ elseif(UNIX)
 endif()
 set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 
+# Size first (docs/DEV_RULES.md): UI glue and the CLI front end are not hot
+# paths, so build them for size; rendering, the page view and the core keep
+# the release optimisation level.
+if(NOT MSVC)
+  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
+    src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp
+    src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
+    PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+
 # ---------------------------------------------------------------- CLI
 add_executable(easypdf-cli src/cli/main.cpp)
 target_link_libraries(easypdf-cli PRIVATE easypdf_core)
+easypdf_add_cli_icon(easypdf-cli)
 if(WIN32)
   target_link_libraries(easypdf-cli PRIVATE shell32)
 endif()
@@ -107,10 +120,12 @@ if(EASYPDF_BUILD_GUI)
   qt_standard_project_setup()
   qt_add_executable(easypdf
     src/app/main.cpp
-    src/app/mainwindow.cpp src/app/mainwindow.h
+    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
-    src/app/icons.cpp src/app/icons.h)
+    src/app/icons.cpp src/app/icons.h
+    src/app/theme.cpp src/app/theme.h src/app/appicon.h)
+  easypdf_add_app_icon(easypdf)
   target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
   target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
   # Simplified Chinese UI, embedded as a resource (:/i18n/easypdf_zh_CN.qm).
@@ -175,10 +190,19 @@ if(EASYPDF_BUILD_TESTS)
   target_compile_definitions(core_tests PRIVATE
     EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>)
   add_test(NAME core_tests COMMAND core_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  # New features (autotag, outline, labels, sanitize, redact, ...), see tests/feature_tests.cpp.
+  add_executable(feature_tests tests/feature_tests.cpp)
+  target_link_libraries(feature_tests PRIVATE easypdf_core)
+  add_test(NAME feature_tests COMMAND feature_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME cli_tests COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.sh ${CMAKE_CURRENT_BINARY_DIR})
+  endif()
   if(EASYPDF_BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(gui_tests tests/gui_tests.cpp
-      src/app/pageview.cpp src/app/pageview.h src/app/icons.cpp src/app/icons.h)
+      src/app/pageview.cpp src/app/pageview.h src/app/sidebar.cpp src/app/sidebar.h
+      src/app/icons.cpp src/app/icons.h
+      src/app/theme.cpp src/app/theme.h)
     set_target_properties(gui_tests PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF)
     target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::Test)
     add_test(NAME gui_tests COMMAND gui_tests)
@@ -188,7 +212,7 @@ endif()
 
 # Windows has no RPATH: put pdfium.dll next to every executable in the build tree.
 if(WIN32)
-  foreach(t easypdf easypdf-cli core_tests gui_tests)
+  foreach(t easypdf easypdf-cli core_tests feature_tests gui_tests)
     if(TARGET ${t})
       add_custom_command(TARGET ${t} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${PDFIUM_DIR}/bin/pdfium.dll" $<TARGET_FILE_DIR:${t}>)

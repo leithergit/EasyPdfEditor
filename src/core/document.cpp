@@ -1,8 +1,10 @@
 // EasyPdf Editor - core library implementation.
 #include "easypdf/document.h"
 #include "fileio.h"
+#include "internal.h"
 
 #include <fpdf_annot.h>
+#include <fpdf_catalog.h>
 #include <fpdf_doc.h>
 #include <fpdf_edit.h>
 #include <fpdf_flatten.h>
@@ -123,8 +125,25 @@ std::string utf16ToUtf8(const std::u16string& s) {
   return utf16ToUtf8(reinterpret_cast<const unsigned short*>(s.data()), s.size());
 }
 
-static FPDF_WIDESTRING wide(const std::u16string& s) {
+FPDF_WIDESTRING wide(const std::u16string& s) {
   return reinterpret_cast<FPDF_WIDESTRING>(s.c_str());
+}
+
+bool isLatin1Text(const std::u16string& s) {
+  for (char16_t c : s)
+    if (c > 0xFF) return false;
+  return true;
+}
+
+std::u16string readUtf16(const std::function<unsigned long(unsigned short*, unsigned long)>& get) {
+  unsigned long bytes = get(nullptr, 0);
+  if (bytes <= 2) return {};
+  std::u16string buf(bytes / 2, u'\0');
+  unsigned long got = get(reinterpret_cast<unsigned short*>(&buf[0]), bytes);
+  if (got != bytes) return {};  // changed between the calls
+  size_t n = buf.find(u'\0');
+  if (n != std::u16string::npos) buf.resize(n);
+  return buf;
 }
 
 bool parsePageRange(const std::string& spec, int pageCount, std::vector<int>* out) {
@@ -224,7 +243,7 @@ static FPDF_ANNOTATION_SUBTYPE toSubtype(AnnotType t) {
   }
 }
 
-static bool readFile(const std::string& path, std::vector<uint8_t>* out) {
+bool readFile(const std::string& path, std::vector<uint8_t>* out) {
   return fileio::readAll(path, out);
 }
 
@@ -425,6 +444,18 @@ fpdf_textpage_t__* Document::textPage(int index) {
   return tp;
 }
 
+void Document::releasePage(int index) {
+  if (auto it = textPages_.find(index); it != textPages_.end()) {
+    FPDFText_ClosePage(it->second);
+    textPages_.erase(it);
+  }
+  if (auto it = pages_.find(index); it != pages_.end()) {
+    if (form_) FORM_OnBeforeClosePage(it->second, form_);
+    FPDF_ClosePage(it->second);
+    pages_.erase(it);
+  }
+}
+
 void Document::closePages() {
   for (auto& kv : textPages_) FPDFText_ClosePage(kv.second);
   textPages_.clear();
@@ -455,7 +486,10 @@ std::vector<uint8_t> Document::saveToMemory(bool incremental) {
   w.version = 1;
   w.WriteBlock = writeBlock;
   w.out = &out;
-  if (!FPDF_SaveAsCopy(doc_, &w, incremental ? FPDF_INCREMENTAL : FPDF_NO_INCREMENTAL)) out.clear();
+  // After a destructive edit an incremental update would keep the original objects (the
+  // redacted text, field values, notes) in the file: always rewrite it then.
+  const bool inc = incremental && !fullSaveOnly_;
+  if (!FPDF_SaveAsCopy(doc_, &w, inc ? FPDF_INCREMENTAL : FPDF_NO_INCREMENTAL)) out.clear();
   return out;
 }
 
@@ -495,11 +529,9 @@ int Document::pageRotation(int index) const {
 }
 
 std::string Document::metadata(const std::string& key) const {
-  unsigned long n = FPDF_GetMetaText(doc_, key.c_str(), nullptr, 0);
-  if (n <= 2) return {};
-  std::vector<unsigned short> buf(n / 2 + 1, 0);
-  FPDF_GetMetaText(doc_, key.c_str(), buf.data(), n);
-  return utf16ToUtf8(buf.data(), buf.size());
+  return readUtf8([&](unsigned short* b, unsigned long n) {
+    return FPDF_GetMetaText(doc_, key.c_str(), b, n);
+  });
 }
 
 static void walkOutline(FPDF_DOCUMENT doc, FPDF_BOOKMARK parent, std::vector<OutlineItem>* out,
@@ -509,18 +541,20 @@ static void walkOutline(FPDF_DOCUMENT doc, FPDF_BOOKMARK parent, std::vector<Out
        bm = FPDFBookmark_GetNextSibling(doc, bm)) {
     if (!seen->insert(bm).second) break;  // cycle guard
     OutlineItem item;
-    unsigned long n = FPDFBookmark_GetTitle(bm, nullptr, 0);
-    if (n > 2) {
-      std::vector<unsigned short> buf(n / 2 + 1, 0);
-      FPDFBookmark_GetTitle(bm, buf.data(), n);
-      item.title = utf16ToUtf8(buf.data(), buf.size());
-    }
+    item.title = readUtf8([&](unsigned short* b, unsigned long n) {
+      return FPDFBookmark_GetTitle(bm, b, n);
+    });
     FPDF_DEST dest = FPDFBookmark_GetDest(doc, bm);
     if (!dest) {
       FPDF_ACTION act = FPDFBookmark_GetAction(bm);
       if (act && FPDFAction_GetType(act) == PDFACTION_GOTO) dest = FPDFAction_GetDest(doc, act);
     }
-    if (dest) item.page = FPDFDest_GetDestPageIndex(doc, dest);
+    if (dest) {
+      item.page = FPDFDest_GetDestPageIndex(doc, dest);
+      FPDF_BOOL hasX = 0, hasY = 0, hasZ = 0;
+      FS_FLOAT x = 0, y = 0, z = 0;
+      if (FPDFDest_GetLocationInPage(dest, &hasX, &hasY, &hasZ, &x, &y, &z) && hasY) item.top = y;
+    }
     walkOutline(doc, bm, &item.children, depth + 1, seen);
     out->push_back(std::move(item));
   }
@@ -538,6 +572,8 @@ int Document::fileVersion() const {
   FPDF_GetFileVersion(doc_, &v);
   return v;
 }
+
+bool Document::isTagged() const { return doc_ && FPDFCatalog_IsTagged(doc_); }
 
 bool Document::hasForm() const {
   int t = FPDF_GetFormType(doc_);
@@ -766,12 +802,10 @@ std::vector<AnnotInfo> Document::annotations(int index) {
     if (FPDFAnnot_GetColor(a, FPDFANNOT_COLORTYPE_Color, &R, &G, &B, &A))
       info.color = {static_cast<uint8_t>(R), static_cast<uint8_t>(G), static_cast<uint8_t>(B),
                     static_cast<uint8_t>(A)};
-    auto getStr = [&](const char* key) -> std::string {
-      unsigned long len = FPDFAnnot_GetStringValue(a, key, nullptr, 0);
-      if (len <= 2) return {};
-      std::vector<unsigned short> buf(len / 2 + 1, 0);
-      FPDFAnnot_GetStringValue(a, key, buf.data(), len);
-      return utf16ToUtf8(buf.data(), buf.size());
+    auto getStr = [&](const char* key) {
+      return readUtf8([&](unsigned short* b, unsigned long n) {
+        return FPDFAnnot_GetStringValue(a, key, b, n);
+      });
     };
     info.contents = getStr("Contents");
     info.author = getStr("T");
@@ -933,12 +967,6 @@ int Document::pageObjectCount(int index) {
   return p ? FPDFPage_CountObjects(p) : 0;
 }
 
-static bool isAsciiLatin(const std::u16string& s) {
-  for (char16_t c : s)
-    if (c > 0xFF) return false;
-  return true;
-}
-
 // Reduce a TrueType font (or the first face of a .ttc collection) to the glyphs
 // needed for `text`. Without this a single CJK label would embed a 5-20 MB font.
 static bool prepareFont(std::vector<uint8_t>* data, const std::u16string& text,
@@ -1001,12 +1029,12 @@ static bool prepareFont(std::vector<uint8_t>* data, const std::u16string& text,
 }
 
 // Creates a text object; returns nullptr on failure.
-static FPDF_PAGEOBJECT makeText(FPDF_DOCUMENT doc, const std::string& utf8, float size, Color c,
+FPDF_PAGEOBJECT makeText(FPDF_DOCUMENT doc, const std::string& utf8, float size, Color c,
                                 const std::string& fontFile, std::string* error) {
   std::u16string w = utf8ToUtf16(utf8);
   FPDF_FONT font = nullptr;
   if (fontFile.empty()) {
-    if (!isAsciiLatin(w)) {
+    if (!isLatin1Text(w)) {
       if (error) *error = "text contains non-Latin characters; please choose a font file (.ttf/.otf)";
       return nullptr;
     }
@@ -1176,37 +1204,12 @@ bool Document::addWatermark(const std::string& text, float fontSize, Color c, fl
 }
 
 bool Document::addPageNumbers(const std::string& pattern, float fontSize, int position, Color c) {
-  const int n = pageCount();
-  for (int i = 0; i < n; ++i) {
-    std::string label = pattern;
-    auto replaceAll = [&](const std::string& from, const std::string& to) {
-      for (size_t pos = 0; (pos = label.find(from, pos)) != std::string::npos; pos += to.size())
-        label.replace(pos, from.size(), to);
-    };
-    replaceAll("{n}", std::to_string(i + 1));
-    replaceAll("{N}", std::to_string(n));
-    FPDF_PAGE p = page(i);
-    FPDF_PAGEOBJECT obj = makeText(doc_, label, fontSize, c, {}, nullptr);
-    if (!p || !obj) return false;
-    float l, b, r, t;
-    FPDFPageObj_GetBounds(obj, &l, &b, &r, &t);
-    float w = r - l;
-    SizeF s = pageSize(i);
-    const float margin = 24.f;
-    float X = 0, Y = 0;  // displayed frame, text baseline-left
-    switch (position) {
-      case 1: X = s.width - margin - w; Y = margin; break;
-      case 2: X = s.width - margin - w; Y = s.height - margin - fontSize; break;
-      default: X = (s.width - w) / 2; Y = margin; break;
-    }
-    PointF at = displayToRaw(*this, i, X, Y);
-    double rad = 90.0 * pageRotation(i) * M_PI / 180.0;
-    double cs = std::cos(rad), sn = std::sin(rad);
-    FPDFPageObj_Transform(obj, cs, sn, -sn, cs, at.x, at.y);
-    FPDFPage_InsertObject(p, obj);
-    if (!commitPage(i)) return false;
-  }
-  return true;
+  HeaderFooterOptions o;
+  (position == 2 ? o.headerRight : position == 1 ? o.footerRight : o.footerCenter) = pattern;
+  o.fontSize = fontSize;
+  o.color = c;
+  o.margin = 24.f;
+  return addHeaderFooter(o);
 }
 
 bool Document::appendImagePage(const std::string& imagePath, bool fitA4, std::string* error) {
@@ -1252,18 +1255,12 @@ std::vector<FormFieldInfo> Document::formFields() {
       if (FPDFAnnot_GetSubtype(a) == FPDF_ANNOT_WIDGET) {
         FormFieldInfo f;
         f.page = i;
-        unsigned long len = FPDFAnnot_GetFormFieldName(form_, a, nullptr, 0);
-        if (len > 2) {
-          std::vector<unsigned short> buf(len / 2 + 1, 0);
-          FPDFAnnot_GetFormFieldName(form_, a, buf.data(), len);
-          f.name = utf16ToUtf8(buf.data(), buf.size());
-        }
-        len = FPDFAnnot_GetFormFieldValue(form_, a, nullptr, 0);
-        if (len > 2) {
-          std::vector<unsigned short> buf(len / 2 + 1, 0);
-          FPDFAnnot_GetFormFieldValue(form_, a, buf.data(), len);
-          f.value = utf16ToUtf8(buf.data(), buf.size());
-        }
+        f.name = readUtf8([&](unsigned short* b, unsigned long n) {
+          return FPDFAnnot_GetFormFieldName(form_, a, b, n);
+        });
+        f.value = readUtf8([&](unsigned short* b, unsigned long n) {
+          return FPDFAnnot_GetFormFieldValue(form_, a, b, n);
+        });
         f.type = FPDFAnnot_GetFormFieldType(form_, a);
         if (f.type == FPDF_FORMFIELD_CHECKBOX || f.type == FPDF_FORMFIELD_RADIOBUTTON)
           f.value = FPDFAnnot_IsChecked(form_, a) ? "on" : "off";
@@ -1287,10 +1284,9 @@ bool Document::setFormFieldValue(const std::string& name, const std::string& val
       FPDF_ANNOTATION a = FPDFPage_GetAnnot(p, k);
       if (!a) continue;
       if (FPDFAnnot_GetSubtype(a) == FPDF_ANNOT_WIDGET) {
-        unsigned long len = FPDFAnnot_GetFormFieldName(form_, a, nullptr, 0);
-        std::vector<unsigned short> buf(len / 2 + 1, 0);
-        if (len > 2) FPDFAnnot_GetFormFieldName(form_, a, buf.data(), len);
-        if (utf16ToUtf8(buf.data(), buf.size()) == name) {
+        if (readUtf8([&](unsigned short* b, unsigned long n) {
+              return FPDFAnnot_GetFormFieldName(form_, a, b, n);
+            }) == name) {
           int type = FPDFAnnot_GetFormFieldType(form_, a);
           FS_RECTF r;
           FPDFAnnot_GetRect(a, &r);
@@ -1299,10 +1295,9 @@ bool Document::setFormFieldValue(const std::string& name, const std::string& val
             if (type == FPDF_FORMFIELD_COMBOBOX) {
               int cnt = FPDFAnnot_GetOptionCount(form_, a);
               for (int o = 0; o < cnt; ++o) {
-                unsigned long ol = FPDFAnnot_GetOptionLabel(form_, a, o, nullptr, 0);
-                std::vector<unsigned short> ob(ol / 2 + 1, 0);
-                FPDFAnnot_GetOptionLabel(form_, a, o, ob.data(), ol);
-                if (utf16ToUtf8(ob.data(), ob.size()) == value) {
+                if (readUtf8([&](unsigned short* b, unsigned long n) {
+                      return FPDFAnnot_GetOptionLabel(form_, a, o, b, n);
+                    }) == value) {
                   FORM_SetFocusedAnnot(form_, a);
                   done = FORM_SetIndexSelected(form_, p, o, true);
                   break;

@@ -6,7 +6,9 @@
 #include <QTimer>
 
 #include "easypdf/document.h"
+#include "appicon.h"
 #include "icons.h"
+#include "theme.h"
 #include "mainwindow.h"
 
 int main(int argc, char** argv) {
@@ -14,7 +16,12 @@ int main(int argc, char** argv) {
   QApplication::setApplicationName("EasyPdf Editor");
   QApplication::setOrganizationName("EasyPdf");
   QApplication::setApplicationVersion(EASYPDF_VERSION);
-  QApplication::setWindowIcon(makeIcon("app"));
+  QGuiApplication::setDesktopFileName("easypdf-editor");
+  theme::apply(app, theme::systemPrefersDark());  // Apple-style light/dark theme
+  {
+    const QIcon ic = easypdfAppIcon();
+    QApplication::setWindowIcon(ic.isNull() ? makeIcon("app") : ic);
+  }
 
   // UI language: --lang zh_CN / en, else EASYPDF_LANG, else the system locale.
   QString lang = qEnvironmentVariable("EASYPDF_LANG");

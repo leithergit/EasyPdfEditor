@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "easypdf/document.h"
+#include "easypdf/structure.h"
 #include "pageview.h"
 #include "sidebar.h"
 
@@ -26,8 +27,17 @@ class MainWindow : public QMainWindow {
 
  private:
   void buildUi();
-  QAction* addToolAction(QMenu* menu, QToolBar* bar, const QString& icon, const QString& text,
-                         PageView::Tool tool, const QKeySequence& key, const QColor& defColor);
+  QAction* toolAction(QMenu* menu, const QString& icon, const QString& text, PageView::Tool tool,
+                      const QKeySequence& key = {}, const QColor& defColor = {});
+  // Toolbar button that shows the last used action of a group and lists the rest in a menu.
+  void addGroupButton(QToolBar* bar, const QList<QAction*>& actions);
+  void setAnnotColor(const QColor& c);
+  void updatePageIndicator(int page);
+  // Run a bytes -> bytes structure transform (qpdf) on the document, with undo and an error
+  // message. Returns false (and leaves the document alone) on failure.
+  bool runTransform(const QString& title, const easypdf::Transform& fn);
+  // Ask for another PDF (with password prompt); nullptr when cancelled or unreadable.
+  std::unique_ptr<easypdf::Document> openOther(const QString& title);
   void setDocument(std::unique_ptr<easypdf::Document> doc, const QString& path,
                    bool keepPosition = false);
   void snapshot();
@@ -59,6 +69,23 @@ class MainWindow : public QMainWindow {
   void watermark();
   void pageNumbers();
   void flatten();
+  void reversePages();
+  void headerFooter();
+  void background();
+  void autotagDoc();
+  void autoBookmarks();
+  void writeBookmarks();
+  void pageLabels();
+  void sanitizeDoc();
+  bool applyRedactions();  // false when cancelled (the marks are still pending)
+  void searchRedact();
+  void compareDoc();
+  void exportXfdf();
+  void importXfdf();
+  void resetForm();
+  void chooseFormField();
+  void rectDrawn(PageView::Tool tool, int page, easypdf::RectF r);
+  void setNightMode(bool on);
   void chooseColor();
   void chooseFont();
   void find(bool forward);
@@ -80,10 +107,12 @@ class MainWindow : public QMainWindow {
   QActionGroup* toolGroup_;
   QAction* undoAct_;
   QAction* redoAct_;
+  QAction* selectAct_;
+  QAction* imageAct_;
+  QAction* nightAct_;
   QList<QAction*> docActions_;
 
-  std::vector<easypdf::SearchHit> hits_;
-  int hitIndex_ = -1;
-  QString lastQuery_;
+  TextSearch search_;
   QString cjkFont_;
+  easypdf::FieldSpec::Kind fieldKind_ = easypdf::FieldSpec::Kind::Text;
 };
