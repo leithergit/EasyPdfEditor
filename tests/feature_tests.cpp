@@ -1418,6 +1418,8 @@ TEST(ocr_text_layer) {
       CHECK(std::fabs(r.left - 72) < 8 && r.bottom > 752 && r.bottom < 768 && r.width() > r.height());
     }
   }
+}
+
 TEST(xfa_data_path_and_datasets) {
   using V = std::vector<std::string>;
   CHECK(xfaDataPath("form1[0].#subform[0].Name[0]") == (V{"form1#0", "Name#0"}));

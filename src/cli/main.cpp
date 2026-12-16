@@ -1227,6 +1227,8 @@ static int run(int argc, char** argv) {
     if (!save(*nd, outPath, a)) return 1;
     std::cout << "recognised " << r.recognised << " page(s), " << r.words << " word(s); skipped "
               << r.skipped << " page(s) that already have text\n";
+    return 0;
+  }
   // ---- conversion (office plugin) and XFA forms ------------------------------------------
   if (cmd == "formats") {
     std::string err, f = conversionFormats(&err);

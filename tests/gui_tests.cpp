@@ -799,6 +799,8 @@ TEST(gui_tabs_memory_five_docs) {
               before, rssKb());
   CHECK(shown > 4 || shown == 0);  // the current tab keeps its cache (0: nothing painted, Wine)
   CHECK(hidden <= 2 * 4);           // the others about a screenful each
+}
+
 TEST(gui_xfa_notice) {
   auto plain = makeTextDoc(1);
   CHECK(xfaNotice(*plain).isEmpty());
