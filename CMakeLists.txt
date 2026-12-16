@@ -102,7 +102,7 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # the release optimisation level.
 if(NOT MSVC)
   set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
-    src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp
+    src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/instance.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
@@ -124,6 +124,7 @@ if(EASYPDF_BUILD_GUI)
     src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
+    src/app/instance.cpp src/app/instance.h
     src/app/icons.cpp src/app/icons.h
     src/app/theme.cpp src/app/theme.h src/app/appicon.h)
   easypdf_add_app_icon(easypdf)
@@ -202,10 +203,12 @@ if(EASYPDF_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(gui_tests tests/gui_tests.cpp
       src/app/pageview.cpp src/app/pageview.h src/app/sidebar.cpp src/app/sidebar.h
+      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
+      src/app/instance.cpp src/app/instance.h
       src/app/icons.cpp src/app/icons.h
       src/app/theme.cpp src/app/theme.h)
     set_target_properties(gui_tests PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF)
-    target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::Test)
+    target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport Qt6::Test)
     add_test(NAME gui_tests COMMAND gui_tests)
     set_tests_properties(gui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()

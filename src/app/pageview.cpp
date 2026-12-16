@@ -415,6 +415,14 @@ void PageView::resizeEvent(QResizeEvent* e) {
   relayout();
 }
 
+void PageView::hideEvent(QHideEvent* e) {
+  QAbstractScrollArea::hideEvent(e);
+  // A tab sent to the background: drop all but the visible pages (shown at once on return).
+  const QRect vis = viewport()->rect();
+  for (int i = int(cacheOrder_.size()) - 1; i >= 0; --i)
+    if (!pageRectInViewport(cacheOrder_[i]).intersects(vis)) cache_.remove(cacheOrder_.takeAt(i));
+}
+
 void PageView::scrollContentsBy(int, int) { viewport()->update(); }
 
 Color PageView::color() const {

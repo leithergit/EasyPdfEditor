@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QTranslator>
@@ -9,6 +10,7 @@
 #include "appicon.h"
 #include "icons.h"
 #include "theme.h"
+#include "instance.h"
 #include "mainwindow.h"
 
 int main(int argc, char** argv) {
@@ -38,19 +40,28 @@ int main(int argc, char** argv) {
   parser.setApplicationDescription("EasyPdf Editor - a small, fast PDF editor");
   parser.addHelpOption();
   parser.addVersionOption();
-  parser.addPositionalArgument("file", "PDF file to open");
+  parser.addPositionalArgument("files", "PDF files to open (one tab each)", "[files...]");
   QCommandLineOption shot("screenshot", "Open the file, save a window screenshot to <png> and quit (testing aid).", "png");
   parser.addOption(shot);
   parser.addOption(QCommandLineOption("lang", "UI language, e.g. zh_CN or en.", "code"));
   parser.process(app);
+  QStringList files;
+  for (const QString& f : parser.positionalArguments()) files << QFileInfo(f).absoluteFilePath();
+  // A PDF opened from Explorer / the file manager while a window runs: open it there as a tab.
+  if (!parser.isSet(shot) && instance::forwardOrListen(files)) return 0;
 
   easypdf::initLibrary();
   int rc;
   {
     MainWindow w;
     w.show();
-    const QStringList files = parser.positionalArguments();
-    if (!files.isEmpty()) w.openFile(files.first());
+    w.openFiles(files);
+    instance::setReceiver([&w](const QStringList& more) {
+      if (w.isMinimized()) w.showNormal();
+      w.raise();
+      w.activateWindow();
+      w.openFiles(more);
+    });
     if (parser.isSet(shot)) {
       const QString out = parser.value(shot);
       QTimer::singleShot(1500, &w, [&w, out] {

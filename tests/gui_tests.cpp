@@ -1,17 +1,28 @@
 // Drives the real PageView widget with synthetic mouse and keyboard input and
 // checks what lands in the PDF. Runs headless (QT_QPA_PLATFORM=offscreen).
+#include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QInputDialog>
+#include <QMessageBox>
 #include <QPointer>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTabBar>
+#include <atomic>
 #include <memory>
+#include <thread>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
 
 #include "../src/app/dialogs.h"
+#include "../src/app/instance.h"
+#include "../src/app/mainwindow.h"
 #include "../src/app/pageview.h"
 #include "../src/app/sidebar.h"
 #include "easypdf/structure.h"
@@ -74,6 +85,48 @@ void answerDialogs(QStringList answers) {
     if (answers.isEmpty()) t->deleteLater();
   });
   t->start(20);
+}
+
+// Presses `button` on the next message boxes, one press per box; *count says how many were
+// answered. Stops after `times` boxes.
+void answerMessageBoxes(QMessageBox::StandardButton button, int times = 1,
+                        std::shared_ptr<int> count = std::make_shared<int>(0)) {
+  auto* t = new QTimer;
+  auto last = std::make_shared<QPointer<QMessageBox>>();
+  QObject::connect(t, &QTimer::timeout, [t, button, times, count, last] {
+    QMessageBox* box = nullptr;
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* b = qobject_cast<QMessageBox*>(w); b && b->isVisible()) box = b;
+    if (!box || box == last->data() || !box->button(button)) return;
+    *last = box;
+    ++*count;
+    if (*count >= times) {  // stop now: deleteLater waits for the outer event loop
+      t->stop();
+      t->deleteLater();
+    }
+    box->button(button)->click();
+  });
+  t->start(20);
+}
+
+// Real files for the window to open: "<dir>/<name>.pdf" with `pages` text pages each.
+QString writeDoc(const QDir& dir, const QString& name, int pages = 2) {
+  const QString path = dir.filePath(name + ".pdf");
+  auto d = makeTextDoc(pages);
+  d->save(path.toStdString(), false);
+  return path;
+}
+
+QAction* findAction(QWidget& w, const QString& text) {
+  for (QAction* a : w.findChildren<QAction*>())
+    if (a->text() == text) return a;
+  return nullptr;
+}
+
+QString tabsDir() {
+  QDir d(QDir::temp().filePath("easypdf_gui_tabs"));
+  d.mkpath(".");
+  return d.path();
 }
 
 }  // namespace
@@ -512,8 +565,246 @@ TEST(gui_sidebar_tags_panel) {
   sb.setDocument(nullptr);
 }
 
+// ---------------------------------------------------------------- tabs (MainWindow)
+// Three documents, one tab each; switching shows each one's own view, sidebar and title.
+TEST(gui_tabs_open_three_and_switch) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "tab_a", 1), b = writeDoc(dir, "tab_b", 2), c = writeDoc(dir, "tab_c", 3);
+  MainWindow w;
+  w.resize(1000, 800);
+  w.show();
+  CHECK(w.tabCount() == 0 && !w.currentDoc() && w.windowTitle() == "EasyPdf Editor");
+  auto* bar = w.findChild<QTabBar*>("docTabs");
+  CHECK(bar && !bar->isVisible());  // no tab bar without documents
+  w.openFiles({a});
+  CHECK(w.tabCount() == 1 && bar && !bar->isVisible());  // nor with one
+  w.openFiles({b, c});
+  QTest::qWait(50);
+  CHECK(w.tabCount() == 3 && w.currentIndex() == 2 && bar && bar->isVisible());
+  CHECK(w.currentDoc() && w.currentDoc()->pageCount() == 3);
+  CHECK(w.windowTitle().startsWith("tab_c.pdf"));
+  CHECK(bar && bar->tabText(0) == "tab_a.pdf" && bar->tabToolTip(1) == QDir::toNativeSeparators(b));
+  w.setCurrentIndex(0);
+  QTest::qWait(50);
+  CHECK(w.currentTab() == w.tabAt(0) && w.currentDoc()->pageCount() == 1);
+  CHECK(w.tabAt(0)->view->isVisible() && !w.tabAt(2)->view->isVisible());
+  CHECK(w.windowTitle().startsWith("tab_a.pdf"));
+  // Each tab keeps its own view; a hidden one keeps only the pages it showed.
+  CHECK(w.tabAt(0)->view != w.tabAt(1)->view && w.tabAt(1)->view != w.tabAt(2)->view);
+  CHECK(w.tabAt(2)->view->cachedPages() <= 2);
+  // Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDown / Ctrl+PgUp. Shortcuts need an active window;
+  // where the platform gives none (offscreen under Wine) the action with that shortcut runs.
+  w.activateWindow();
+  const bool active = QTest::qWaitForWindowActive(&w, 500);
+  auto press = [&](Qt::Key key, Qt::KeyboardModifiers mods) {
+    if (active) {
+      QTest::keyClick(&w, key, mods);
+      return;
+    }
+    const QKeySequence seq(QKeyCombination(mods, key));
+    for (QAction* a : w.findChildren<QAction*>())
+      if (a->isEnabled() && a->shortcuts().contains(seq)) return a->trigger();
+  };
+  press(Qt::Key_Tab, Qt::ControlModifier);
+  CHECK(w.currentIndex() == 1);
+  press(Qt::Key_PageDown, Qt::ControlModifier);
+  CHECK(w.currentIndex() == 2);
+  press(Qt::Key_PageDown, Qt::ControlModifier);  // wraps around
+  CHECK(w.currentIndex() == 0);
+  press(Qt::Key_Backtab, Qt::ControlModifier | Qt::ShiftModifier);
+  CHECK(w.currentIndex() == 2);
+  press(Qt::Key_PageUp, Qt::ControlModifier);
+  CHECK(w.currentIndex() == 1 && w.currentDoc()->pageCount() == 2);
+  // Tabs can be reordered; the mapping follows.
+  if (bar) bar->moveTab(0, 2);
+  CHECK(w.tabAt(2)->path == a && w.currentTab()->path == b);
+  // A middle click closes a tab (unmodified: no question).
+  if (bar) QTest::mouseClick(bar, Qt::MiddleButton, {}, bar->tabRect(2).center());
+  CHECK(w.tabCount() == 2 && w.currentTab()->path == b);
+}
+
+// Opening a file that is already open shows its tab instead of a second copy.
+TEST(gui_tabs_reopen_switches_to_tab) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "re_a"), b = writeDoc(dir, "re_b");
+  MainWindow w;
+  w.show();
+  w.openFiles({a, b});
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 1);
+  CHECK(w.openFile(dir.path() + "/./re_a.pdf"));  // another spelling of the same file
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 0);
+  w.openFiles({b, a, b});
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 1);
+}
+
+// An edit in one tab: its own undo history and modified mark; the other tab is untouched.
+TEST(gui_tabs_undo_isolation_and_action_state) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "un_a"), b = writeDoc(dir, "un_b");
+  MainWindow w;
+  w.show();
+  QAction* undo = findAction(w, "&Undo");
+  QAction* save = findAction(w, "&Save");
+  QAction* next = findAction(w, "Show &Next Tab");
+  CHECK(undo && save && next);
+  if (!undo || !save || !next) return;
+  CHECK(!save->isEnabled() && !undo->isEnabled() && !next->isEnabled());  // empty window
+  w.openFiles({a});
+  CHECK(save->isEnabled() && !undo->isEnabled() && !next->isEnabled());
+  w.openFiles({b});
+  CHECK(next->isEnabled());
+  w.setCurrentIndex(0);
+  DocumentTab* ta = w.tabAt(0);
+  DocumentTab* tb = w.tabAt(1);
+  CHECK(ta->view->addStamp(0, {300, 400}, "APPROVED"));
+  CHECK(ta->dirty && ta->history.canUndo() && ta->doc->annotations(0).size() == 1);
+  CHECK(!tb->dirty && !tb->history.canUndo());
+  CHECK(undo->isEnabled());
+  auto* bar = w.findChild<QTabBar*>("docTabs");
+  CHECK(bar && bar->tabText(0).startsWith(QString::fromUtf8("\u2022 ")) && bar->tabText(1) == "un_b.pdf");
+  CHECK(w.windowTitle().startsWith("un_a.pdf *"));
+  w.setCurrentIndex(1);
+  CHECK(!undo->isEnabled() && w.windowTitle() == "un_b.pdf - EasyPdf Editor");
+  undo->trigger();  // disabled: nothing happens
+  CHECK(ta->doc->annotations(0).size() == 1 && tb->doc->annotations(0).empty());
+  // Edit b too, then undo in a: only a's stamp goes.
+  CHECK(tb->view->addStamp(0, {200, 300}, "DRAFT"));
+  w.setCurrentIndex(0);
+  CHECK(undo->isEnabled());
+  undo->trigger();
+  CHECK(w.currentDoc()->annotations(0).empty() && !w.currentTab()->history.canUndo());
+  CHECK(tb->doc->annotations(0).size() == 1 && tb->history.canUndo());
+  // Closing the last tab leaves the empty window with every document action off.
+  w.setCurrentIndex(1);
+  answerMessageBoxes(QMessageBox::Discard, 2);
+  CHECK(w.closeTab(1) && w.closeTab(0));
+  CHECK(w.tabCount() == 0 && !w.currentDoc() && !save->isEnabled() && !undo->isEnabled());
+  CHECK(w.windowTitle() == "EasyPdf Editor");
+  w.openFiles({b});  // the window still works afterwards
+  CHECK(w.tabCount() == 1 && w.currentDoc() && w.currentDoc()->annotations(0).empty());
+}
+
+// Closing a modified tab asks first: Cancel keeps it, Don't Save drops the edit, Save writes it.
+TEST(gui_tabs_close_modified_asks) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "cl_a"), b = writeDoc(dir, "cl_b");
+  MainWindow w;
+  w.show();
+  w.openFiles({a, b});
+  CHECK(w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED"));
+  CHECK(w.tabAt(1)->view->addStamp(0, {300, 400}, "DRAFT"));
+  auto asked = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Cancel, 1, asked);
+  CHECK(!w.closeTab(0));
+  CHECK(*asked == 1 && w.tabCount() == 2 && w.currentIndex() == 0);  // shown while asking
+  answerMessageBoxes(QMessageBox::Discard);
+  CHECK(w.closeTab(0));
+  CHECK(w.tabCount() == 1 && w.currentTab()->path == b);
+  answerMessageBoxes(QMessageBox::Save);
+  CHECK(w.closeTab(0));
+  CHECK(w.tabCount() == 0);
+  auto da = Document::open(a.toStdString()), db = Document::open(b.toStdString());
+  CHECK(da && da->annotations(0).empty());       // not saved
+  CHECK(db && db->annotations(0).size() == 1);   // saved
+}
+
+// Closing the window asks once for all modified documents.
+TEST(gui_tabs_close_window_asks_once) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "cw_a"), b = writeDoc(dir, "cw_b"), c = writeDoc(dir, "cw_c");
+  auto w = std::make_unique<MainWindow>();
+  w->show();
+  w->openFiles({a, b, c});
+  CHECK(w->tabAt(0)->view->addStamp(0, {300, 400}, "ONE"));
+  CHECK(w->tabAt(2)->view->addStamp(0, {300, 400}, "TWO"));
+  auto asked = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Cancel, 1, asked);
+  QCloseEvent cancelled;
+  QApplication::sendEvent(w.get(), &cancelled);
+  CHECK(!cancelled.isAccepted() && *asked == 1);
+  QTest::qWait(100);  // a second question would be answered (and counted) here
+  CHECK(*asked == 1 && w->tabCount() == 3);
+  answerMessageBoxes(QMessageBox::Save, 1, asked);
+  QCloseEvent saved;
+  QApplication::sendEvent(w.get(), &saved);
+  CHECK(saved.isAccepted() && *asked == 2);
+  auto da = Document::open(a.toStdString()), dc = Document::open(c.toStdString());
+  CHECK(da && da->annotations(0).size() == 1 && dc && dc->annotations(0).size() == 1);
+}
+
+// Another launch hands its files over; only absolute paths of existing files get through.
+TEST(gui_instance_forwards_files) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "in_a");
+  const QString key = QString("EasyPdfTest%1").arg(QCoreApplication::applicationPid());
+  CHECK(!instance::forwardOrListen({}, key));  // the first one listens
+  QStringList got;
+  int calls = 0;
+  instance::setReceiver([&](const QStringList& f) {
+    got += f;
+    ++calls;
+  });
+  auto sendFromAnotherThread = [&](const QStringList& files) {
+    std::atomic<int> result{-1};
+    std::thread th([&] { result = instance::forwardOrListen(files, key) ? 1 : 0; });
+    for (int i = 0; i < 500 && result < 0; ++i) QTest::qWait(10);
+    th.join();
+    QTest::qWait(30);  // delivery is queued
+    return result == 1;
+  };
+  CHECK(sendFromAnotherThread({a, "relative.pdf", dir.filePath("missing.pdf"), dir.path()}));
+  CHECK(calls == 1 && got == QStringList{QFileInfo(a).absoluteFilePath()});
+  CHECK(sendFromAnotherThread({"relative.pdf"}));  // taken, but nothing to open
+  CHECK(calls == 1);
+  // The window opens what it receives, once.
+  MainWindow w;
+  w.show();
+  instance::setReceiver([&w](const QStringList& f) { w.openFiles(f); });
+  CHECK(sendFromAnotherThread({a}));
+  CHECK(sendFromAnotherThread({a}));
+  CHECK(w.tabCount() == 1 && w.currentTab() && w.currentTab()->path == QFileInfo(a).absoluteFilePath());
+  instance::setReceiver(nullptr);
+}
+
+// Memory with five documents: hidden tabs keep about one screenful of rendered pages.
+TEST(gui_tabs_memory_five_docs) {
+  QDir dir(tabsDir());
+  QStringList files;
+  for (int i = 0; i < 5; ++i) files << writeDoc(dir, QString("mem_%1").arg(i), 30);
+  auto rssKb = [] {
+    QFile f("/proc/self/statm");
+    if (!f.open(QIODevice::ReadOnly)) return -1L;
+    return f.readAll().split(' ').value(1).toLong() * 4;
+  };
+  MainWindow w;
+  w.resize(1200, 900);
+  w.show();
+  QTest::qWait(50);
+  const long before = rssKb();
+  w.openFiles(files);
+  for (int i = 0; i < w.tabCount(); ++i) {  // read through each document a bit
+    w.setCurrentIndex(i);
+    for (int p = 0; p < 30; p += 2) {
+      w.currentTab()->view->goToPage(p);
+      QTest::qWait(5);
+    }
+  }
+  QTest::qWait(50);
+  int hidden = 0;
+  for (int i = 0; i < w.tabCount(); ++i)
+    if (i != w.currentIndex()) hidden += w.tabAt(i)->view->cachedPages();
+  const int shown = w.currentTab()->view->cachedPages();
+  std::printf("  5 tabs: rendered pages kept: current %d, hidden %d; RSS %ld KB -> %ld KB\n", shown, hidden,
+              before, rssKb());
+  CHECK(shown > 4 || shown == 0);  // the current tab keeps its cache (0: nothing painted, Wine)
+  CHECK(hidden <= 2 * 4);           // the others about a screenful each
+}
+
 int main(int argc, char** argv) {
+  QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
+  QSettings::setDefaultFormat(QSettings::IniFormat);
   QApplication app(argc, argv);
+  QCoreApplication::setOrganizationName("EasyPdfTests");
   g_app = &app;
   initLibrary();
   int rc = runAllTests();

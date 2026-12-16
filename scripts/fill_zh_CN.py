@@ -167,6 +167,12 @@ ZH = {
  'The documents could not be compared:\n%1': '无法比较这两个文档：\n%1',
  'An attachment named "%1" already exists. Attach it as:': '已有名为“%1”的附件。改用以下名称附加：',
  'Could not attach "%1".': '无法附加“%1”。',
+ # Tabs (several documents in one window)
+ '&Close': '关闭(&C)', 'Close Tab': '关闭标签页', 'Show &Next Tab': '显示下一个标签页(&N)',
+ 'Show Pre&vious Tab': '显示上一个标签页(&V)', 'Save All': '全部保存', "Don't Save": '不保存',
+ 'Do you want to save the changes you made to \u201c%1\u201d?': '要保存对\u201c%1\u201d所做的更改吗？',
+ 'Do you want to save the changes to %n documents?': '要保存对 %n 个文档所做的更改吗？',
+ "Your changes will be lost if you don't save them.": '如果不保存，所做的更改将会丢失。',
 }
 # Shortcuts and formats that must stay as they are.
 KEEP = {'Ctrl+D', 'Ctrl+2', 'Ctrl+1', 'Ctrl+0', 'Ctrl+G', 'F4', 'Ctrl+Shift+-', 'Ctrl+Shift++',

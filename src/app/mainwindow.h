@@ -8,17 +8,47 @@
 #include <QSpinBox>
 #include <QToolButton>
 #include <memory>
+#include <vector>
 
 #include "easypdf/document.h"
 #include "easypdf/structure.h"
 #include "pageview.h"
 #include "sidebar.h"
 
+class QStackedWidget;
+class QTabBar;
+
+// One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are
+// shared by the window and follow the current tab.
+struct DocumentTab {
+  std::unique_ptr<easypdf::Document> doc;
+  easypdf::History history;   // undo/redo of this document only
+  QString path;               // empty = untitled
+  bool dirty = false;
+  PageView* view = nullptr;   // owned by the window's page stack; keeps position, zoom, marks
+  TextSearch search;          // the last find in this document
+  QString findText;           // what the find field showed for it
+  ~DocumentTab() { delete view; }  // the view holds a raw pointer to doc: it goes first
+  QString name() const;       // file name, or "Untitled"
+};
+
 class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
   explicit MainWindow(QWidget* parent = nullptr);
+  ~MainWindow() override;
+  // Opens `path` in a new tab, or shows its tab when it is already open.
   bool openFile(const QString& path);
+  void openFiles(const QStringList& paths);  // one tab each; waits while a dialog is open
+
+  // Tabs. Every action works on the current tab; plugin dialogs take *currentDoc().
+  DocumentTab* currentTab() const { return cur_; }
+  easypdf::Document* currentDoc() const { return cur_ ? cur_->doc.get() : nullptr; }
+  int tabCount() const;
+  int currentIndex() const;
+  DocumentTab* tabAt(int index) const;
+  void setCurrentIndex(int index);
+  bool closeTab(int index);  // asks to save a modified document; false = cancelled
 
  protected:
   void closeEvent(QCloseEvent*) override;
@@ -38,14 +68,24 @@ class MainWindow : public QMainWindow {
   bool runTransform(const QString& title, const easypdf::Transform& fn);
   // Ask for another PDF (with password prompt); nullptr when cancelled or unreadable.
   std::unique_ptr<easypdf::Document> openOther(const QString& title);
+  // Replaces the current tab's document (undo, transforms).
   void setDocument(std::unique_ptr<easypdf::Document> doc, const QString& path,
                    bool keepPosition = false);
-  void snapshot();
-  void afterEdit(int page);
+  // A new tab for `doc`, made current.
+  DocumentTab* addTab(std::unique_ptr<easypdf::Document> doc, const QString& path);
+  void wireView(PageView* v);
+  DocumentTab* tabOf(const PageView* v) const;
+  int indexOf(const DocumentTab* t) const;
+  void tabChanged(int index);
+  void updateTabText(DocumentTab* t);
+  void styleTabBar();
+  // Undo step / change bookkeeping, for the current tab unless `t` is given.
+  void snapshot(DocumentTab* t = nullptr);
+  void afterEdit(int page, DocumentTab* t = nullptr);
   void afterStructureChange(int gotoPage = -1);
   void updateTitle();
   void updateActions();
-  bool maybeSave();
+  bool maybeSave(DocumentTab* t);
   std::vector<int> targetPages() const;
 
   // actions
@@ -91,12 +131,11 @@ class MainWindow : public QMainWindow {
   void find(bool forward);
   void about();
 
-  std::unique_ptr<easypdf::Document> doc_;
-  easypdf::History history_;
-  QString path_;
-  bool dirty_ = false;
-
-  PageView* view_;
+  std::vector<std::unique_ptr<DocumentTab>> docs_;  // in opening order; the bar has its own
+  DocumentTab* cur_ = nullptr;
+  QTabBar* tabs_;
+  QStackedWidget* pages_;
+  PageView* view_;  // the current tab's view; with no tab open, a spare empty one
   Sidebar* sidebar_;
   QSpinBox* pageSpin_;
   QLabel* pageCountLabel_;
@@ -110,9 +149,14 @@ class MainWindow : public QMainWindow {
   QAction* selectAct_;
   QAction* imageAct_;
   QAction* nightAct_;
+  QAction* facingAct_;
+  QAction* nextTabAct_;
+  QAction* prevTabAct_;
+  QStringList pendingOpen_;  // files handed over while a dialog was open
+  float strokeWidth_ = 2.0f;
+  bool tabsStyled_ = false;
   QList<QAction*> docActions_;
 
-  TextSearch search_;
   QString cjkFont_;
   easypdf::FieldSpec::Kind fieldKind_ = easypdf::FieldSpec::Kind::Text;
 };
