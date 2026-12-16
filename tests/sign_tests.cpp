@@ -4,12 +4,15 @@
 #include <fpdfview.h>
 
 #include <chrono>
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 
+#include "../src/plugin/easypdf_plugin.h"
 #include "easypdf/plugins.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
@@ -17,6 +20,7 @@
 
 #if EASYPDF_WITH_QPDF_TEST
 #include <qpdf/QPDF.hh>
+#include <qpdf/QPDFPageDocumentHelper.hh>
 #endif
 #ifdef _WIN32
 #include <windows.h>
@@ -491,6 +495,429 @@ TEST(sign_hybrid_xref) {
   q.processMemoryFile("h", reinterpret_cast<const char*>(signedPdf.data()), signedPdf.size());
   CHECK(q.getRoot().getKey("/Extra").getKey("/Note").getUTF8Value() == "Hello World");
 #endif
+}
+
+// ---------------------------------------------------------------- later changes (review fixes)
+#if EASYPDF_WITH_QPDF_TEST
+namespace {
+// Facts about a file that a hand-written incremental update needs.
+struct FileFacts {
+  int size = 0;
+  std::string root, acroForm, page0Ref, page0;  // references "n 0 R", page 0's dictionary
+  std::string rootDict, acroDict;
+  std::string widget;                           // first /Annots entry of page 0
+};
+FileFacts facts(const Bytes& b) {
+  FileFacts f;
+  QPDF q;
+  q.setSuppressWarnings(true);
+  q.processMemoryFile("f", reinterpret_cast<const char*>(b.data()), b.size());
+  f.size = int(q.getTrailer().getKey("/Size").getIntValue());
+  f.root = q.getTrailer().getKey("/Root").unparse();
+  f.acroForm = q.getRoot().getKey("/AcroForm").unparse();
+  f.rootDict = q.getRoot().unparseResolved();
+  f.acroDict = q.getRoot().getKey("/AcroForm").unparseResolved();
+  QPDFObjectHandle p = QPDFPageDocumentHelper(q).getAllPages().at(0).getObjectHandle();
+  f.page0Ref = p.unparse();
+  f.page0 = p.unparseResolved();  // its own dictionary; references in it stay references
+  QPDFObjectHandle a = p.getKey("/Annots");
+  if (a.isArray() && a.getArrayNItems() > 0) f.widget = a.getArrayItem(0).unparse();
+  return f;
+}
+
+// Page 0's dictionary with `ref` appended to its /Annots array.
+std::string withAnnot(const FileFacts& f, const std::string& ref) {
+  std::string d = f.page0;
+  size_t at = d.find("/Annots [");
+  if (at == std::string::npos) return d.substr(0, d.size() - 2) + " /Annots [ " + ref + " ] >>";
+  at = d.find(']', at);
+  return d.substr(0, at) + ref + " " + d.substr(at);
+}
+
+// The AcroForm dictionary with `ref` appended to /Fields.
+std::string withField(const FileFacts& f, const std::string& ref) {
+  std::string d = f.acroDict;
+  size_t at = d.find(']', d.find("/Fields ["));
+  return d.substr(0, at) + ref + " " + d.substr(at);
+}
+
+// Appends a hand-written incremental update (classic cross-reference table).
+Bytes appendUpdate(const Bytes& in, const std::vector<std::pair<int, std::string>>& objs, const std::string& root,
+                   int size) {
+  std::string s(in.begin(), in.end());
+  size_t sx = s.rfind("startxref");
+  long long prev = std::atoll(s.c_str() + sx + 9);
+  if (s.back() != '\n') s += "\n";
+  std::vector<std::pair<int, size_t>> offs;
+  for (auto& [n, body] : objs) {
+    offs.push_back({n, s.size()});
+    s += std::to_string(n) + " 0 obj\n" + body + "\nendobj\n";
+  }
+  size_t xref = s.size();
+  s += "xref\n";
+  for (auto& [n, off] : offs) {
+    char e[32];
+    std::snprintf(e, sizeof e, "%010zu 00000 n \n", off);
+    s += std::to_string(n) + " 1\n" + e;
+  }
+  s += "trailer\n<< /Size " + std::to_string(size) + " /Root " + root + " /Prev " + std::to_string(prev) +
+       " >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n";
+  return Bytes(s.begin(), s.end());
+}
+
+std::string ref(int n) { return std::to_string(n) + " 0 R"; }
+
+const SignatureInfo* byName(const std::vector<SignatureInfo>& v, const char* name) {
+  for (auto& s : v)
+    if (s.fieldName == name) return &s;
+  return nullptr;
+}
+
+void expectModified(const Bytes& b, const char* what) {
+  auto s = verify(b);
+  const SignatureInfo* x = byName(s, "Signature1");
+  CHECK(x != nullptr);
+  if (!x) return;
+  if (x->status != SignatureStatus::ModifiedAfterSigning)
+    std::cerr << "  " << what << ": status " << signatureStatusName(x->status) << " / " << x->changes << "\n";
+  CHECK(x->signatureValid);
+  CHECK(x->laterChanges == LaterChanges::Other);
+  CHECK(x->status == SignatureStatus::ModifiedAfterSigning);
+  CHECK(!x->changes.empty());
+}
+}  // namespace
+
+// A later update points the trailer at a new catalog (new page tree), keeping the old form.
+TEST(sign_later_root_swap) {
+  Bytes in = baseDoc(), out;
+  CHECK(signPdf(in, alice(), &out));
+  FileFacts f = facts(out);
+  const int n = f.size;
+  std::string content = "BT /F1 24 Tf 72 700 Td (Hello World) Tj ET";
+  Bytes evil = appendUpdate(
+      out,
+      {{n, "<< /Type /Catalog /Pages " + ref(n + 1) + " /AcroForm " + f.acroForm + " >>"},
+       {n + 1, "<< /Type /Pages /Kids [" + ref(n + 2) + "] /Count 1 >>"},
+       {n + 2, "<< /Type /Page /Parent " + ref(n + 1) + " /MediaBox [0 0 612 792] /Contents " + ref(n + 3) + " >>"},
+       {n + 3, "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "\nendstream"}},
+      ref(n), n + 4);
+  expectModified(evil, "root swap");
+  auto s = verify(evil);
+  CHECK(s.size() == 1 && s[0].changes.find("catalog") != std::string::npos);
+}
+
+// New annotations that are not signatures: a PDFium note, and one written by hand.
+TEST(sign_later_plain_annotation) {
+  Bytes in = baseDoc(), out;
+  CHECK(signPdf(in, alice(), &out));
+  auto d = Document::openMemory(out);
+  CHECK(d && d->addNote(0, {100, 100}, "Hello World note"));
+  if (d) expectModified(d->saveToMemory(true), "note");
+  FileFacts f = facts(out);
+  const int n = f.size;
+  std::string ap = "1 0 0 rg 0 0 200 50 re f";
+  Bytes evil = appendUpdate(
+      out,
+      {{n, "<< /Type /Annot /Subtype /FreeText /Rect [72 600 272 650] /F 4 /DA (/Helv 12 Tf 0 g) /AP << /N " +
+               ref(n + 1) + " >> >>"},
+       {n + 1, "<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length " + std::to_string(ap.size()) +
+                   " >>\nstream\n" + ap + "\nendstream"},
+       {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))}},
+      f.root, n + 2);
+  expectModified(evil, "free text");
+}
+
+// The "evil annotation": an annotation whose /Parent is the signed signature field, so that
+// /FT /Sig is inherited. Neither a free-text annotation nor a widget without its own /FT /Sig
+// may pass as a signature.
+TEST(sign_later_annotation_via_parent) {
+  Bytes in = baseDoc(), out;
+  CHECK(signPdf(in, alice(), &out));
+  FileFacts f = facts(out);
+  CHECK(!f.widget.empty());
+  const int n = f.size;
+  std::string ap = "1 0 0 rg 0 0 200 50 re f";
+  std::string form = "<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length " + std::to_string(ap.size()) +
+                     " >>\nstream\n" + ap + "\nendstream";
+  for (const char* subtype : {"/FreeText", "/Widget"}) {
+    Bytes evil = appendUpdate(out,
+                              {{n, std::string("<< /Type /Annot /Subtype ") + subtype + " /Parent " + f.widget +
+                                       " /Rect [72 600 272 650] /F 4 /AP << /N " + ref(n + 1) + " >> >>"},
+                               {n + 1, form},
+                               {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))}},
+                              f.root, n + 2);
+    expectModified(evil, subtype);
+  }
+  // a widget with its own /FT /Sig but hung under the signed field
+  Bytes evil = appendUpdate(out,
+                            {{n, "<< /Type /Annot /Subtype /Widget /FT /Sig /Parent " + f.widget +
+                                     " /Rect [72 600 272 650] /F 4 /AP << /N " + ref(n + 1) + " >> >>"},
+                             {n + 1, form},
+                             {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))}},
+                            f.root, n + 2);
+  expectModified(evil, "kid widget");
+  // the same widget as a field of its own, with a signature value, is a signature being added:
+  // allowed (the new signature itself is listed and checked on its own)
+  std::string sigDict = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached "
+                        "/ByteRange [0 10 20 30] /Contents <00> >>";
+  Bytes fine = appendUpdate(out,
+                            {{n, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature9) /V " + ref(n + 2) +
+                                     " /Rect [72 600 272 650] /F 4 /AP << /N " + ref(n + 1) + " >> >>"},
+                             {n + 1, form},
+                             {n + 2, sigDict},
+                             {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))},
+                             {std::atoi(f.acroForm.c_str()), withField(f, ref(n))}},
+                            f.root, n + 3);
+  auto s = verify(fine);
+  const SignatureInfo* x = byName(s, "Signature1");
+  CHECK(s.size() == 2 && x && x->status == SignatureStatus::Valid && x->laterChanges == LaterChanges::Signatures);
+  const SignatureInfo* y = byName(s, "Signature9");
+  CHECK(y && y->status == SignatureStatus::Invalid);
+  // the same signed widget on the page but not in the form would not be listed: not accepted
+  Bytes hidden = appendUpdate(out,
+                              {{n, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature9) /V " + ref(n + 2) +
+                                       " /Rect [72 600 272 650] /F 4 /AP << /N " + ref(n + 1) + " >> >>"},
+                               {n + 1, form},
+                               {n + 2, sigDict},
+                               {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))}},
+                              f.root, n + 3);
+  expectModified(hidden, "widget outside the form");
+  // without a value it is an empty signature field drawn over the page: not accepted
+  Bytes empty = appendUpdate(out,
+                             {{n, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature9) "
+                                  "/Rect [72 600 272 650] /F 4 /AP << /N " + ref(n + 1) + " >> >>"},
+                              {n + 1, form},
+                              {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))}},
+                             f.root, n + 2);
+  expectModified(empty, "empty field with appearance");
+}
+
+// The page draws an XObject that the signed revision does not define; a later update defines
+// it as a signature appearance. The page's look changed, so this is a modification.
+TEST(sign_later_dangling_reference_filled) {
+  std::string content = "q /X Do Q";
+  std::string pdf = buildPdf({"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                              "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+                              "/Resources 5 0 R >>",
+                              stream("", content), "<< /XObject << /X 900 0 R >> >>"});
+  Bytes in(pdf.begin(), pdf.end()), out;
+  std::string err;
+  CHECK(signPdf(in, alice(), &out, &err));
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  auto s = verify(out);
+  CHECK(s.size() == 1 && s[0].status == SignatureStatus::Valid);
+  FileFacts f = facts(out);
+  const int n = f.size;
+  std::string ap = "1 0 0 rg 0 0 612 792 re f";
+  Bytes evil = appendUpdate(
+      out,
+      {{n, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature9) /V " + ref(n + 1) +
+               " /Rect [0 0 0 0] /F 4 /AP << /N 900 0 R >> >>"},
+       {n + 1, "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 20 30] "
+               "/Contents <00> >>"},
+       {900, "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length " + std::to_string(ap.size()) +
+                 " >>\nstream\n" + ap + "\nendstream"},
+       {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))},
+       {std::atoi(f.acroForm.c_str()), withField(f, ref(n))}},
+      f.root, std::max(901, n + 2));
+  expectModified(evil, "dangling reference");
+}
+
+// A form with an empty signature field: another tool signs that field later (its /V and /AP
+// change). The first signature stays valid.
+TEST(sign_later_existing_field_signed) {
+  std::string pdf = buildPdf({"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+                              "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                              "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+                              "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Empty) /Rect [300 100 500 150] "
+                              "/P 3 0 R /F 4 >>"});
+  Bytes in(pdf.begin(), pdf.end()), out;
+  CHECK(signPdf(in, alice(), &out));
+  FileFacts f = facts(out);
+  const int n = f.size;
+  std::string ap = "0 0 1 rg 0 0 200 50 re f";
+  Bytes later = appendUpdate(
+      out,
+      {{4, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Empty) /Rect [300 100 500 150] /P 3 0 R /F 4 /V " +
+               ref(n) + " /AP << /N " + ref(n + 1) + " >> >>"},
+       {n, "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 20 30] "
+           "/Contents <00> >>"},
+       {n + 1, "<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length " + std::to_string(ap.size()) +
+                   " >>\nstream\n" + ap + "\nendstream"}},
+      f.root, n + 2);
+  auto s = verify(later);
+  const SignatureInfo* x = byName(s, "Signature1");
+  CHECK(x && x->status == SignatureStatus::Valid && x->laterChanges == LaterChanges::Signatures);
+  if (x && x->status != SignatureStatus::Valid) std::cerr << "  " << x->changes << "\n";
+  // but the same field getting a new rectangle is not a signature
+  Bytes moved = appendUpdate(
+      out,
+      {{4, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Empty) /Rect [0 0 612 792] /P 3 0 R /F 4 /V " + ref(n) +
+               " /AP << /N " + ref(n + 1) + " >> >>"},
+       {n, "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 20 30] "
+           "/Contents <00> >>"},
+       {n + 1, "<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length " + std::to_string(ap.size()) +
+                   " >>\nstream\n" + ap + "\nendstream"}},
+      f.root, n + 2);
+  expectModified(moved, "moved field");
+}
+
+// Validation data (DSS) added after signing, as long-term validation tools do: allowed. The
+// same update changing the catalog's /OpenAction is not.
+TEST(sign_later_dss) {
+  Bytes in = baseDoc(), out;
+  CHECK(signPdf(in, alice(), &out));
+  FileFacts f = facts(out);
+  const int n = f.size, rootId = std::atoi(f.root.c_str());
+  std::string cert = "Hello World certificate bytes";
+  std::string root = f.rootDict.substr(0, f.rootDict.size() - 2) + " /DSS " + ref(n) + " >>";
+  std::vector<std::pair<int, std::string>> objs = {
+      {rootId, root},
+      {n, "<< /Certs [" + ref(n + 1) + "] /VRI << >> >>"},
+      {n + 1, "<< /Length " + std::to_string(cert.size()) + " >>\nstream\n" + cert + "\nendstream"}};
+  auto s = verify(appendUpdate(out, objs, f.root, n + 2));
+  CHECK(s.size() == 1 && s[0].status == SignatureStatus::Valid && s[0].laterChanges == LaterChanges::Signatures);
+  if (s.size() == 1 && s[0].status != SignatureStatus::Valid) std::cerr << "  " << s[0].changes << "\n";
+  objs[0].second = root.substr(0, root.size() - 2) + " /OpenAction [" + f.page0Ref + " /Fit] >>";
+  expectModified(appendUpdate(out, objs, f.root, n + 2), "open action");
+}
+
+// A trailer /Size far above the objects in use: the appearance's objects (fonts, image) must
+// still be written, and the signature must verify.
+TEST(sign_visible_large_trailer_size) {
+  auto d = makeTextDoc(1);
+  Bytes base = d->saveToMemory(false);
+  std::string s(base.begin(), base.end());
+  size_t at = s.rfind("/Size ");
+  CHECK(at != std::string::npos);
+  if (at == std::string::npos) return;
+  size_t e = at + 6;
+  while (e < s.size() && std::isdigit(static_cast<unsigned char>(s[e]))) ++e;
+  s.replace(at, e - at, "/Size 500000");
+  // a free entry for the highest number keeps the table consistent (qpdf counts free entries);
+  // the startxref offset is unchanged (the table starts where it did)
+  size_t tr = s.rfind("trailer");
+  CHECK(tr != std::string::npos && tr < at);
+  s.insert(tr, "499999 1\n0000000000 00001 f \n");
+  Bytes in(s.begin(), s.end()), out;
+  SignOptions o = alice();
+  o.visible = true;
+  o.rect = RectF{72, 160, 272, 100};
+  Image img;
+  img.width = 40;
+  img.height = 20;
+  img.stride = 160;
+  img.pixels.assign(160 * 20, 0);
+  for (size_t i = 0; i < img.pixels.size(); i += 4) img.pixels[i + 2] = 200, img.pixels[i + 3] = 255;
+  std::string png = "sign_test_size.png";
+  CHECK(img.savePng(png));
+  o.imagePath = png;
+  auto t0 = std::chrono::steady_clock::now();
+  std::string err;
+  bool ok = signPdf(in, o, &out, &err);
+  double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  std::remove(png.c_str());
+  CHECK(ok);
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  if (!ok) return;
+  CHECK(ms < 2000);
+  checkStructure(in, out, 1);
+  // every resource of the appearance resolves to a written object
+  QPDF q;
+  q.setSuppressWarnings(true);
+  q.processMemoryFile("o", reinterpret_cast<const char*>(out.data()), out.size());
+  QPDFObjectHandle w = QPDFPageDocumentHelper(q).getAllPages().at(0).getObjectHandle().getKey("/Annots").getArrayItem(0);
+  QPDFObjectHandle n = w.getKey("/AP").getKey("/N");
+  CHECK(n.isStream() && n.getObjectID() >= 500000);
+  if (!n.isStream()) return;
+  QPDFObjectHandle res = n.getDict().getKey("/Resources");
+  int streams = 0, fonts = 0;
+  for (const char* cat : {"/XObject", "/Font"}) {
+    QPDFObjectHandle c = res.getKey(cat);
+    if (!c.isDictionary()) continue;
+    for (auto& k : c.getKeys()) {
+      QPDFObjectHandle x = c.getKey(k);
+      if (x.isStream()) ++streams;
+      if (x.isDictionary() && x.getKey("/Type").isName()) ++fonts;
+    }
+  }
+  CHECK(streams >= 1 && fonts >= 1);
+  CHECK(q.getWarnings().empty());
+  auto v = verify(out);
+  CHECK(v.size() == 1 && v[0].status == SignatureStatus::Valid);
+  auto od = Document::openMemory(out);
+  if (od) {
+    Image r = od->renderPage(0, 1.0f);
+    int red = 0;
+    for (int y = 792 - 160; y < 792 - 100; ++y)
+      for (int x = 72; x < 272; ++x) {
+        const uint8_t* px = r.pixels.data() + size_t(y) * r.stride + size_t(x) * 4;
+        if (px[2] > 150 && px[1] < 80 && px[0] < 80) ++red;
+      }
+    CHECK(red > 100);
+  }
+}
+#endif
+
+// The CMS reader must stay inside its buffer: a SignerInfo cut right after its version, every
+// truncation of a real CMS, and lengths that run past the end. (Run under valgrind or ASan to
+// see an over-read; here the calls must simply fail cleanly.)
+TEST(sign_cms_truncated) {
+  std::string err;
+  const EpPlugin* p = loadPlugin("sign", &err);
+  CHECK(p && p->api);
+  if (!p || !p->api) return;
+  const EpSignApi* api = static_cast<const EpSignApi*>(p->api);
+  auto tlv = [](uint8_t tag, const Bytes& v) {
+    Bytes o{tag};
+    if (v.size() < 128) {
+      o.push_back(uint8_t(v.size()));
+    } else {
+      o.push_back(0x82);
+      o.push_back(uint8_t(v.size() >> 8));
+      o.push_back(uint8_t(v.size()));
+    }
+    o.insert(o.end(), v.begin(), v.end());
+    return o;
+  };
+  auto cat = [](std::initializer_list<Bytes> parts) {
+    Bytes o;
+    for (auto& x : parts) o.insert(o.end(), x.begin(), x.end());
+    return o;
+  };
+  const Bytes oidSigned = {0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02};
+  const Bytes oidData = {0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x01};
+  const Bytes one = {0x02, 0x01, 0x01};
+  Bytes signerInfos = tlv(0x31, tlv(0x30, one));  // SignerInfo = SEQUENCE { version } and nothing else
+  Bytes sd = tlv(0x30, cat({one, tlv(0x31, {}), tlv(0x30, oidData), signerInfos}));
+  Bytes cms = tlv(0x30, cat({oidSigned, tlv(0xA0, sd)}));
+  const unsigned char data[] = "Hello World";
+  {
+    Bytes exact(cms);  // the SignerInfo ends exactly at the end of the buffer
+    EpVerifyInfo info{};
+    CHECK(api->verify(exact.data(), exact.size(), data, sizeof data, &info) != 0);
+    CHECK(!info.signatureValid);
+  }
+  // a real CMS, cut at every length and with a byte changed at every position
+  Bytes signedPdf;
+  CHECK(signPdf(baseDoc(), alice(), &signedPdf));
+  auto s = readSignatures(signedPdf);
+  CHECK(s.size() == 1);
+  if (s.size() != 1) return;
+  const Bytes real = s[0].contents;
+  for (size_t n = 0; n < real.size(); ++n) {
+    Bytes cut(real.begin(), real.begin() + long(n));
+    EpVerifyInfo info{};
+    int r = api->verify(cut.data(), cut.size(), data, sizeof data, &info);
+    CHECK(r != 0 || !info.signatureValid);
+  }
+  for (size_t i = 0; i < real.size(); i += 3) {
+    Bytes bad = real;
+    bad[i] ^= 0x5A;
+    EpVerifyInfo info{};
+    api->verify(bad.data(), bad.size(), data, sizeof data, &info);
+    CHECK(!info.signatureValid);
+  }
 }
 
 int main() {

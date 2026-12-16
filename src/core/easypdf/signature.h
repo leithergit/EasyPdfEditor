@@ -61,9 +61,20 @@ enum class SignatureStatus {
 };
 const char* signatureStatusName(SignatureStatus s);  // "valid", "invalid", ...
 
+// Every object that a later incremental update adds or changes is examined. Accepted
+// ("Signatures"): the same catalog object and /Encrypt in the trailer (/Info and /ID may
+// change, as tools update dates and the file identifier); new signature value dictionaries;
+// new signature widgets/fields whose OWN /FT is /Sig (a widget kid only under a new top-level
+// signature field), in the form's /Fields, without actions, holding a new signature value if
+// they have an appearance, with their /AP streams and the new fonts, images and XObjects these
+// use; an empty signature field of the signed revision gaining /V, /AP, /AS;
+// the AcroForm gaining /Fields entries, /SigFlags, /DR entries or a /DA it lacked; page /Annots
+// gaining such widgets; /DSS (and VRI) data, /Perms, /Extensions, /Metadata and /Info; cross-
+// reference and object streams. Anything else, a removed object, or a reference in the signed
+// revision to an object number only defined later, is "Other".
 enum class LaterChanges {
   None,        // the signature covers the whole file
-  Signatures,  // later updates only add signatures (and their fields and appearances)
+  Signatures,  // later updates only add signatures (and their fields, appearances, DSS)
   Other        // anything else changed after signing
 };
 

@@ -258,6 +258,10 @@ if ls "$(dirname "$B")"/plugins/sign/*easypdf-sign* >/dev/null 2>&1; then
   printf 'X' | dd of=sgbad.pdf bs=1 seek=200 conv=notrunc 2>/dev/null
   rc "verify tampered" 3 verify sgbad.pdf
   has "tampered is invalid" ": invalid" verify sgbad.pdf
+  # a comment added after signing (incremental update) is not a signature
+  ok "note after signing" note sg1.pdf 1 300 300 "Hello World" sgnote.pdf --incremental
+  rc "verify note added" 3 verify sgnote.pdf
+  has "note added is a modification" ": modified after signing" verify sgnote.pdf
   rc "sign wrong password" 1 sign d.pdf x.pdf --pfx "$SIGNDATA/alice.p12" --password nope
   has "wrong password message" "wrong password" sign d.pdf x.pdf --pfx "$SIGNDATA/alice.p12" --password nope
   ok "sign self-signed" sign d.pdf sg3.pdf --pfx "$SIGNDATA/self.p12" --password test123

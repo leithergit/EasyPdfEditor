@@ -393,7 +393,7 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
   /* first SignerInfo */
   if (mbedtls_asn1_get_tag(&p, end, &len, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE)) goto bad;
   end = p + len;
-  if (mbedtls_asn1_get_int(&p, end, &ver)) goto bad;
+  if (mbedtls_asn1_get_int(&p, end, &ver) || p >= end) goto bad;
   if (*p == (MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE)) {
     if (mbedtls_asn1_get_tag(&p, end, &len, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE)) goto bad;
     const unsigned char* se = p + len;
@@ -429,7 +429,7 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
       if (mbedtls_asn1_get_tag(&a, aEnd, &len, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SET) || len < 2) goto bad;
       Attr v = {a + 2, 0, a[0]};
       unsigned char* vp = a + 1;
-      if (mbedtls_asn1_get_len(&vp, aEnd, &v.len)) goto bad;
+      if (mbedtls_asn1_get_len(&vp, a + len, &v.len)) goto bad; /* the value stays inside its SET */
       v.p = vp;
       if (oid.len == OIDLEN(OID_MESSAGE_DIGEST) && !memcmp(oid.p, OID_MESSAGE_DIGEST, oid.len)) md = v;
       if (oid.len == OIDLEN(OID_SIGNING_TIME) && !memcmp(oid.p, OID_SIGNING_TIME, oid.len)) st = v;
@@ -469,6 +469,7 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
     mbedtls_md_type_t mdType;
     if (mbedtls_oid_get_md_alg(&digestAlg, &mdType)) FAIL("unsupported digest algorithm");
     const mbedtls_md_info_t* mdi = mbedtls_md_info_from_type(mdType);
+    if (!mdi || mbedtls_md_get_size(mdi) > 64) FAIL("unsupported digest algorithm");
     unsigned char h[64], h2[64];
     size_t hl = mbedtls_md_get_size(mdi);
     /* the signed content: the PDF bytes, or for adbe.pkcs7.sha1 their SHA-1 digest */

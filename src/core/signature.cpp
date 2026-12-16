@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -193,65 +194,145 @@ bool sameObject(QOH a, QOH b) {
   return a.unparseResolved() == b.unparseResolved();
 }
 
-// Field type, looking up the /Parent chain (bounded).
-std::string fieldType(QOH f) {
-  for (int i = 0; i < 32 && f.isDictionary(); ++i) {
-    QOH ft = f.getKey("/FT");
-    if (ft.isName()) return ft.getName();
-    f = f.getKey("/Parent");
-  }
-  return {};
+std::string nameOf(QOH d, const char* key) {
+  QOH v = d.getKey(key);
+  return v.isName() ? v.getName() : std::string();
 }
 
-// Is `o` (new revision) a signature field or signature widget?
-bool isSignatureField(QOH o) { return o.isDictionary() && fieldType(o) == "/Sig"; }
-
-// New array = old array + appended signature fields/widgets.
-bool appendedSignaturesOnly(QOH oldA, QOH newA) {
-  if (!oldA.isArray() || !newA.isArray()) return !oldA.isArray() && newA.isArray() && [&] {
-    for (int i = 0; i < newA.getArrayNItems(); ++i)
-      if (!isSignatureField(newA.getArrayItem(i))) return false;
-    return true;
-  }();
-  int n = oldA.getArrayNItems();
-  if (newA.getArrayNItems() < n) return false;
-  for (int i = 0; i < n; ++i)
-    if (oldA.getArrayItem(i).unparse() != newA.getArrayItem(i).unparse()) return false;
-  for (int i = n; i < newA.getArrayNItems(); ++i)
-    if (!isSignatureField(newA.getArrayItem(i))) return false;
-  return true;
-}
-
-// Dictionary changes limited to `allowed` keys; arrays under `appendKeys` may only grow by
-// signature fields; dictionaries under `addKeys` may only gain entries.
-bool dictChangeAllowed(QOH oldD, QOH newD, const std::set<std::string>& allowed,
-                       const std::set<std::string>& appendKeys = {}, const std::set<std::string>& addKeys = {}) {
-  if (!oldD.isDictionary() || !newD.isDictionary()) return false;
-  std::set<std::string> keys;
-  for (auto& k : oldD.getKeys()) keys.insert(k);
-  for (auto& k : newD.getKeys()) keys.insert(k);
-  for (const std::string& k : keys) {
-    QOH a = oldD.getKey(k), b = newD.getKey(k);
-    // Equal text: equal direct values, or the same reference (a changed referenced object
-    // has its own cross-reference entry and is checked on its own).
-    if (a.unparse() == b.unparse()) continue;
-    if (!allowed.count(k)) return false;
-    if (appendKeys.count(k) && !appendedSignaturesOnly(a, b)) return false;
-    if (addKeys.count(k)) {
-      if (!b.isDictionary()) return false;
-      if (a.isDictionary())
-        for (auto& kk : a.getKeys())
-          if (a.getKey(kk).unparse() != b.getKey(kk).unparse()) return false;
+// Collects the indirect objects reachable from `o` (itself included) for which `take` is true;
+// the walk does not go through other objects. Explicit stack, bounded (DEV_RULES).
+void collectNew(QOH o, const std::function<bool(const QPDFObjGen&)>& take, std::set<QPDFObjGen>* out) {
+  std::vector<QOH> todo{o};
+  std::set<QPDFObjGen> seen;
+  for (size_t n = 0; !todo.empty() && n < kMaxNodes; ++n) {
+    QOH x = todo.back();
+    todo.pop_back();
+    if (x.isIndirect()) {
+      if (!take(x.getObjGen()) || !seen.insert(x.getObjGen()).second) continue;
+      out->insert(x.getObjGen());
+    }
+    if (x.isStream()) x = x.getDict();
+    if (x.isDictionary()) {
+      for (auto& k : x.getKeys()) todo.push_back(x.getKey(k));
+    } else if (x.isArray()) {
+      for (int i = 0; i < x.getArrayNItems(); ++i) todo.push_back(x.getArrayItem(i));
     }
   }
-  return true;
 }
 
-bool acroFormChangeAllowed(QOH a, QOH b) {
-  return dictChangeAllowed(a, b, {"/Fields", "/SigFlags", "/DR", "/DA"}, {"/Fields"}, {"/DR"});
+// What a later incremental update may do without touching what was signed (see LaterChanges in
+// signature.h): add signatures, with their fields, appearances and validation data.
+struct LaterCheck {
+  std::set<QPDFObjGen> fresh;   // objects the signed revision does not have
+  std::set<QPDFObjGen> fields;  // the final form's /Fields entries and the kids of new ones
+
+  bool isFresh(QOH o) const { return o.isIndirect() && fresh.count(o.getObjGen()) != 0; }
+
+  static bool sigValue(QOH v) {
+    if (!v.isDictionary()) return false;  // a stream is not a dictionary here
+    std::string t = nameOf(v, "/Type");
+    return t == "/Sig" || t == "/DocTimeStamp" || (t.empty() && v.hasKey("/ByteRange") && v.hasKey("/Contents"));
+  }
+
+  // A signature field or widget added by a later update: its OWN /FT /Sig (a widget may take
+  // it only from a parent field that is itself new, top-level and a signature field), a
+  // /Widget if it is an annotation at all (`widget`: it must be one), no actions, and a value
+  // that is a new signature dictionary (or none, without appearance). The "evil annotation" (any
+  // annotation that inherits /FT /Sig through /Parent from a signed field) fails this.
+  bool sigAddition(QOH o, bool widget) const {
+    if (!o.isDictionary() || o.hasKey("/A") || o.hasKey("/AA")) return false;
+    std::string sub = nameOf(o, "/Subtype");
+    if (widget ? sub != "/Widget" : !(sub.empty() || sub == "/Widget")) return false;
+    std::string ft = nameOf(o, "/FT");
+    QOH parent = o.getKey("/Parent");
+    if (!parent.isNull()) {
+      if (!isFresh(parent) || !parent.isDictionary() || parent.hasKey("/Parent") || parent.hasKey("/Subtype") ||
+          parent.hasKey("/A") || parent.hasKey("/AA") || nameOf(parent, "/FT") != "/Sig")
+        return false;
+      if (ft.empty()) ft = "/Sig";
+    }
+    if (ft != "/Sig") return false;
+    // An appearance needs a signature with it (shown and checked like any other): an empty
+    // signature field drawn over the page would otherwise be an overlay nobody sees listed.
+    QOH v = o.getKey("/V");
+    if (v.isNull() && !parent.isNull()) v = parent.getKey("/V");
+    if (v.isNull()) return !o.hasKey("/AP");
+    return isFresh(v) && sigValue(v);
+  }
+
+  // New array = old array (or none) + appended new signature fields (widgets for /Annots).
+  bool appended(QOH oldA, QOH newA, bool widget) const {
+    if (!newA.isArray() || !(oldA.isArray() || oldA.isNull())) return false;
+    int n = oldA.isArray() ? oldA.getArrayNItems() : 0;
+    if (newA.getArrayNItems() < n) return false;
+    for (int i = 0; i < n; ++i)
+      if (oldA.getArrayItem(i).unparse() != newA.getArrayItem(i).unparse()) return false;
+    // a new widget must belong to the form, so that its signature is listed and checked
+    for (int i = n; i < newA.getArrayNItems(); ++i) {
+      QOH x = newA.getArrayItem(i);
+      if (!isFresh(x) || !sigAddition(x, widget) || (widget && !fields.count(x.getObjGen()))) return false;
+    }
+    return true;
+  }
+
+  // Dictionary changes limited to `allowed` keys; arrays under `appendKeys` may only grow by
+  // new signature fields (widgets under /Annots); dictionaries under `addKeys` may only gain
+  // entries. Key lists are written " /A /B " (plain strings keep the code small).
+  bool dictChange(QOH oldD, QOH newD, const char* allowed, const char* appendKeys = "",
+                  const char* addKeys = "") const {
+    auto listed = [](const char* list, const std::string& k) {
+      return std::strstr(list, (" " + k + " ").c_str()) != nullptr;
+    };
+    if (!oldD.isDictionary() || !newD.isDictionary()) return false;
+    std::set<std::string> keys;
+    for (auto& k : oldD.getKeys()) keys.insert(k);
+    for (auto& k : newD.getKeys()) keys.insert(k);
+    for (const std::string& k : keys) {
+      QOH a = oldD.getKey(k), b = newD.getKey(k);
+      // Equal text: equal direct values, or the same reference (a changed referenced object
+      // has its own cross-reference entry and is checked on its own).
+      if (a.unparse() == b.unparse()) continue;
+      if (!listed(allowed, k)) return false;
+      if (listed(appendKeys, k) && !appended(a, b, k == "/Annots")) return false;
+      if (listed(addKeys, k) && !gainsOnly(a, b)) return false;
+    }
+    return true;
+  }
+
+  static bool gainsOnly(QOH a, QOH b) {
+    if (!b.isDictionary() || !(a.isDictionary() || a.isNull())) return false;
+    if (a.isDictionary())
+      for (auto& k : a.getKeys())
+        if (a.getKey(k).unparse() != b.getKey(k).unparse()) return false;
+    return true;
+  }
+
+  // /DA may be added, not changed: text fields regenerated by a viewer would look different.
+  bool acroChange(QOH a, QOH b) const {
+    if (a.isDictionary() && a.hasKey("/DA") && a.getKey("/DA").unparse() != b.getKey("/DA").unparse()) return false;
+    return dictChange(a, b, " /Fields /SigFlags /DR /DA ", " /Fields ", " /DR ");
+  }
+};
+
+std::string kindOf(QOH o) {
+  if (o.isStream()) return "stream";
+  if (!o.isDictionary()) return "object";
+  std::string t = nameOf(o, "/Type"), sub = nameOf(o, "/Subtype");
+  if (t == "/Annot" || (!sub.empty() && o.hasKey("/Rect")))
+    return sub == "/Widget" ? (nameOf(o, "/FT") == "/Sig" ? "signature widget" : "form field") : "annotation";
+  if (t == "/Page" || t == "/Pages") return "page tree object";
+  if (t == "/Catalog") return "document catalog";
+  if (o.hasKey("/FT")) return "form field";
+  return "object";
 }
 
-// What changed in the file after the revision that ends at `end`.
+bool isStructural(QOH o) {  // cross-reference and object streams
+  std::string t = o.isStream() ? nameOf(o.getDict(), "/Type") : std::string();
+  return t == "/XRef" || t == "/ObjStm";
+}
+
+// What changed in the file after the revision that ends at `end`. Every object that is new or
+// changed is examined; only the changes LaterChanges::Signatures lists are accepted.
 LaterChanges laterChanges(const Bytes& pdf, size_t end, QPDF& full, std::string* summary) {
   QPDF old;
   old.setSuppressWarnings(true);
@@ -261,69 +342,174 @@ LaterChanges laterChanges(const Bytes& pdf, size_t end, QPDF& full, std::string*
     *summary = "the signed revision cannot be read";
     return LaterChanges::Other;
   }
-  auto ox = old.getXRefTable();
-  auto nx = full.getXRefTable();
-  QOH oldRoot = old.getRoot();
-  QPDFObjGen rootOg = oldRoot.getObjGen();
-  QOH oldAcro = oldRoot.getKey("/AcroForm");
-  std::set<QPDFObjGen> appendArrays, addDicts;
-  QPDFObjGen acroOg;
-  if (oldAcro.isIndirect()) acroOg = oldAcro.getObjGen();
-  if (oldAcro.getKey("/Fields").isIndirect()) appendArrays.insert(oldAcro.getKey("/Fields").getObjGen());
-  QOH dr = oldAcro.getKey("/DR");
-  if (dr.isIndirect()) addDicts.insert(dr.getObjGen());
-  if (dr.getKey("/Font").isIndirect()) addDicts.insert(dr.getKey("/Font").getObjGen());
-  std::map<QPDFObjGen, int> pageOf;
-  {
-    auto pages = QPDFPageDocumentHelper(old).getAllPages();
-    for (size_t i = 0; i < pages.size(); ++i) {
-      QOH p = pages[i].getObjectHandle();
-      pageOf[p.getObjGen()] = int(i);
-      if (p.getKey("/Annots").isIndirect()) appendArrays.insert(p.getKey("/Annots").getObjGen());
-    }
-  }
   int other = 0;
   std::string what;
   auto note = [&](const std::string& s) {
     if (++other <= 4) what += (what.empty() ? "" : ", ") + s;
   };
+  auto result = [&] {
+    if (other == 0) return LaterChanges::Signatures;
+    *summary = std::to_string(other) + " change(s) after signing: " + what + (other > 4 ? ", ..." : "");
+    return LaterChanges::Other;
+  };
+  // Trailer: the same catalog object, the same encryption. /Info and /ID may change (tools
+  // update the modification date and the file identifier on every save).
+  QOH ot = old.getTrailer(), nt = full.getTrailer();
+  QOH oldRoot = ot.getKey("/Root");
+  if (!oldRoot.isIndirect() || !nt.getKey("/Root").isIndirect() ||
+      nt.getKey("/Root").getObjGen() != oldRoot.getObjGen()) {
+    note("the document catalog was replaced");
+    return result();
+  }
+  if (ot.getKey("/Encrypt").unparse() != nt.getKey("/Encrypt").unparse()) note("the encryption was changed");
+  const QPDFObjGen rootOg = oldRoot.getObjGen();
+  QOH newRoot = nt.getKey("/Root");
+
+  auto ox = old.getXRefTable();
+  auto nx = full.getXRefTable();
+  LaterCheck c;
+  for (auto& e : nx)
+    if (!ox.count(e.first)) c.fresh.insert(e.first);
+  // Objects whose entry or (for objects in object streams) whose stream changed.
+  std::vector<QPDFObjGen> changed;
   for (auto& [og, entry] : ox) {
     auto it = nx.find(og);
-    if (it != nx.end() && sameEntry(entry, it->second)) continue;
-    QOH a = old.getObject(og), b = full.getObject(og);
-    if (it == nx.end() || b.isNull()) {
+    if (it != nx.end() && sameEntry(entry, it->second)) {
+      if (entry.getType() != 2) continue;
+      QPDFObjGen st(entry.getObjStreamNumber(), 0);
+      auto so = ox.find(st), sn = nx.find(st);
+      if (so != ox.end() && sn != nx.end() && sameEntry(so->second, sn->second)) continue;
+    }
+    QOH b = it == nx.end() ? QOH::newNull() : full.getObject(og);
+    if (b.isNull()) {
       note("object " + std::to_string(og.getObj()) + " removed");
       continue;
     }
-    if (sameObject(a, b)) continue;
-    bool ok = false;
-    if (og == rootOg) {
-      QOH oa = a.getKey("/AcroForm"), na = b.getKey("/AcroForm");
-      ok = dictChangeAllowed(a, b, {"/AcroForm", "/Perms", "/DSS", "/Extensions"}) &&
-           (oa.unparse() == na.unparse() ||
-            acroFormChangeAllowed(oa.isDictionary() ? oa : QOH::newDictionary(), na));
-    } else if (og == acroOg) {
-      ok = acroFormChangeAllowed(a, b);
-    } else if (pageOf.count(og)) {
-      ok = dictChangeAllowed(a, b, {"/Annots"}, {"/Annots"});
-      if (!ok) note("page " + std::to_string(pageOf[og] + 1));
-      continue;
-    } else if (appendArrays.count(og)) {
-      ok = appendedSignaturesOnly(a, b);
-    } else if (addDicts.count(og)) {
-      ok = a.isDictionary() && b.isDictionary();
-      for (auto& k : a.getKeys()) ok = ok && a.getKey(k).unparse() == b.getKey(k).unparse();
-    }
-    if (!ok) {
-      std::string kind = isSignatureField(a) ? "signature field" : a.isDictionaryOfType("/Annot") ? "annotation"
-                         : a.isStream() ? "stream" : "object";
-      if (a.isDictionary() && a.hasKey("/FT") && !isSignatureField(a)) kind = "form field";
-      note(kind + " " + std::to_string(og.getObj()));
+    if (!sameObject(old.getObject(og), b)) changed.push_back(og);
+  }
+  if (changed.empty() && c.fresh.empty()) return result();
+
+  // The signed revision's form, pages and validation data.
+  QOH oldAcro = oldRoot.getKey("/AcroForm");
+  QPDFObjGen acroOg;
+  if (oldAcro.isIndirect()) acroOg = oldAcro.getObjGen();
+  std::map<QPDFObjGen, bool> appendArrays;  // indirect /Fields (false) and /Annots (true) arrays
+  std::set<QPDFObjGen> addDicts, oldDss;
+  if (oldAcro.getKey("/Fields").isIndirect()) appendArrays[oldAcro.getKey("/Fields").getObjGen()] = false;
+  QOH dr = oldAcro.getKey("/DR");
+  if (dr.isIndirect()) addDicts.insert(dr.getObjGen());
+  if (dr.getKey("/Font").isIndirect()) addDicts.insert(dr.getKey("/Font").getObjGen());
+  collectNew(oldRoot.getKey("/DSS"), [](const QPDFObjGen&) { return true; }, &oldDss);
+  std::map<QPDFObjGen, int> pageOf;
+  std::vector<std::pair<QPDFObjGen, QOH>> oldPages;  // page, its /Annots in the signed revision
+  for (auto& ph : QPDFPageDocumentHelper(old).getAllPages()) {
+    QOH p = ph.getObjectHandle();
+    pageOf.emplace(p.getObjGen(), int(pageOf.size()));
+    oldPages.emplace_back(p.getObjGen(), p.getKey("/Annots"));
+    if (p.getKey("/Annots").isIndirect()) appendArrays[p.getKey("/Annots").getObjGen()] = true;
+  }
+  QOH infoNew = nt.getKey("/Info"), metaNew = newRoot.getKey("/Metadata");
+
+  // New objects that come with an accepted change.
+  std::set<QPDFObjGen> ok;
+  auto isFresh = [&c](const QPDFObjGen& g) { return c.fresh.count(g) != 0; };
+  QOH newAcro = newRoot.getKey("/AcroForm");
+  QOH newFields = newAcro.getKey("/Fields");
+  for (int i = 0; newFields.isArray() && i < newFields.getArrayNItems(); ++i) {
+    QOH f = newFields.getArrayItem(i);
+    if (!f.isIndirect()) continue;
+    c.fields.insert(f.getObjGen());
+    QOH kids = c.isFresh(f) ? f.getKey("/Kids") : QOH::newNull();
+    for (int k = 0; kids.isArray() && k < kids.getArrayNItems(); ++k)
+      if (kids.getArrayItem(k).isIndirect()) c.fields.insert(kids.getArrayItem(k).getObjGen());
+  }
+  const bool acroOk = c.acroChange(oldAcro.isDictionary() ? oldAcro : QOH::newDictionary(), newAcro);
+  if (acroOk) {
+    if (c.isFresh(newAcro)) ok.insert(newAcro.getObjGen());
+    if (c.isFresh(newAcro.getKey("/Fields"))) ok.insert(newAcro.getKey("/Fields").getObjGen());
+    // fonts for appearances, also under a /DR (or /DR /Font) of the signed revision that gained
+    // entries (checked below)
+    collectNew(newAcro.getKey("/DR"), [&](const QPDFObjGen& g) { return isFresh(g) || addDicts.count(g); }, &ok);
+  }
+  for (auto& [og, oldAnnots] : oldPages) {
+    QOH na = full.getObject(og).getKey("/Annots");
+    if (c.isFresh(na) && c.appended(oldAnnots, na, true)) ok.insert(na.getObjGen());
+  }
+  collectNew(newRoot.getKey("/DSS"), [&](const QPDFObjGen& g) { return isFresh(g) || oldDss.count(g); }, &ok);
+  if (c.isFresh(infoNew) && infoNew.isDictionary()) ok.insert(infoNew.getObjGen());
+  if (c.isFresh(metaNew) && metaNew.isStream()) ok.insert(metaNew.getObjGen());
+  for (const QPDFObjGen& og : c.fresh) {
+    QOH b = full.getObject(og);
+    if (isStructural(b)) {
+      ok.insert(og);
+    } else if (c.sigAddition(b, false)) {
+      ok.insert(og);
+      collectNew(b.getKey("/AP"), isFresh, &ok);  // appearance streams, fonts, images
+    } else if (LaterCheck::sigValue(b)) {
+      collectNew(b, isFresh, &ok);
     }
   }
-  if (other == 0) return LaterChanges::Signatures;
-  *summary = std::to_string(other) + " change(s) after signing: " + what + (other > 4 ? ", ..." : "");
-  return LaterChanges::Other;
+
+  // Changed objects of the signed revision.
+  for (const QPDFObjGen& og : changed) {
+    QOH a = old.getObject(og), b = full.getObject(og);
+    bool fine = false;
+    if (og == rootOg) {
+      fine = c.dictChange(a, b, " /AcroForm /Perms /DSS /Extensions /Metadata ") &&
+             (a.getKey("/AcroForm").unparse() == b.getKey("/AcroForm").unparse() || acroOk);
+    } else if (og == acroOg) {
+      fine = acroOk;
+    } else if (pageOf.count(og)) {
+      if (!c.dictChange(a, b, " /Annots ", " /Annots ")) note("page " + std::to_string(pageOf[og] + 1));
+      continue;
+    } else if (appendArrays.count(og)) {
+      fine = c.appended(a, b, appendArrays[og]);
+    } else if (addDicts.count(og)) {
+      fine = LaterCheck::gainsOnly(a, b);
+    } else if (oldDss.count(og) || (isStructural(a) && isStructural(b))) {
+      fine = true;
+    } else if (infoNew.isIndirect() && infoNew.getObjGen() == og) {
+      fine = b.isDictionary();
+    } else if (metaNew.isIndirect() && metaNew.getObjGen() == og) {
+      fine = b.isStream();
+    } else if (a.isDictionary() && nameOf(a, "/FT") == "/Sig" && a.getKey("/V").isNull()) {
+      // an empty signature field of the signed revision being signed
+      QOH v = b.getKey("/V");
+      fine = c.dictChange(a, b, " /V /AP /AS ") && c.isFresh(v) && LaterCheck::sigValue(v);
+      if (fine) {
+        collectNew(v, isFresh, &ok);
+        collectNew(b.getKey("/AP"), isFresh, &ok);
+      }
+    }
+    if (!fine) note(kindOf(a) + " " + std::to_string(og.getObj()));
+  }
+  for (const QPDFObjGen& og : c.fresh)
+    if (!ok.count(og)) note(kindOf(full.getObject(og)) + " " + std::to_string(og.getObj()) + " added");
+
+  // An object of the signed revision that refers to a number it did not define, defined later
+  // (e.g. a page drawing an XObject that a later "signature appearance" provides).
+  if (other == 0 && !c.fresh.empty()) {
+    std::set<QPDFObjGen> planted;
+    for (auto& e : ox) {
+      std::vector<QOH> todo{old.getObject(e.first)};
+      if (todo[0].isStream()) todo[0] = todo[0].getDict();
+      for (size_t n = 0; !todo.empty() && n < kMaxNodes; ++n) {
+        QOH x = todo.back();
+        todo.pop_back();
+        if (x.isIndirect() && n > 0) {
+          if (c.fresh.count(x.getObjGen()) && planted.insert(x.getObjGen()).second)
+            note("object " + std::to_string(x.getObjectID()) + " was referred to before signing and added later");
+          continue;
+        }
+        if (x.isDictionary()) {
+          for (auto& kv : x.getDictAsMap()) todo.push_back(kv.second);  // keeps keys whose target is missing
+        } else if (x.isArray()) {
+          for (int i = 0; i < x.getArrayNItems(); ++i) todo.push_back(x.getArrayItem(i));
+        }
+      }
+    }
+  }
+  return result();
 }
 
 int countEof(const Bytes& b, size_t end) {
@@ -635,26 +821,6 @@ struct Writer {
 
 std::string ref(QOH o) { return std::to_string(o.getObjectID()) + " " + std::to_string(o.getGeneration()) + " R"; }
 
-// Collects new indirect objects (id >= firstNew) reachable from `o`.
-void collectNew(QOH o, int firstNew, std::set<QPDFObjGen>* out) {
-  std::vector<QOH> todo{o};
-  std::set<QPDFObjGen> seen;
-  for (size_t n = 0; !todo.empty() && n < kMaxNodes; ++n) {
-    QOH x = todo.back();
-    todo.pop_back();
-    if (x.isIndirect()) {
-      if (x.getObjectID() < firstNew || !seen.insert(x.getObjGen()).second) continue;
-      out->insert(x.getObjGen());
-    }
-    if (x.isStream()) x = x.getDict();
-    if (x.isDictionary()) {
-      for (auto& k : x.getKeys()) todo.push_back(x.getKey(k));
-    } else if (x.isArray()) {
-      for (int i = 0; i < x.getArrayNItems(); ++i) todo.push_back(x.getArrayItem(i));
-    }
-  }
-}
-
 std::string pdfString(const std::string& utf8) { return QOH::newUnicodeString(utf8).unparse(); }
 
 struct SignerFacts {
@@ -746,12 +912,12 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
     return false;
   }
 
-  // q.makeIndirectObject numbers objects after the highest one it knows; skip the numbers
-  // below /Size so new objects never reuse a free entry of the original (the skipped objects
-  // are not referenced and not written).
-  const int firstNew = int(size);
-  for (int next = maxOld + 1; next < firstNew && next - maxOld < 100000;)
-    next = q.makeIndirectObject(QOH::newNull()).getObjectID() + 1;
+  // q.makeIndirectObject numbers objects after the highest one it knows. New objects must not
+  // reuse a number below /Size (a free entry of the original), however large /Size is: a
+  // placeholder at /Size - 1 (never written) moves the numbering there in one step. firstNew is
+  // the number the next object really gets (higher if the file refers to higher numbers).
+  if (size - 1 > maxOld) q.replaceObject(QPDFObjGen(int(size - 1), 0), QOH::newNull());
+  const int firstNew = int(q.getObjectCount()) + 1;
   std::set<QPDFObjGen> changed;  // existing objects to rewrite
   std::set<QPDFObjGen> created;  // new objects
   // AcroForm and a unique field name
@@ -845,7 +1011,7 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
     QOH ap = QOH::newDictionary();
     ap.replaceKey("/N", form);
     widget.replaceKey("/AP", ap);
-    collectNew(form, firstNew, &created);
+    collectNew(form, [firstNew](const QPDFObjGen& g) { return g.getObj() >= firstNew; }, &created);
   }
   // page /Annots
   QOH annots = page.getKey("/Annots");
