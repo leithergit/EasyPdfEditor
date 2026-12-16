@@ -210,6 +210,28 @@ static int read_file_w(const char* path, BYTE** data, DWORD* len) {
   return 0;
 }
 
+static HCERTSTORE open_my_store(void);
+
+/* True when a certificate in the user's store uses this key container: then it is not ours
+ * to delete (Wine gives every imported key the same container name). */
+static int container_in_use(const CRYPT_KEY_PROV_INFO* ki) {
+  HCERTSTORE my = open_my_store();
+  int used = 0;
+  PCCERT_CONTEXT c = NULL;
+  while (my && !used && (c = CertEnumCertificatesInStore(my, c)) != NULL) {
+    DWORD n = 0;
+    if (!CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, NULL, &n) || !n) continue;
+    CRYPT_KEY_PROV_INFO* o = (CRYPT_KEY_PROV_INFO*)malloc(n);
+    if (o && CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, o, &n) && o->pwszContainerName &&
+        ki->pwszContainerName && !wcscmp(o->pwszContainerName, ki->pwszContainerName))
+      used = 1;
+    free(o);
+  }
+  if (c) CertFreeCertificateContext(c);
+  if (my) CertCloseStore(my, 0);
+  return used;
+}
+
 /* Removes key containers that a persisting import left behind. */
 static void delete_imported_keys(HCERTSTORE store) {
   PCCERT_CONTEXT c = NULL;
@@ -217,7 +239,7 @@ static void delete_imported_keys(HCERTSTORE store) {
     DWORD n = 0;
     if (!CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, NULL, &n) || !n) continue;
     CRYPT_KEY_PROV_INFO* ki = (CRYPT_KEY_PROV_INFO*)malloc(n);
-    if (ki && CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, ki, &n)) {
+    if (ki && CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, ki, &n) && !container_in_use(ki)) {
       if (ki->dwProvType == 0) {
         NCRYPT_PROV_HANDLE prov = 0;
         NCRYPT_KEY_HANDLE key = 0;

@@ -105,12 +105,13 @@ std::string pdfDateLocal(std::time_t t) {
   return s + z;
 }
 
-// "2026.12.16 10:23:45 -07'00'" from a PDF date.
+// "2026-12-16 10:23:45 -07:00" (or "... UTC") from a PDF date.
 std::string displayDate(const std::string& d) {
   if (d.size() < 16 || d.compare(0, 2, "D:") != 0) return d;
-  std::string s = d.substr(2, 4) + "." + d.substr(6, 2) + "." + d.substr(8, 2) + " " + d.substr(10, 2) + ":" +
+  std::string s = d.substr(2, 4) + "-" + d.substr(6, 2) + "-" + d.substr(8, 2) + " " + d.substr(10, 2) + ":" +
                   d.substr(12, 2) + ":" + d.substr(14, 2);
-  if (d.size() > 16) s += " " + d.substr(16);
+  if (d.size() > 16 && d[16] == 'Z') return s + " UTC";
+  if (d.size() >= 22 && (d[16] == '+' || d[16] == '-')) s += " " + d.substr(16, 3) + ":" + d.substr(20, 2);
   return s;
 }
 }  // namespace
@@ -344,15 +345,20 @@ std::vector<SignatureInfo> readSigs(const Bytes& pdf, QPDF& q) {
       for (int k = 0; k < annots.getArrayNItems(); ++k)
         if (annots.getArrayItem(k).isIndirect()) annotPage.emplace(annots.getArrayItem(k).getObjGen(), int(i));
   }
+  // Field tree: explicit stack, visited set, node and depth limits (DEV_RULES). Full names are
+  // built only for signature fields, from parent links (no per-node string copies).
   struct Node {
     QOH f;
-    std::string name, ft;
+    int parent, depth;
+    std::string ft;
   };
+  const int kMaxDepth = 64;
   std::vector<Node> todo;
+  std::vector<std::pair<int, std::string>> visited;  // parent index, partial name /T
   std::set<QPDFObjGen> seen;
   QOH fields = acro.getKey("/Fields");
   if (fields.isArray())
-    for (int i = fields.getArrayNItems(); i-- > 0;) todo.push_back({fields.getArrayItem(i), "", ""});
+    for (int i = fields.getArrayNItems(); i-- > 0;) todo.push_back({fields.getArrayItem(i), -1, 0, ""});
   const bool linearized = findLast(pdf, std::min<size_t>(pdf.size(), 1024), "/Linearized") >= 0;
   auto xt = q.getXRefTable();
   const int totalEof = countEof(pdf, pdf.size());
@@ -362,13 +368,18 @@ std::vector<SignatureInfo> readSigs(const Bytes& pdf, QPDF& q) {
     QOH f = node.f;
     if (!f.isDictionary() || (f.isIndirect() && !seen.insert(f.getObjGen()).second)) continue;
     std::string t = str(f.getKey("/T"));
-    std::string name = t.empty() ? node.name : node.name.empty() ? t : node.name + "." + t;
+    const int self = int(visited.size());
+    visited.emplace_back(node.parent, t);
     std::string ft = f.getKey("/FT").isName() ? f.getKey("/FT").getName() : node.ft;
     QOH kids = f.getKey("/Kids");
-    if (kids.isArray())
-      for (int i = kids.getArrayNItems(); i-- > 0;) todo.push_back({kids.getArrayItem(i), name, ft});
+    if (kids.isArray() && node.depth < kMaxDepth)
+      for (int i = kids.getArrayNItems(); i-- > 0;) todo.push_back({kids.getArrayItem(i), self, node.depth + 1, ft});
     QOH v = f.getKey("/V");
     if (ft != "/Sig" || !v.isDictionary() || t.empty()) continue;
+    std::string name;
+    for (int i = self; i >= 0; i = visited[size_t(i)].first)
+      if (!visited[size_t(i)].second.empty())
+        name = name.empty() ? visited[size_t(i)].second : visited[size_t(i)].second + "." + name;
     SignatureInfo s;
     s.fieldName = name;
     // widget: the field itself, or its first kid
@@ -579,9 +590,10 @@ bool buildAppearance(float w, float h, const std::vector<std::string>& lines, co
       if (o) FPDFText_SetText(o, wide(utf8ToUtf16(line)));
       return o;
     };
-    // first line larger; shrink every line to fit the width
-    float units = 1.35f + float(lines.size() - 1);
-    float base = std::min((h - 2 * pad) / (units * 1.2f), 14.f);
+    // First line larger; baselines 1.2 sizes apart, room for the first line's ascent and the
+    // last line's descent. Each line shrinks further when it is too wide.
+    float units = 1.35f * 0.95f + 1.2f * float(lines.size() - 1) + 0.25f;
+    float base = std::min((h - 2 * pad) / units, 14.f);
     float y = h - pad;
     bool ok = true;
     for (size_t i = 0; i < lines.size() && ok; ++i) {
@@ -594,7 +606,7 @@ bool buildAppearance(float w, float h, const std::vector<std::string>& lines, co
       }
       float width10 = r - l;
       if (width10 > 0 && width10 * size / 10 > availW) size = availW * 10 / width10;
-      y -= size * (i == 0 ? 1.0f : 1.2f);
+      y -= i == 0 ? size * 0.95f : base * 1.2f;
       FPDF_PAGEOBJECT obj = text(lines[i], size);
       ok = obj != nullptr;
       if (!ok) break;
@@ -602,7 +614,6 @@ bool buildAppearance(float w, float h, const std::vector<std::string>& lines, co
       FPDFPageObj_SetFillColor(obj, grey, grey, grey, 255);
       FPDFPageObj_Transform(obj, 1, 0, 0, 1, textLeft, y);
       FPDFPage_InsertObject(page, obj);
-      y -= size * 0.25f;
     }
     FPDFPageObj_Destroy(master);
     if (!ok || !FPDFPage_GenerateContent(page)) {
@@ -764,7 +775,13 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
       QOH f = todo.back();
       todo.pop_back();
       if (!f.isDictionary() || (f.isIndirect() && !seen.insert(f.getObjGen()).second)) continue;
-      names.insert(str(f.getKey("/T")));
+      // The new field is top-level, so only top-level full names can clash: a named field's
+      // kids are "parent.kid"; only kids of a nameless field share its level.
+      std::string t = str(f.getKey("/T"));
+      if (!t.empty()) {
+        names.insert(t);
+        continue;
+      }
       QOH kids = f.getKey("/Kids");
       if (kids.isArray())
         for (int i = 0; i < kids.getArrayNItems(); ++i) todo.push_back(kids.getArrayItem(i));
@@ -808,9 +825,9 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
     std::vector<std::string> lines = o.appearanceLines;
     if (lines.empty()) {
       lines.push_back(signerName);
-      lines.push_back("Date: " + displayDate(date));
-      if (!o.reason.empty()) lines.push_back("Reason: " + o.reason);
-      if (!o.location.empty()) lines.push_back("Location: " + o.location);
+      lines.push_back(o.dateLabel + displayDate(date));
+      if (!o.reason.empty()) lines.push_back(o.reasonLabel + o.reason);
+      if (!o.location.empty()) lines.push_back(o.locationLabel + o.location);
     }
     if (!buildAppearance(r.width(), r.height(), lines, o.imagePath, o.fontFile, &apBytes, error)) return false;
     apDoc.setSuppressWarnings(true);

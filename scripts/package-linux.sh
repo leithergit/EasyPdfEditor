@@ -63,3 +63,6 @@ tar -C dist -cJf "dist/$NAME.tar.xz" "$NAME"
 echo "bundle:    $OUT ($(du -sh "$OUT" | cut -f1))"
 echo "  of which: app $(du -ch "$OUT"/bin/EasyPdfEditor "$OUT"/bin/easypdf-cli | tail -1 | cut -f1), PDFium $(du -h "$OUT/lib/libpdfium.so" | cut -f1)"
 echo "archive:   dist/$NAME.tar.xz ($(du -h "dist/$NAME.tar.xz" | cut -f1))"
+for p in "$OUT"/lib/easypdf/plugins/*/; do  # optional feature plugins, one folder each
+  [ -d "$p" ] && echo "plugin:    $(basename "$p") $(du -sb "$p" | cut -f1) bytes"
+done

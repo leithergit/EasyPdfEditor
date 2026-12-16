@@ -3,6 +3,7 @@
 #include <fpdf_signature.h>
 #include <fpdfview.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -423,6 +424,28 @@ TEST(sign_forged_byte_range) {
     }
   auto v = verify(out);
   CHECK(v.size() == 1 && v[0].status == SignatureStatus::Invalid && !v[0].byteRangeValid);
+}
+
+// A hostile form: a 20000-level /Kids chain. Signing and reading must stay linear and bounded.
+TEST(sign_deep_field_tree) {
+  const int depth = 20000;
+  std::vector<std::string> objs = {
+      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"};
+  for (int i = 0; i < depth; ++i)
+    objs.push_back("<< /T (f" + std::to_string(i) + ")" +
+                   (i + 1 < depth ? " /Kids [" + std::to_string(i + 5) + " 0 R]" : std::string()) + " >>");
+  std::string pdf = buildPdf(objs);
+  Bytes in(pdf.begin(), pdf.end()), out;
+  auto t0 = std::chrono::steady_clock::now();
+  std::string err;
+  CHECK(signPdf(in, alice(), &out, &err));
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  auto s = verify(out);
+  double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  CHECK(s.size() == 1 && s[0].status == SignatureStatus::Valid && s[0].fieldName == "Signature1");
+  CHECK(ms < 3000);
 }
 
 int main() {

@@ -10,6 +10,8 @@
 | HarfBuzz（hb-subset） | 中文字体子集化，嵌入后的文件只有几十 KB | MIT |
 | stb_image / stb_image_write（已放在 third_party/stb） | 图片解码 | 公有领域 |
 
+数字签名插件（可选，`plugins/sign`，见 docs/PLUGINS.md）：Windows 只用系统 CryptoAPI，无额外依赖；Linux/macOS 需先运行 `scripts/fetch-mbedtls.sh` 取 Mbed TLS 3.6 源码（Apache-2.0，编进插件），没有源码时插件自动跳过。`-DEASYPDF_BUILD_SIGN_PLUGIN=OFF` 不编译插件。打包脚本会把它放进 `plugins/sign/`（Linux 包为 `lib/easypdf/plugins/sign/`）。
+
 CMake 选项：`-DEASYPDF_BUILD_GUI=OFF` 只编译核心库和命令行；`-DEASYPDF_WITH_QPDF=OFF` 不用 qpdf（没有加密和压缩）；`-DEASYPDF_WITH_HARFBUZZ=OFF` 不做字体子集化（嵌入中文字体后文件会大几 MB）；`-DEASYPDF_BUILD_TESTS=OFF` 不编译测试。
 
 ## Linux（已在 Ubuntu 24.04 x86-64 上实测）
@@ -20,7 +22,7 @@ sudo apt install build-essential cmake ninja-build pkg-config \
 scripts/fetch-pdfium.sh                 # 下载 PDFium 到 third_party/pdfium
 cmake -S . -B build -G Ninja            # 用其他 Qt 时加 -DCMAKE_PREFIX_PATH=<Qt 安装目录>
 cmake --build build
-(cd build && ctest)                     # core_tests、feature_tests、gui_tests（无需显示器）、cli_tests（命令行端到端）
+(cd build && ctest)                     # core_tests、feature_tests、sign_tests、gui_tests（无需显示器）、cli_tests（命令行端到端）
 ./build/EasyPdfEditor                   # 启动；--lang zh_CN 或 --lang en 可强制界面语言
 scripts/package-linux.sh                # 生成 dist/EasyPdfEditor-<版本>-linux-x86_64.tar.xz
 ```

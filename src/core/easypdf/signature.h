@@ -42,7 +42,8 @@ struct SignOptions {
   RectF rect;                       // page space
   std::string imagePath;            // optional picture (handwritten signature, seal), left part
   std::string fontFile;             // .ttf/.otf for non-Latin text in the appearance
-  std::vector<std::string> appearanceLines;  // empty = name, date, reason, location (English labels)
+  std::vector<std::string> appearanceLines;  // empty = name, date, reason, location with these labels:
+  std::string dateLabel = "Date: ", reasonLabel = "Reason: ", locationLabel = "Location: ";
   size_t reserve = 0;               // bytes kept for the CMS; 0 = automatic
 };
 // Signs `in` (the bytes of a saved, unencrypted PDF) and appends the signature as an

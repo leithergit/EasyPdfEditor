@@ -26,6 +26,11 @@ cp "$BUILD/EasyPdfEditor.exe" "$BUILD/easypdf-cli.exe" "$BUILD/pdfium.dll" "$OUT
 for m in Core Gui Widgets PrintSupport; do cp "$QT/bin/Qt6$m.dll" "$OUT/"; done
 cp "$QT/plugins/platforms/qwindows.dll" "$OUT/platforms/"
 cp "$QT"/plugins/styles/*.dll "$OUT/styles/" 2>/dev/null || true
+# Optional feature plugins: one folder each in plugins/, used only when present.
+if [ -f "$BUILD/plugins/sign/easypdf-sign.dll" ]; then
+  mkdir -p "$OUT/plugins/sign"
+  cp "$BUILD/plugins/sign/easypdf-sign.dll" "$OUT/plugins/sign/"
+fi
 
 # The GCC runtime that Qt and our executables were built against.
 gccdir=$(dirname "$($CROSS-g++-posix -print-libgcc-file-name 2>/dev/null || $CROSS-g++ -print-libgcc-file-name)")
@@ -48,7 +53,8 @@ cp LICENSE THIRD_PARTY_NOTICES.md "$OUT/" 2>/dev/null || true
 
 # Every DLL that an exe or DLL in the package imports must be in the package
 # or be part of Windows itself.
-missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll; do
+missing=$(for f in "$OUT"/*.exe "$OUT"/*.dll "$OUT"/*/*.dll "$OUT"/plugins/*/*.dll; do
+  [ -f "$f" ] || continue
   $CROSS-objdump -p "$f" | sed -n 's/^\s*DLL Name: //p'
 done | sort -u | while read -r d; do
   if [ ! -f "$OUT/$d" ] && ! ls "$OUT/$d" >/dev/null 2>&1; then
@@ -57,7 +63,7 @@ done | sort -u | while read -r d; do
       comdlg32.dll|comctl32.dll|winspool.drv|ws2_32.dll|uxtheme.dll|dwmapi.dll|imm32.dll|\
       winmm.dll|version.dll|mscms.dll|netapi32.dll|userenv.dll|mpr.dll|msvcrt.dll|shlwapi.dll|\
       d3d11.dll|d3d12.dll|dxgi.dll|d2d1.dll|dwrite.dll|setupapi.dll|wtsapi32.dll|\
-      authz.dll|crypt32.dll|bcrypt.dll|secur32.dll|iphlpapi.dll|dnsapi.dll|\
+      authz.dll|crypt32.dll|bcrypt.dll|ncrypt.dll|secur32.dll|iphlpapi.dll|dnsapi.dll|\
       api-ms-win-*|shcore.dll|ntdll.dll|rpcrt4.dll|cfgmgr32.dll|propsys.dll|\
       dcomp.dll|mincore.dll|synchronization.dll|wininet.dll|winhttp.dll) ;;
       *) echo "$d" ;;
@@ -70,3 +76,6 @@ find "$OUT" \( -name '*.exe' -o -name '*.dll' \) -exec $CROSS-strip --strip-unne
 (cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME")
 echo "Unpacked: $(du -sb "$OUT" | cut -f1) bytes"
 echo "Zip:      $(stat -c %s "dist/$NAME.zip") bytes  -> dist/$NAME.zip"
+for p in "$OUT"/plugins/*/; do
+  [ -d "$p" ] && echo "Plugin:   $(basename "$p") $(du -sb "$p" | cut -f1) bytes"
+done

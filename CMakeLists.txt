@@ -103,8 +103,10 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # the release optimisation level.
 if(NOT MSVC)
   set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
+    src/app/signdialogs.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
+    src/core/signature.cpp  # signing / checking is bound by qpdf parsing and hashing
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
@@ -128,6 +130,7 @@ if(EASYPDF_BUILD_GUI)
   qt_add_executable(easypdf
     src/app/main.cpp
     src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/dialogs.h
+    src/app/signdialogs.cpp src/app/signdialogs.h
     src/app/pageview.cpp src/app/pageview.h
     src/app/sidebar.cpp src/app/sidebar.h
     src/app/icons.cpp src/app/icons.h
