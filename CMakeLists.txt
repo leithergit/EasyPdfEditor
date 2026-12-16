@@ -14,6 +14,7 @@ option(EASYPDF_WITH_QPDF "Use qpdf for encryption / optimisation" ON)
 option(EASYPDF_BUILD_TESTS "Build unit tests" ON)
 option(EASYPDF_WITH_HARFBUZZ "Use HarfBuzz hb-subset to subset embedded fonts" ON)
 option(EASYPDF_BUILD_SIGN_PLUGIN "Build the optional digital-signature plugin (plugins/sign)" ON)
+set(NCNN_DIR "" CACHE PATH "ncnn install made by plugins/ocr/build-ncnn.sh; builds the OCR plugin when set")
 
 set(PDFIUM_DIR "${CMAKE_SOURCE_DIR}/third_party/pdfium" CACHE PATH
     "PDFium prebuilt SDK (layout of github.com/bblanchon/pdfium-binaries)")
@@ -70,7 +71,7 @@ else()
 endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
   src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
-  src/core/signature.cpp)
+  src/core/signature.cpp src/core/ocr.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
@@ -127,7 +128,7 @@ if(NOT MSVC)
   set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/app/instance.cpp
-    src/app/signdialogs.cpp
+    src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/core/ocr.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     src/core/signature.cpp  # signing / checking is bound by qpdf parsing and hashing
     PROPERTIES COMPILE_OPTIONS "-Os")
@@ -159,7 +160,8 @@ if(EASYPDF_BUILD_GUI)
     src/app/instance.cpp src/app/instance.h
     src/app/icons.cpp src/app/icons.h
     src/app/theme.cpp src/app/theme.h src/app/appicon.h
-    src/app/starttrace.cpp src/app/starttrace.h)
+    src/app/starttrace.cpp src/app/starttrace.h
+    src/app/ocrdialogs.cpp src/app/ocrdialogs.h)
   easypdf_add_app_icon(easypdf)
   # Delay-load libraries go first on the link line (cmake/DelayLoad.cmake).
   easypdf_delayload_target(easypdf easypdf_core)
@@ -222,6 +224,11 @@ elseif(NOT APPLE)
   install(FILES "${PDFIUM_DIR}/lib/libpdfium.so" DESTINATION lib)
 endif()
 install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/doc/easypdf OPTIONAL)
+
+# ---------------------------------------------------------------- plugins
+if(NCNN_DIR)
+  add_subdirectory(plugins/ocr ${CMAKE_BINARY_DIR}/plugins-build/ocr)
+endif()
 
 # ---------------------------------------------------------------- tests
 if(EASYPDF_BUILD_TESTS)

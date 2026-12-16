@@ -180,3 +180,7 @@ python3 tools/make-icons/pack_icons.py assets/icon
 ```
 
 `cmake/AppIcon.cmake` 负责接入：所有平台把 16–256 的 PNG 编进程序作窗口图标；Windows 把 .ico 和版本信息写进 exe；macOS 放进 app 包；Linux 安装到 `share/icons/hicolor` 并安装 `easypdf-editor.desktop`。
+
+## OCR 插件（可选）
+
+先用 `plugins/ocr/build-ncnn.sh` 编一个精简的静态 ncnn（Linux 和 Windows 各一份），再在 cmake 命令里加 `-DNCNN_DIR=<ncnn 安装目录>`；不加就不编插件。插件和模型生成在 `<build>/plugins/ocr/`，两个打包脚本会把它作为单独的 `plugins/ocr` 文件夹放进包里。详见 [PLUGINS.md](PLUGINS.md)。

@@ -11,6 +11,9 @@ texts must be distributed with the application.
 | HarfBuzz hb-subset (https://harfbuzz.github.io) | MIT | Subsetting fonts embedded for CJK text |
 | stb_image / stb_image_write (https://github.com/nothings/stb) | Public domain / MIT | Image decoding/encoding |
 | Mbed TLS 3.6 (https://github.com/Mbed-TLS/mbedtls) | Apache-2.0 | Digital-signature plugin on Linux/macOS only (plugins/sign, compiled in); Windows uses the system CryptoAPI |
+| Glyphless font from Tesseract (https://github.com/tesseract-ocr/tesseract, src/api/pdf_ttf.h) | Apache-2.0 | Invisible font of the OCR text layer (src/core/glyphless_font.h) |
+| ncnn (https://github.com/Tencent/ncnn) | BSD-3-Clause | OCR plugin only (plugins/ocr): neural network inference, statically linked |
+| PP-OCRv6 tiny det/rec models from PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), ONNX copies from the onnxocr package (https://github.com/jingsongliujing/OnnxOCR) | Apache-2.0 | OCR plugin only: text detection and recognition models, converted to ncnn format |
 
 PDFium itself bundles FreeType (FTL), libjpeg-turbo, libopenjpeg, libpng, zlib, lcms2 and
 abseil; see the LICENSE files shipped inside the pdfium-binaries archive.

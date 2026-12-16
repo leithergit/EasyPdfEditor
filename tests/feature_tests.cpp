@@ -9,6 +9,7 @@
 #include <fstream>
 #include <set>
 
+#include "easypdf/ocr.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
 
@@ -1280,6 +1281,142 @@ TEST(set_metadata_updates_xmp_and_label_style_0) {
   }));
   CHECK(setMetadata(in, {}, {{"Title", "T2"}}, &out, &err));
   CHECK(!has(toStr(out), "xmpmeta"));
+}
+
+// --------------------------------------------------------------- OCR (plugin)
+// Characters of `ref` (white space ignored) that OCR got wrong, as a share of all of them:
+// edit distance / length.
+static double charErrorRate(const std::string& ref, const std::string& hyp) {
+  auto strip = [](const std::string& s) {
+    std::u16string u = utf8ToUtf16(s), o;
+    for (char16_t c : u)
+      if (c != ' ' && c != '\n' && c != '\r' && c != '\t' && c != '\f') o += c;
+    return o;
+  };
+  std::u16string a = strip(ref), b = strip(hyp);
+  std::vector<size_t> prev(b.size() + 1), cur(b.size() + 1);
+  for (size_t j = 0; j <= b.size(); ++j) prev[j] = j;
+  for (size_t i = 1; i <= a.size(); ++i) {
+    cur[0] = i;
+    for (size_t j = 1; j <= b.size(); ++j)
+      cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] != b[j - 1] ? 1 : 0)});
+    prev.swap(cur);
+  }
+  return a.empty() ? 0.0 : double(prev[b.size()]) / a.size();
+}
+
+// A "scanned" document: text pages rendered at 200 dpi and put back as images only.
+static std::unique_ptr<Document> scannedDoc(const std::vector<std::vector<std::string>>& pages,
+                                            const std::string& font) {
+  auto src = Document::createNew();
+  for (size_t p = 0; p < pages.size(); ++p) {
+    src->insertBlankPage(int(p), 595, 842);
+    float y = 760;
+    for (const auto& line : pages[p]) {
+      src->addText(int(p), {72, y}, line, 16, {0, 0, 0, 255}, font);
+      // Reopen after each line: two subsets of one font added in one session share a
+      // font resource when saved (pdfium matches fonts by base name), garbling the second.
+      src = Document::openMemory(src->saveToMemory());
+      y -= 30;
+    }
+  }
+  auto scan = Document::createNew();
+  for (int p = 0; p < src->pageCount(); ++p) {
+    Image img = src->renderPage(p, 200.f / 72.f, false, false);
+    scan->insertBlankPage(p, 595, 842);
+    scan->addImage(p, {0, 842, 595, 0}, img);
+  }
+  return Document::openMemory(scan->saveToMemory());
+}
+
+TEST(ocr_text_layer) {
+  NEED_QPDF
+  if (!ocrAvailable()) {
+    std::cout << "  (skipped: OCR plugin not found; set EASYPDF_PLUGIN_PATH)\n";
+    return;
+  }
+  std::string err;
+  std::string langs = ocrLanguages(&err);
+  CHECK(langs.find("en") != std::string::npos);
+  const std::string font = cjkFont();
+  std::vector<std::vector<std::string>> pages = {
+      {"Hello World from the scanner", "Alice 123 ordered 42 apples on 2026-12-16",
+       "The quick brown fox jumps over the lazy dog"}};
+  if (!font.empty()) pages.push_back({"在城市的东边有一座安静的公园", "图书馆每天上午九点开门", "Hello World 是第一个例子"});
+  auto scan = scannedDoc(pages, font);
+  CHECK(scan && scan->charCount(0) == 0);
+  Image before = scan->renderPage(0, 1.f);
+
+  OcrOptions o;
+  int calls = 0;
+  o.progress = [&](int done, int total) { ++calls; return done <= total; };
+  OcrReport rep;
+  Bytes undo;
+  auto t0 = std::chrono::steady_clock::now();
+  auto d = ocrPages(*scan, o, &rep, &undo, &err);
+  double ms = msSince(t0);
+  CHECK(d != nullptr);
+  if (!d) {
+    std::cerr << "  ocr: " << err << "\n";
+    return;
+  }
+  std::cout << "  OCR of " << scan->pageCount() << " page(s): " << int(ms) << " ms, " << rep.words << " words\n";
+  CHECK(rep.recognised == scan->pageCount() && rep.skipped == 0 && rep.words > 10);
+  CHECK(calls > 2 && !undo.empty());
+  // Searchable, and the found text sits where the words are on the page.
+  auto hits = d->search("Hello World");
+  CHECK(!hits.empty() && hits[0].page == 0);
+  if (!hits.empty() && !hits[0].rects.empty()) {
+    RectF r = hits[0].rects[0];
+    CHECK(std::fabs(r.left - 72) < 8 && r.bottom > 752 && r.bottom < 768 && r.top > 768 && r.top < 785);
+  }
+  CHECK(!d->search("Alice 123").empty());
+  CHECK(!d->search("lazy dog", false, true).empty());
+  std::string ref, got;
+  for (size_t p = 0; p < pages.size(); ++p) {
+    for (const auto& l : pages[p]) ref += l + "\n";
+    got += d->pageText(int(p));
+  }
+  double cer = charErrorRate(ref, got);
+  std::cout << "  character error rate " << cer * 100 << " %\n";
+  if (cer >= 0.03) std::cout << got << "\n";
+  CHECK(cer < 0.03);
+  if (pages.size() > 1) {
+    CHECK(!d->search("安静的公园").empty());
+    CHECK(!d->search("Hello World 是").empty() || !d->search("Hello World是").empty());
+  }
+  // Invisible: the page looks exactly as before.
+  Image after = d->renderPage(0, 1.f);
+  CHECK(after.pixels == before.pixels);
+  // Pages with text are skipped unless forced; cancel stops without a result.
+  OcrOptions again;
+  CHECK(!ocrPages(*d, again, &rep, nullptr, &err) && rep.skipped == d->pageCount());
+  OcrOptions stop;
+  stop.progress = [](int, int) { return false; };
+  CHECK(!ocrPages(*scan, stop, nullptr, nullptr, &err) && err == "cancelled");
+  // OCR to text, one page, forced.
+  OcrOptions one;
+  one.pages = {0};
+  one.force = true;
+  one.lang = "en";
+  std::vector<OcrPageResult> res;
+  CHECK(ocrRecognize(*d, one, &res, &err) && res.size() == 1);
+  std::string text = ocrResultText(res);
+  CHECK(text.find("Hello World") != std::string::npos && text.find("lazy dog") != std::string::npos);
+  CHECK(text.find("Alice 123") < text.find("quick brown"));  // reading order
+  // A rotated page: the text layer follows the displayed orientation.
+  auto rot = scannedDoc({pages[0]}, font);
+  rot->rotatePage(0, 1);
+  auto rd = ocrPages(*rot, o, &rep, nullptr, &err);
+  CHECK(rd && !rd->search("quick brown fox").empty());
+  if (rd) {
+    auto h = rd->search("Hello");
+    CHECK(!h.empty());
+    if (!h.empty() && !h[0].rects.empty()) {  // same place as on the unrotated page
+      RectF r = h[0].rects[0];
+      CHECK(std::fabs(r.left - 72) < 8 && r.bottom > 752 && r.bottom < 768 && r.width() > r.height());
+    }
+  }
 }
 
 int main() {

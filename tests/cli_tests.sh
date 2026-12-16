@@ -204,6 +204,29 @@ has "form round trip multiline" "notes = \"some notes\"" fields f4.pdf
 echo "not xml" >bad.xfdf
 rc "form-import bad xfdf" 1 form-import f3.pdf bad.xfdf bad.pdf
 
+# ---- OCR (only when the OCR plugin was built next to the CLI) ------------------------------
+if [ -d "$(dirname "$B")/plugins/ocr" ]; then
+  ok "ocr page" insert-blank seed.pdf 0 o0.pdf
+  ok "ocr text 1" add-text o0.pdf 1 72 760 "Hello World from a scan" o0.pdf --size 20
+  ok "ocr text 2" add-text o0.pdf 1 72 720 "Alice 123 bought 7 pears" o0.pdf --size 20
+  ok "ocr render" render o0.pdf 1 scan.png --scale 2.78
+  ok "ocr img2pdf" img2pdf scan.pdf scan.png --a4
+  has "ocr report" "recognised 1 page(s)" ocr scan.pdf ocr.pdf --lang en --dpi 200
+  has "ocr text layer" "Alice 123" text ocr.pdf
+  has "ocr search" "Hello World" search ocr.pdf "Hello World"
+  rc "ocr skips pages with text" 1 ocr ocr.pdf again.pdf
+  has "ocr skip message" "already has text" ocr ocr.pdf again.pdf
+  has "ocr --force" "recognised 1 page(s)" ocr ocr.pdf again.pdf --force --pages 1
+  has "ocr to stdout" "Hello World" ocr scan.pdf - --lang zh+en
+  ok "ocr to txt" ocr scan.pdf scan.txt
+  if grep -q "Alice 123" scan.txt; then pass=$((pass + 1)); else : >out.log; bad "ocr txt content"; fi
+  rc "ocr bad pages" 1 ocr scan.pdf bad.pdf --pages 5
+  rc "ocr bad lang" 1 ocr scan.pdf bad.pdf --lang xx
+  rc "ocr bad dpi" 1 ocr scan.pdf bad.pdf --dpi abc
+else
+  echo "cli_tests: OCR plugin not built, OCR checks skipped"
+fi
+
 # ---- compare ------------------------------------------------------------------------------
 rc "compare identical" 0 compare d.pdf d.pdf
 rc "compare different" 1 compare d.pdf o.pdf

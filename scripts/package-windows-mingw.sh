@@ -48,6 +48,14 @@ for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
   cp "$found" "$OUT/"
 done
 
+# Optional plugins: each is a folder of its own (plugins/<id>) next to the program,
+# found at run time; deleting the folder removes the feature.
+for d in "$BUILD"/plugins/*/; do
+  [ -d "$d" ] || continue
+  mkdir -p "$OUT/plugins/$(basename "$d")"
+  cp -r "$d". "$OUT/plugins/$(basename "$d")/"
+done
+
 [ -n "$QM" ] && cp "$QM" "$OUT/translations/qtbase_zh_CN.qm"
 cat > "$OUT/qt.conf" <<'EOF'
 [Paths]
@@ -102,6 +110,7 @@ done
 (cd dist && rm -f "$NAME.zip" && zip -qr9 "$NAME.zip" "$NAME")
 echo "Unpacked: $(du -sb "$OUT" | cut -f1) bytes"
 echo "Loaded at start-up (no file): $startup bytes"
+for d in "$OUT"/plugins/*/; do [ -d "$d" ] && echo "Plugin $(basename "$d"): $(du -sb "$d" | cut -f1) bytes"; done
 echo "Zip:      $(stat -c %s "dist/$NAME.zip") bytes  -> dist/$NAME.zip"
 for p in "$OUT"/plugins/*/; do
   [ -d "$p" ] && echo "Plugin:   $(basename "$p") $(du -sb "$p" | cut -f1) bytes"

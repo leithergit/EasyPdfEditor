@@ -12,6 +12,7 @@
 
 #include "easypdf/document.h"
 #include "easypdf/signature.h"
+#include "easypdf/ocr.h"
 #include "easypdf/structure.h"
 #include "fileio.h"
 
@@ -58,7 +59,7 @@ struct Args {
 const std::set<std::string> kFlags = {
     "a4", "case", "word", "no-print", "no-copy", "no-modify", "incremental", "linearize",
     "ellipse", "retag", "comments", "bookmarks", "forms", "keep-metadata", "keep-attachments",
-    "keep-js", "arrow", "no-border"};
+    "keep-js", "arrow", "no-border", "force"};
 // Options that take several values (joined with spaces), e.g. --rect PAGE X1 Y1 X2 Y2.
 const std::map<std::string, int> kArity = {{"rect", 5}};
 
@@ -297,6 +298,12 @@ Structure
   page-labels IN OUT SPEC               e.g. "1:r,5:D" (page:style[:prefix[:first]])
   sanitize IN OUT [--comments] [--bookmarks] [--forms] [--keep-metadata] [--keep-attachments]
         [--keep-js]                     remove hidden information
+
+OCR (needs the OCR plugin folder in <program>/plugins/ocr)
+  ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force]
+                                        make scanned pages searchable (invisible text layer);
+                                        OUT ending in .txt (or -) writes the recognised text
+                                        instead; pages with text are skipped unless --force
 
 Attachments
   attachments IN                        list embedded files
@@ -1164,6 +1171,38 @@ static int run(int argc, char** argv) {
     std::cout << sigs.size() << " signature(s), " << sigs.size() - bad << " valid\n";
     if (!checked && !sigs.empty()) return 2;
     return bad ? 3 : 0;
+  }
+
+  // ---- OCR (plugin) -------------------------------------------------------------------
+  if (cmd == "ocr") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    OcrOptions o;
+    if (!range(*d, a.get("pages", a.get("range", "1-")), &o.pages)) return 1;
+    o.lang = a.get("lang", o.lang);
+    o.dpi = a.geti("dpi", o.dpi);
+    o.force = a.has("force");
+    std::string err;
+    const std::string& outPath = p[1];
+    bool toText = outPath == "-" || (outPath.size() > 4 && outPath.compare(outPath.size() - 4, 4, ".txt") == 0);
+    if (toText) {
+      std::vector<OcrPageResult> res;
+      if (!ocrRecognize(*d, o, &res, &err)) return fail("ocr", err);
+      std::string text = ocrResultText(res);
+      if (outPath == "-") {
+        std::cout << text;
+        return 0;
+      }
+      return writeBytes(outPath, Bytes(text.begin(), text.end()));
+    }
+    OcrReport r;
+    auto nd = ocrPages(*d, o, &r, nullptr, &err);
+    if (!nd) return fail("ocr", err);
+    if (!save(*nd, outPath, a)) return 1;
+    std::cout << "recognised " << r.recognised << " page(s), " << r.words << " word(s); skipped "
+              << r.skipped << " page(s) that already have text\n";
+    return 0;
   }
 
   usage();
