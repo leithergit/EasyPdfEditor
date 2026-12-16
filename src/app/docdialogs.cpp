@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -21,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include "dialogs.h"
+#include "easypdf/plugins.h"
 #include "mainwindow.h"
 
 using namespace easypdf;
@@ -504,4 +506,12 @@ void MainWindow::rectDrawn(PageView::Tool tool, int page, RectF r) {
   runTransform(tr("Add Form Field"), [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
     return addFormField(in, pw, spec, out, e);
   });
+}
+
+QString pluginMissingText(const QString& what, const char* id) {
+  const easypdf::PluginPackage p = easypdf::pluginPackage(id);
+  return QCoreApplication::translate("Plugins", "%1\n\nTo add it, unpack %2 into the program folder %3 (it adds "
+                                                "the folder %4), then try again.")
+      .arg(what, QString::fromStdString(p.archive), QDir::toNativeSeparators(QString::fromStdString(p.into)),
+           QString::fromStdString(p.adds));
 }

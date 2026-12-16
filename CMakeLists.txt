@@ -76,7 +76,7 @@ add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 if(NOT MSVC)
   # Rarely used, never on a hot path: optimise these for size.
-  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp PROPERTIES COMPILE_OPTIONS -Os)
+  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp PROPERTIES COMPILE_OPTIONS -Os)
 endif()
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
@@ -149,7 +149,8 @@ endif()
 
 # ---------------------------------------------------------------- plugins
 if(EASYPDF_BUILD_SIGN_PLUGIN)
-  add_subdirectory(plugins/sign)
+  # Its own build folder: <build>/plugins/sign holds only what ships (like plugins/ocr).
+  add_subdirectory(plugins/sign ${CMAKE_BINARY_DIR}/plugins-build/sign)
 endif()
 
 # ---------------------------------------------------------------- GUI
@@ -289,7 +290,8 @@ if(EASYPDF_BUILD_PLUGINS)
   endif()
   if(MINGW)
     # Its own process in plugins/xfa/: it cannot see the app's libstdc++/libgcc DLLs.
-    target_link_options(easypdf-xfa-helper PRIVATE -static)
+    # -municode: wmain, so file names in any language reach the helper intact.
+    target_link_options(easypdf-xfa-helper PRIVATE -static -municode)
   elseif(UNIX AND NOT APPLE)
     target_link_libraries(easypdf-xfa-helper PRIVATE ${CMAKE_DL_LIBS})
   endif()
@@ -312,6 +314,20 @@ if(EASYPDF_BUILD_TESTS)
   add_executable(feature_tests tests/feature_tests.cpp)
   target_link_libraries(feature_tests PRIVATE easypdf_core)
   add_test(NAME feature_tests COMMAND feature_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  # Two broken "plugins" in <build>/test-plugins/<id>/ (never packaged) for the loader tests.
+  foreach(_fake noentry badabi)
+    add_library(easypdf-fake-${_fake} MODULE tests/fake_plugin.c)
+    set_target_properties(easypdf-fake-${_fake} PROPERTIES OUTPUT_NAME easypdf-${_fake}
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugins/${_fake}"
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugins/${_fake}" C_VISIBILITY_PRESET hidden)
+    if(WIN32)
+      set_target_properties(easypdf-fake-${_fake} PROPERTIES PREFIX "")
+    elseif(APPLE)
+      set_target_properties(easypdf-fake-${_fake} PROPERTIES SUFFIX ".dylib")
+    endif()
+    add_dependencies(feature_tests easypdf-fake-${_fake})
+  endforeach()
+  target_compile_definitions(easypdf-fake-badabi PRIVATE EP_FAKE_BAD_ABI)
   # Digital signatures (needs the plugin built into <build>/plugins/sign), see tests/sign_tests.cpp.
   if(TARGET easypdf-sign)
     add_executable(sign_tests tests/sign_tests.cpp)

@@ -29,3 +29,7 @@ class FormDialog : public QDialog {
 };
 
 easypdf::Color toColor(const QColor& c);
+
+// For a missing plugin `id`: `what` (e.g. "The OCR plugin is not installed.") followed by how
+// to add it (unpack its archive into the program folder), in the UI language.
+QString pluginMissingText(const QString& what, const char* id);

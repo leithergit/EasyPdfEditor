@@ -233,7 +233,9 @@ ZH = {
  'Cancel': '取消',
  'Recognising text: page %1 of %2...': '正在识别文字：第 %1 页，共 %2 页...',
  'OCR': 'OCR',
- 'The OCR plugin is not installed. To add it, copy the "ocr" folder from the plugins folder of the EasyPdf Editor download into %1 and try again.': '未安装 OCR 插件。请把 EasyPdf Editor 下载包 plugins 文件夹中的“ocr”文件夹复制到 %1，然后重试。',
+ 'The OCR plugin is not installed.': '未安装 OCR 插件。',
+ '%1\n\nTo add it, unpack %2 into the program folder %3 (it adds the folder %4), then try again.':
+     '%1\n\n添加方法：把 %2 解压到程序文件夹 %3（会添加文件夹 %4），然后重试。',
  'Recognise Text (OCR)': '识别文字 (OCR)',
  'OCR: %1 page(s) recognised, %2 word(s); %3 page(s) with text skipped': 'OCR：已识别 %1 页，%2 个词；跳过 %3 个已有文字的页面',
  'OCR to Text': 'OCR 识别为文本',
@@ -244,7 +246,7 @@ ZH = {
  'Cannot write %1': '无法写入 %1',
  'Cancel': '取消',
  'Convert to PDF': '转换为 PDF',
- 'The Office conversion plugin (plugins/office) is not installed.': '没有找到 Office 转换插件（plugins/office）。',
+ 'The Office conversion plugin is not installed.': '未安装 Office 转换插件。',
  'Documents (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv *.et *.ppt *.pptx *.pps *.ppsx *.odp *.dps *.txt);;All files (*)': '文档 (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv *.et *.ppt *.pptx *.pps *.ppsx *.odp *.dps *.txt);;所有文件 (*)',
  'Converting %1...': '正在转换 %1...',
  'No program to convert this file was found. Microsoft Office, WPS Office or LibreOffice is needed; EasyPdf does not install anything.\n\nIf you have a portable LibreOffice, choose its folder.': '没有找到能转换此文件的程序。需要 Microsoft Office、WPS Office 或 LibreOffice；EasyPdf 不会安装任何软件。\n\n如果你有绿色版 LibreOffice，请选择它所在的文件夹。',
@@ -270,7 +272,7 @@ ZH = {
  'Cannot read the files.': '无法读取这些文件。',
  'Lay Out XFA Form': '排版 XFA 表单',
  'The XFA engine is missing. Run fetch-pdfium-xfa in the plugins/xfa folder to download it (about 30 MB, nothing is installed).': '缺少 XFA 引擎。请运行 plugins/xfa 文件夹里的 fetch-pdfium-xfa 下载（约 30 MB，不会安装任何东西）。',
- 'Dynamic XFA forms need the XFA plugin (plugins/xfa) and its engine. Without them, the form data can still be exported and imported.': '动态 XFA 表单需要 XFA 插件（plugins/xfa）及其引擎。没有它们时，仍可导出和导入表单数据。',
+ 'Dynamic XFA forms need the XFA plugin and its engine. Without them, the form data can still be exported and imported.': '动态 XFA 表单需要 XFA 插件及其引擎。没有它们时，仍可导出和导入表单数据。',
  'Laying out %1...': '正在排版 %1...',
 }
 # Shortcuts and formats that must stay as they are.

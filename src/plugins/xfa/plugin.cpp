@@ -114,22 +114,37 @@ int run(const std::vector<std::string>& argv, const std::string& password, Sessi
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
   lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
-  STARTUPINFOW si{};
-  si.cb = sizeof si;
-  si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdInput = inR;
-  si.hStdOutput = outW;
-  si.hStdError = outW;
+  STARTUPINFOEXW si{};
+  si.StartupInfo.cb = sizeof si;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = inR;
+  si.StartupInfo.hStdOutput = outW;
+  si.StartupInfo.hStdError = outW;
+  // The helper inherits its two pipe ends and nothing else the app holds open (files, other
+  // pipes): PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+  HANDLE inherit[2] = {inR, outW};
+  SIZE_T attrSize = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+  std::vector<char> attrBuf(attrSize);
+  auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+  const bool inited = attrSize && InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize);
+  const bool listed = inited && UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                                                         sizeof inherit, nullptr, nullptr);
+  si.lpAttributeList = listed ? attrs : nullptr;
   PROCESS_INFORMATION pi{};
-  const BOOL started = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
-                                      nullptr, nullptr, &si, &pi);
+  const BOOL started =
+      listed && CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE,
+                               CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                               &si.StartupInfo, &pi);
+  const DWORD startError = GetLastError();
+  if (inited) DeleteProcThreadAttributeList(attrs);
   CloseHandle(inR);
   CloseHandle(outW);
   if (!started) {
     CloseHandle(inW);
     CloseHandle(outR);
     if (job) CloseHandle(job);
-    s.error = "cannot start " + argv[0] + " (error " + std::to_string(GetLastError()) + ")";
+    s.error = "cannot start " + argv[0] + " (error " + std::to_string(startError) + ")";
     return 1;
   }
   if (job) AssignProcessToJobObject(job, pi.hProcess);

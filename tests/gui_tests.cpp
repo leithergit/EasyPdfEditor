@@ -16,6 +16,7 @@
 #include <atomic>
 #include <memory>
 #include <thread>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
@@ -28,6 +29,16 @@
 #include "../src/app/sidebar.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
+
+#ifdef Q_OS_LINUX
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cstddef>
+#include <cstring>
+#endif
 
 namespace {
 
@@ -767,6 +778,60 @@ TEST(gui_instance_forwards_files) {
   instance::setReceiver(nullptr);
 }
 
+#ifdef Q_OS_LINUX
+// Another local user bound our abstract socket name first: no path goes to it, its "1" does
+// not make this launch quit. Needs root (to run the squatter as another uid).
+TEST(gui_instance_ignores_other_users_socket) {
+  if (geteuid() != 0) {
+    std::printf("  skip: needs root to run a listener as another user\n");
+    return;
+  }
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "in_squat");
+  const QString key = QString("EasyPdfSquat%1").arg(QCoreApplication::applicationPid());
+  const QByteArray name = (key + ".Instance." + QString::number(getuid())).toUtf8();
+  int report[2], ready[2];
+  CHECK(pipe(report) == 0 && pipe(ready) == 0);
+  const pid_t pid = fork();
+  if (pid == 0) {  // raw system calls only
+    char got = 0;
+    if (setgid(65534) == 0 && setuid(65534) == 0) {
+      sockaddr_un sa{};
+      sa.sun_family = AF_UNIX;
+      memcpy(sa.sun_path + 1, name.constData(), size_t(name.size()));
+      const int l = socket(AF_UNIX, SOCK_STREAM, 0);
+      if (bind(l, reinterpret_cast<sockaddr*>(&sa), socklen_t(offsetof(sockaddr_un, sun_path) + 1 + name.size())) == 0 &&
+          listen(l, 4) == 0) {
+        (void)!write(ready[1], "r", 1);
+        pollfd p{l, POLLIN, 0};
+        if (poll(&p, 1, 5000) > 0) {
+          const int c = accept(l, nullptr, nullptr);
+          pollfd q{c, POLLIN, 0};
+          char buf[64];
+          got = poll(&q, 1, 1000) > 0 && read(c, buf, sizeof buf) > 0 ? 'd' : 'n';  // data / none
+          (void)!send(c, "1", 1, MSG_NOSIGNAL);  // the old client waited for this "taken"
+        }
+      }
+    }
+    (void)!write(report[1], &got, 1);
+    _exit(0);
+  }
+  close(report[1]);
+  close(ready[1]);
+  char r = 0;
+  CHECK(read(ready[0], &r, 1) == 1);
+  QElapsedTimer t;
+  t.start();
+  CHECK(!instance::forwardOrListen({a}, key));  // not taken: this launch opens the file itself
+  CHECK(t.elapsed() < 1000);
+  char got = 0;
+  CHECK(read(report[0], &got, 1) == 1 && got == 'n');  // it saw our connection, but no data
+  waitpid(pid, nullptr, 0);
+  close(report[0]);
+  close(ready[0]);
+}
+#endif
+
 // Memory with five documents: hidden tabs keep about one screenful of rendered pages.
 TEST(gui_tabs_memory_five_docs) {
   QDir dir(tabsDir());
@@ -803,6 +868,14 @@ TEST(gui_tabs_memory_five_docs) {
 
 // The plugin features are in the menus, need an open document (except converting to PDF), and
 // none of them loads a plugin until it is used.
+// A missing plugin's message names the archive to unpack and where.
+TEST(gui_plugin_missing_text) {
+  const QString t = pluginMissingText("The OCR plugin is not installed.", "ocr");
+  CHECK(t.startsWith("The OCR plugin is not installed.") && t.contains("EasyPdfEditor-") &&
+        t.contains("-plugin-ocr-") && t.contains(QDir::toNativeSeparators(QCoreApplication::applicationDirPath())) &&
+        t.contains("plugins"));
+}
+
 TEST(gui_plugin_menu_actions) {
   QDir dir(tabsDir());
   const QString a = writeDoc(dir, "pl_a");

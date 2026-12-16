@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "dialogs.h"
 #include "easypdf/convert.h"
 #include "easypdf/xfa.h"
 
@@ -85,7 +86,8 @@ void showDone(QWidget* parent, const QString& title, const QString& path) {
 QString convertToPdfDialog(QWidget* parent) {
   const QString title = Convert::tr("Convert to PDF");
   if (!easypdf::officePluginAvailable()) {
-    QMessageBox::warning(parent, title, Convert::tr("The Office conversion plugin (plugins/office) is not installed."));
+    QMessageBox::warning(parent, title,
+                         pluginMissingText(Convert::tr("The Office conversion plugin is not installed."), "office"));
     return {};
   }
   const QString in = QFileDialog::getOpenFileName(
@@ -131,7 +133,8 @@ QString convertToPdfDialog(QWidget* parent) {
 void exportOfficeDialog(QWidget* parent, const QString& pdfPath) {
   const QString title = Convert::tr("Export to Office");
   if (!easypdf::officePluginAvailable()) {
-    QMessageBox::warning(parent, title, Convert::tr("The Office conversion plugin (plugins/office) is not installed."));
+    QMessageBox::warning(parent, title,
+                         pluginMissingText(Convert::tr("The Office conversion plugin is not installed."), "office"));
     return;
   }
   if (pdfPath.isEmpty()) {
@@ -233,8 +236,9 @@ QString xfaLayoutDialog(QWidget* parent, const QString& pdfPath, const QString& 
         easypdf::xfaPluginAvailable()
             ? Convert::tr("The XFA engine is missing. Run fetch-pdfium-xfa in the plugins/xfa folder to download "
                           "it (about 30 MB, nothing is installed).")
-            : Convert::tr("Dynamic XFA forms need the XFA plugin (plugins/xfa) and its engine. Without them, "
-                          "the form data can still be exported and imported."));
+            : pluginMissingText(Convert::tr("Dynamic XFA forms need the XFA plugin and its engine. Without "
+                                            "them, the form data can still be exported and imported."),
+                                "xfa"));
     return {};
   }
   QFileInfo fi(pdfPath);

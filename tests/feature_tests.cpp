@@ -8,8 +8,20 @@
 #include <cmath>
 #include <fstream>
 #include <set>
+#include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
+#include "../src/plugin/easypdf_plugin.h"
 #include "easypdf/ocr.h"
+#include "easypdf/plugins.h"
 #include "easypdf/structure.h"
 #include "easypdf/xfa.h"
 #include "test_support.h"
@@ -1284,6 +1296,71 @@ TEST(set_metadata_updates_xmp_and_label_style_0) {
   CHECK(!has(toStr(out), "xmpmeta"));
 }
 
+// --------------------------------------------------------------- plugin loader
+static bool libraryMapped(const std::string& path) {
+#ifdef _WIN32
+  int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+  for (wchar_t& c : w)
+    if (c == L'/') c = L'\\';
+  return GetModuleHandleW(w.c_str()) != nullptr;
+#else
+  void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+  if (h) dlclose(h);
+  return h != nullptr;
+#endif
+}
+
+static void setPluginPath(const char* v) {
+#ifdef _WIN32
+  _putenv_s("EASYPDF_PLUGIN_PATH", v ? v : "");
+#else
+  if (v) setenv("EASYPDF_PLUGIN_PATH", v, 1);
+  else unsetenv("EASYPDF_PLUGIN_PATH");
+#endif
+}
+
+// Libraries that are not usable plugins are unloaded again; a relative EASYPDF_PLUGIN_PATH entry
+// is taken from the current folder (the build folder: <build>/test-plugins, see CMakeLists.txt);
+// a missing plugin's message says how to add it.
+TEST(plugin_loader_rejects_and_unloads) {
+  const char* old = std::getenv("EASYPDF_PLUGIN_PATH");
+  const std::string saved = old ? old : "";
+  setPluginPath("test-plugins");
+  const std::vector<std::string> dirs = pluginSearchDirs();
+  CHECK(!dirs.empty() && dirs[0].size() > 13 && dirs[0].compare(dirs[0].size() - 13, 13, "/test-plugins") == 0);
+#ifdef _WIN32
+  CHECK(dirs.size() > 0 && dirs[0].size() > 2 && dirs[0][1] == ':');
+  const std::string pre = "/easypdf-", suf = ".dll";
+#else
+  CHECK(!dirs.empty() && dirs[0][0] == '/');
+  const std::string pre = "/libeasypdf-", suf = ".so";
+#endif
+  if (!pluginAvailable("noentry") || !pluginAvailable("badabi")) {
+    std::cout << "  (skipped: test-plugins not found in the current folder)\n";
+    setPluginPath(old ? saved.c_str() : nullptr);
+    return;
+  }
+  std::string err;
+  CHECK(!loadPlugin("noentry", &err) && err.find("is not an EasyPdf plugin") != std::string::npos);
+  CHECK(!libraryMapped(dirs[0] + "/noentry" + pre + "noentry" + suf));
+  err.clear();
+  CHECK(!loadPlugin("badabi", &err) && err.find("another plugin version") != std::string::npos);
+  CHECK(!libraryMapped(dirs[0] + "/badabi" + pre + "badabi" + suf));
+  CHECK(!loadPlugin("badabi", &err) && !pluginHost("badabi"));  // a second try fails the same way
+  err.clear();
+  CHECK(!loadPlugin("nosuchplugin", &err));
+  CHECK(err.find("plugin \"nosuchplugin\" is not installed: unpack EasyPdfEditor-") == 0);
+  CHECK(err.find("-plugin-nosuchplugin-") != std::string::npos && err.find("nosuchplugin)") != std::string::npos);
+  CHECK(err.find('\n') == std::string::npos);
+  const PluginPackage pk = pluginPackage("ocr");
+  CHECK(pk.archive.find("EasyPdfEditor-") == 0 && pk.archive.find("-plugin-ocr-") != std::string::npos);
+  CHECK(!pk.into.empty() && pk.adds.find("plugins") != std::string::npos &&
+        pk.adds.compare(pk.adds.size() - 3, 3, "ocr") == 0);
+  setPluginPath(old ? saved.c_str() : nullptr);
+}
+
 // --------------------------------------------------------------- OCR (plugin)
 // Characters of `ref` (white space ignored) that OCR got wrong, as a share of all of them:
 // edit distance / length.
@@ -1395,6 +1472,22 @@ TEST(ocr_text_layer) {
   OcrOptions stop;
   stop.progress = [](int, int) { return false; };
   CHECK(!ocrPages(*scan, stop, nullptr, nullptr, &err) && err == "cancelled");
+  // An exception out of a run (here from the progress callback; in real life bad_alloc while
+  // rendering) leaves the shared plugin host as it was and closes the engine: later runs work.
+  {
+    EpHost* host = pluginHost("ocr");
+    const auto prog = host->progress;
+    void* ctx = host->ctx;
+    OcrOptions boom;
+    boom.progress = [](int, int) -> bool { throw std::runtime_error("boom"); };
+    bool threw = false;
+    try {
+      ocrPages(*scan, boom, nullptr, nullptr, &err);
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    CHECK(threw && host->progress == prog && host->ctx == ctx);
+  }
   // OCR to text, one page, forced.
   OcrOptions one;
   one.pages = {0};

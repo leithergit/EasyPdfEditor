@@ -68,16 +68,22 @@ int fail(const std::string& s) {
   return 1;
 }
 
+#ifdef _WIN32
+std::string narrow(const std::wstring& w) {
+  int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
+  std::string s(len, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), &s[0], len, nullptr, nullptr);
+  return s;
+}
+#endif
+
 std::string exeDir() {
 #ifdef _WIN32
   wchar_t buf[MAX_PATH * 2];
   DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH * 2);
   std::wstring w(buf, n);
   w.resize(w.find_last_of(L"\\/") + 1);
-  int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
-  std::string s(len, '\0');
-  WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), &s[0], len, nullptr, nullptr);
-  return s;
+  return narrow(w);
 #elif defined(__APPLE__)
   char buf[4096];
   uint32_t size = sizeof buf;
@@ -109,7 +115,11 @@ FILE* openFile(const std::string& p, const char* mode) { return std::fopen(p.c_s
 
 bool loadPdfium(std::string& err) {
   std::string path;
+#ifdef _WIN32
+  if (const wchar_t* e = _wgetenv(L"EASYPDF_XFA_PDFIUM")) path = narrow(e);
+#else
   if (const char* e = std::getenv("EASYPDF_XFA_PDFIUM")) path = e;
+#endif
 #ifdef _WIN32
   if (path.empty()) path = exeDir() + "pdfium.dll";
   // LOAD_WITH_ALTERED_SEARCH_PATH: the DLL's own folder first, never the app's pdfium.dll.
@@ -296,9 +306,8 @@ int flatten(Doc& in, const std::string& outPath, int dpi) {
   return 0;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int run(const std::vector<std::string>& argv) {
+  const size_t argc = argv.size();
   const std::string cmd = argc > 1 ? argv[1] : "";
   if (!((cmd == "count" && argc == 3) || (cmd == "flatten" && argc == 5))) {
     std::fprintf(stderr, "usage: easypdf-xfa-helper count IN | flatten IN OUT DPI  (password on stdin)\n");
@@ -322,9 +331,24 @@ int main(int argc, char** argv) {
       rc = fail(err);
     } else {
       say("pages " + std::to_string(d.pages));
-      rc = cmd == "count" ? (say("ok"), 0) : flatten(d, argv[3], std::max(72, std::min(600, std::atoi(argv[4]))));
+      rc = cmd == "count" ? (say("ok"), 0)
+                          : flatten(d, argv[3], std::max(72, std::min(600, std::atoi(argv[4].c_str()))));
     }
   }
   P.FPDF_DestroyLibrary();
   return rc;
 }
+
+}  // namespace
+
+#ifdef _WIN32
+// wmain (linked with -municode): the arguments arrive as UTF-16, so file names in any language
+// survive (main's argv is in the ANSI code page).
+int wmain(int argc, wchar_t** wargv) {
+  std::vector<std::string> args;
+  for (int i = 0; i < argc; ++i) args.push_back(narrow(wargv[i]));
+  return run(args);
+}
+#else
+int main(int argc, char** argv) { return run(std::vector<std::string>(argv, argv + argc)); }
+#endif

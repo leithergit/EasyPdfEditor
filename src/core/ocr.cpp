@@ -36,6 +36,28 @@ int pluginProgress(void* ctx, int done, int total) {
   if (!c->opt->progress(step, c->total)) c->cancelled = true;
   return c->cancelled ? 0 : 1;
 }
+
+// One OCR run: points the shared plugin host at this call's progress, and on every way out
+// (an exception from rendering included) puts the host back, frees a result and closes the engine.
+struct OcrRun {
+  const EpOcrApi* api;
+  void* engine;
+  EpHost* host;
+  EpHost saved;
+  EpOcrResult* result = nullptr;
+  OcrRun(const EpOcrApi* a, void* e, ProgressCtx* pc) : api(a), engine(e), host(pluginHost("ocr")), saved(*host) {
+    host->progress = pluginProgress;
+    host->ctx = pc;
+  }
+  ~OcrRun() {
+    if (result) api->freeResult(result);
+    host->progress = saved.progress;
+    host->ctx = saved.ctx;
+    api->close(engine);
+  }
+  OcrRun(const OcrRun&) = delete;
+  OcrRun& operator=(const OcrRun&) = delete;
+};
 }  // namespace
 
 std::string ocrLanguages(std::string* error) {
@@ -62,11 +84,8 @@ bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResul
     if (error) *error = err[0] ? err : "the OCR engine could not start";
     return false;
   }
-  EpHost* host = pluginHost("ocr");
-  EpHost saved = *host;
   ProgressCtx pc{&opt, 0, int(pages.size()) * 100};
-  host->progress = pluginProgress;
-  host->ctx = &pc;
+  OcrRun run(api, engine, &pc);
   const int dpi = std::max(50, std::min(600, opt.dpi));
   const float scale = dpi / 72.f;
   bool ok = true;
@@ -107,7 +126,7 @@ bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResul
       pc.cancelled = true;
       break;
     }
-    EpOcrResult* r = nullptr;
+    EpOcrResult*& r = run.result;
     if (api->recognize(engine, grey.data(), w, h, w, dpi, &r, err, sizeof err) != 0 || !r) {
       if (!pc.cancelled && error) *error = err[0] ? err : "OCR failed";
       ok = false;
@@ -148,11 +167,9 @@ bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResul
       res.words.push_back(std::move(wd));
     }
     api->freeResult(r);
+    r = nullptr;
     out->push_back(std::move(res));
   }
-  host->progress = saved.progress;
-  host->ctx = saved.ctx;
-  api->close(engine);
   if (pc.cancelled) {
     if (error) *error = "cancelled";
     return false;
