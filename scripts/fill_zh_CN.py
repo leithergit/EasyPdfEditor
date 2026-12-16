@@ -10,6 +10,9 @@ import re
 import sys
 
 ZH = {
+ '%1 has %n digital signature(s). Saving after redaction rewrites the whole file, and the signatures will no longer be valid. Save anyway?': '%1 有 %n 个数字签名。涂黑（删除内容）后保存会重写整个文件，签名将不再有效。仍要保存吗？',
+ 'Reloaded %1': '已重新载入 %1',
+ 'The digital signature plugin is not installed.': '未安装数字签名插件。',
  'Con&vert Office File to PDF...': '将 Office 文件转为 PDF(&V)...',
  'Export to O&ffice (Word, Excel, PowerPoint)...': '导出为 Office（Word、Excel、PowerPoint）(&F)...',
  'Recognise Te&xt (OCR)...': '识别文字 (OCR)(&X)...',

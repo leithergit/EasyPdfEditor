@@ -181,954 +181,962 @@ If you have a portable LibreOffice, choose its folder.</source>
 <context>
     <name>MainWindow</name>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="239"/>
+        <location filename="../src/app/mainwindow.cpp" line="240"/>
         <source>Main</source>
         <translation>主工具栏</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="247"/>
+        <location filename="../src/app/mainwindow.cpp" line="248"/>
         <source>&amp;File</source>
         <translation>文件(&amp;F)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="257"/>
+        <location filename="../src/app/mainwindow.cpp" line="258"/>
         <source>&amp;Open...</source>
         <translation>打开(&amp;O)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="258"/>
+        <location filename="../src/app/mainwindow.cpp" line="259"/>
         <source>New from &amp;Images...</source>
         <translation>从图片新建(&amp;I)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="262"/>
+        <location filename="../src/app/mainwindow.cpp" line="263"/>
         <source>&amp;Save</source>
         <translation>保存(&amp;S)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="263"/>
+        <location filename="../src/app/mainwindow.cpp" line="264"/>
         <source>Save &amp;As...</source>
         <translation>另存为(&amp;A)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="264"/>
+        <location filename="../src/app/mainwindow.cpp" line="265"/>
         <source>Save &amp;Optimized Copy...</source>
         <translation>压缩另存为(&amp;O)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="266"/>
+        <location filename="../src/app/mainwindow.cpp" line="267"/>
         <source>&amp;Protect with Password...</source>
         <translation>加密(&amp;P)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="267"/>
+        <location filename="../src/app/mainwindow.cpp" line="268"/>
         <source>&amp;Remove Password...</source>
         <translation>移除密码(&amp;R)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="269"/>
+        <location filename="../src/app/mainwindow.cpp" line="270"/>
         <source>&amp;Export Pages...</source>
         <translation>导出页面(&amp;E)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="271"/>
+        <location filename="../src/app/mainwindow.cpp" line="272"/>
         <source>Propert&amp;ies...</source>
         <translation>文档属性(&amp;I)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="271"/>
+        <location filename="../src/app/mainwindow.cpp" line="272"/>
         <source>Ctrl+D</source>
         <translation>Ctrl+D</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="272"/>
+        <location filename="../src/app/mainwindow.cpp" line="273"/>
         <source>&amp;Print...</source>
         <translation>打印(&amp;P)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="274"/>
+        <location filename="../src/app/mainwindow.cpp" line="275"/>
         <source>&amp;Quit</source>
         <translation>退出(&amp;Q)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="277"/>
+        <location filename="../src/app/mainwindow.cpp" line="278"/>
         <source>&amp;Edit</source>
         <translation>编辑(&amp;E)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="278"/>
+        <location filename="../src/app/mainwindow.cpp" line="279"/>
         <source>&amp;Undo</source>
         <translation>撤销(&amp;U)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="279"/>
+        <location filename="../src/app/mainwindow.cpp" line="280"/>
         <source>&amp;Redo</source>
         <translation>重做(&amp;R)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="281"/>
+        <location filename="../src/app/mainwindow.cpp" line="282"/>
         <source>&amp;Copy Text</source>
         <translation>复制文字(&amp;C)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="284"/>
+        <location filename="../src/app/mainwindow.cpp" line="285"/>
         <source>Delete Selected &amp;Annotation</source>
         <translation>删除选中的批注(&amp;A)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="286"/>
+        <location filename="../src/app/mainwindow.cpp" line="287"/>
         <source>&amp;Find...</source>
         <translation>查找(&amp;F)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="288"/>
+        <location filename="../src/app/mainwindow.cpp" line="289"/>
         <source>Find &amp;Next</source>
         <translation>查找下一个(&amp;N)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="289"/>
+        <location filename="../src/app/mainwindow.cpp" line="290"/>
         <source>Find &amp;Previous</source>
         <translation>查找上一个(&amp;P)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="292"/>
+        <location filename="../src/app/mainwindow.cpp" line="293"/>
         <source>&amp;View</source>
         <translation>视图(&amp;V)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="297"/>
+        <location filename="../src/app/mainwindow.cpp" line="298"/>
         <source>Show or hide the sidebar (F4)</source>
         <translation>显示或隐藏侧边栏（F4）</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="300"/>
+        <location filename="../src/app/mainwindow.cpp" line="301"/>
         <source>Zoom &amp;In</source>
         <translation>放大(&amp;I)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="301"/>
+        <location filename="../src/app/mainwindow.cpp" line="302"/>
         <source>Zoom &amp;Out</source>
         <translation>缩小(&amp;O)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="302"/>
+        <location filename="../src/app/mainwindow.cpp" line="303"/>
         <source>Fit &amp;Width</source>
         <translation>适合宽度(&amp;W)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="303"/>
+        <location filename="../src/app/mainwindow.cpp" line="304"/>
         <source>Ctrl+2</source>
         <translation>Ctrl+2</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="304"/>
+        <location filename="../src/app/mainwindow.cpp" line="305"/>
         <source>Fit &amp;Page</source>
         <translation>适合页面(&amp;P)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="304"/>
+        <location filename="../src/app/mainwindow.cpp" line="305"/>
         <source>Ctrl+1</source>
         <translation>Ctrl+1</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="305"/>
+        <location filename="../src/app/mainwindow.cpp" line="306"/>
         <source>&amp;Actual Size</source>
         <translation>实际大小(&amp;A)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="305"/>
+        <location filename="../src/app/mainwindow.cpp" line="306"/>
         <source>Ctrl+0</source>
         <translation>Ctrl+0</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="307"/>
+        <location filename="../src/app/mainwindow.cpp" line="308"/>
         <source>&amp;Two Pages</source>
         <translation>双页显示(&amp;T)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="312"/>
+        <location filename="../src/app/mainwindow.cpp" line="313"/>
         <source>&amp;Night Mode</source>
         <translation>夜间模式(&amp;N)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="314"/>
+        <location filename="../src/app/mainwindow.cpp" line="315"/>
         <source>Ctrl+Shift+N</source>
         <translation>Ctrl+Shift+N</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="316"/>
+        <location filename="../src/app/mainwindow.cpp" line="317"/>
         <source>&amp;Full Screen</source>
         <translation>全屏(&amp;F)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="321"/>
+        <location filename="../src/app/mainwindow.cpp" line="322"/>
         <source>&amp;Go to Page...</source>
         <translation>跳转到页(&amp;G)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="323"/>
+        <location filename="../src/app/mainwindow.cpp" line="324"/>
         <source>Go to Page</source>
         <translation>跳转到页</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="323"/>
+        <location filename="../src/app/mainwindow.cpp" line="324"/>
         <source>Page:</source>
         <translation>页码：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="326"/>
+        <location filename="../src/app/mainwindow.cpp" line="327"/>
         <source>Ctrl+G</source>
         <translation>Ctrl+G</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="293"/>
+        <location filename="../src/app/mainwindow.cpp" line="294"/>
         <source>&amp;Sidebar</source>
         <translation>侧边栏(&amp;S)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="296"/>
+        <location filename="../src/app/mainwindow.cpp" line="297"/>
         <source>F4</source>
         <translation>F4</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="338"/>
+        <location filename="../src/app/mainwindow.cpp" line="339"/>
         <source>&amp;Pages</source>
         <translation>页面(&amp;P)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="339"/>
+        <location filename="../src/app/mainwindow.cpp" line="340"/>
         <source>Rotate &amp;Left</source>
         <translation>向左旋转(&amp;L)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="339"/>
+        <location filename="../src/app/mainwindow.cpp" line="340"/>
         <source>Ctrl+Shift+-</source>
         <translation>Ctrl+Shift+-</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="340"/>
+        <location filename="../src/app/mainwindow.cpp" line="341"/>
         <source>Rotate &amp;Right</source>
         <translation>向右旋转(&amp;R)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="340"/>
+        <location filename="../src/app/mainwindow.cpp" line="341"/>
         <source>Ctrl+Shift++</source>
         <translation>Ctrl+Shift++</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="342"/>
+        <location filename="../src/app/mainwindow.cpp" line="343"/>
         <source>Insert &amp;Blank Page</source>
         <translation>插入空白页(&amp;B)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="343"/>
+        <location filename="../src/app/mainwindow.cpp" line="344"/>
         <source>Insert Pages from &amp;File...</source>
         <translation>从文件插入页面(&amp;F)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="343"/>
+        <location filename="../src/app/mainwindow.cpp" line="344"/>
         <source>Ctrl+Shift+I</source>
         <translation>Ctrl+Shift+I</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="344"/>
+        <location filename="../src/app/mainwindow.cpp" line="345"/>
         <source>&amp;Delete Pages</source>
         <translation>删除页面(&amp;D)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="344"/>
+        <location filename="../src/app/mainwindow.cpp" line="345"/>
         <source>Ctrl+Shift+D</source>
         <translation>Ctrl+Shift+D</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="346"/>
+        <location filename="../src/app/mainwindow.cpp" line="347"/>
         <source>Move Page &amp;Up</source>
         <translation>页面上移(&amp;U)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="347"/>
+        <location filename="../src/app/mainwindow.cpp" line="348"/>
         <source>Move Page Do&amp;wn</source>
         <translation>页面下移(&amp;W)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="348"/>
+        <location filename="../src/app/mainwindow.cpp" line="349"/>
         <source>Re&amp;verse Pages</source>
         <translation>倒序排列页面(&amp;V)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="349"/>
+        <location filename="../src/app/mainwindow.cpp" line="350"/>
         <source>E&amp;xtract Pages...</source>
         <translation>提取页面(&amp;X)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="353"/>
+        <location filename="../src/app/mainwindow.cpp" line="354"/>
         <source>&amp;Tools</source>
         <translation>工具(&amp;T)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="357"/>
+        <location filename="../src/app/mainwindow.cpp" line="358"/>
         <source>Select / Fill Forms</source>
         <translation>选择 / 填写表单</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="357"/>
+        <location filename="../src/app/mainwindow.cpp" line="358"/>
         <source>V</source>
         <translation>V</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="358"/>
+        <location filename="../src/app/mainwindow.cpp" line="359"/>
         <source>Hand</source>
         <translation>抓手</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="358"/>
+        <location filename="../src/app/mainwindow.cpp" line="359"/>
         <source>H</source>
         <translation>H</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="361"/>
+        <location filename="../src/app/mainwindow.cpp" line="362"/>
         <source>Highlight</source>
         <translation>高亮</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="361"/>
+        <location filename="../src/app/mainwindow.cpp" line="362"/>
         <source>Ctrl+Shift+H</source>
         <translation>Ctrl+Shift+H</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="362"/>
+        <location filename="../src/app/mainwindow.cpp" line="363"/>
         <source>Underline</source>
         <translation>下划线</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="363"/>
+        <location filename="../src/app/mainwindow.cpp" line="364"/>
         <source>Strikeout</source>
         <translation>删除线</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="364"/>
+        <location filename="../src/app/mainwindow.cpp" line="365"/>
         <source>Squiggly Underline</source>
         <translation>波浪线</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="367"/>
+        <location filename="../src/app/mainwindow.cpp" line="368"/>
         <source>Pen</source>
         <translation>画笔</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="367"/>
+        <location filename="../src/app/mainwindow.cpp" line="368"/>
         <source>P</source>
         <translation>P</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="368"/>
+        <location filename="../src/app/mainwindow.cpp" line="369"/>
         <source>Rectangle</source>
         <translation>矩形</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="369"/>
+        <location filename="../src/app/mainwindow.cpp" line="370"/>
         <source>Ellipse</source>
         <translation>椭圆</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="370"/>
+        <location filename="../src/app/mainwindow.cpp" line="371"/>
         <source>Line</source>
         <translation>直线</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="370"/>
+        <location filename="../src/app/mainwindow.cpp" line="371"/>
         <source>L</source>
         <translation>L</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="371"/>
+        <location filename="../src/app/mainwindow.cpp" line="372"/>
         <source>Arrow</source>
         <translation>箭头</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="375"/>
+        <location filename="../src/app/mainwindow.cpp" line="376"/>
         <source>Text Box</source>
         <translation>文本框</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="376"/>
+        <location filename="../src/app/mainwindow.cpp" line="377"/>
         <source>Sticky Note</source>
         <translation>便签注释</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="376"/>
+        <location filename="../src/app/mainwindow.cpp" line="377"/>
         <source>N</source>
         <translation>N</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="377"/>
+        <location filename="../src/app/mainwindow.cpp" line="378"/>
         <source>Stamp</source>
         <translation>图章</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="396"/>
+        <location filename="../src/app/mainwindow.cpp" line="397"/>
         <source>Link</source>
         <translation>链接</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="398"/>
+        <location filename="../src/app/mainwindow.cpp" line="399"/>
         <source>Edit Object</source>
         <translation>编辑对象</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="398"/>
+        <location filename="../src/app/mainwindow.cpp" line="399"/>
         <source>O</source>
         <translation>O</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="399"/>
+        <location filename="../src/app/mainwindow.cpp" line="400"/>
         <source>Eraser (delete annotation)</source>
         <translation>橡皮擦（删除批注）</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="399"/>
+        <location filename="../src/app/mainwindow.cpp" line="400"/>
         <source>E</source>
         <translation>E</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="374"/>
+        <location filename="../src/app/mainwindow.cpp" line="375"/>
         <source>Add Text</source>
         <translation>添加文字</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="374"/>
+        <location filename="../src/app/mainwindow.cpp" line="375"/>
         <source>T</source>
         <translation>T</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="379"/>
+        <location filename="../src/app/mainwindow.cpp" line="380"/>
         <source>Add Image</source>
         <translation>添加图片</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="380"/>
+        <location filename="../src/app/mainwindow.cpp" line="381"/>
         <source>Place Signature...</source>
         <translation>放置签名...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="384"/>
+        <location filename="../src/app/mainwindow.cpp" line="385"/>
         <source>Signature image (transparent PNG recommended)</source>
         <translation>签名图片（建议用透明背景 PNG）</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="385"/>
+        <location filename="../src/app/mainwindow.cpp" line="386"/>
         <source>Images (*.png *.jpg *.jpeg)</source>
         <translation>图片 (*.png *.jpg *.jpeg)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="391"/>
+        <location filename="../src/app/mainwindow.cpp" line="392"/>
         <source>Click on the page to place the signature, or drag to size it</source>
         <translation>在页面上单击放置签名，或拖动以调整大小</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1212"/>
+        <location filename="../src/app/mainwindow.cpp" line="1226"/>
         <source>Colour</source>
         <translation>颜色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="430"/>
+        <location filename="../src/app/mainwindow.cpp" line="431"/>
         <source>&amp;Colour...</source>
         <translation>颜色(&amp;C)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="431"/>
+        <location filename="../src/app/mainwindow.cpp" line="432"/>
         <source>Text &amp;Font for CJK...</source>
         <translation>中文字体(&amp;F)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="435"/>
+        <location filename="../src/app/mainwindow.cpp" line="436"/>
         <source>&amp;Document</source>
         <translation>文档(&amp;D)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="436"/>
+        <location filename="../src/app/mainwindow.cpp" line="437"/>
         <source>Add &amp;Watermark...</source>
         <translation>添加水印(&amp;W)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="437"/>
+        <location filename="../src/app/mainwindow.cpp" line="438"/>
         <source>Add Page &amp;Numbers...</source>
         <translation>添加页码(&amp;N)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="465"/>
+        <location filename="../src/app/mainwindow.cpp" line="466"/>
         <source>&amp;Flatten Annotations and Forms</source>
         <translation>拼合批注和表单(&amp;F)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="470"/>
+        <location filename="../src/app/mainwindow.cpp" line="471"/>
         <source>&amp;Help</source>
         <translation>帮助(&amp;H)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="471"/>
+        <location filename="../src/app/mainwindow.cpp" line="472"/>
         <source>&amp;About EasyPdf Editor</source>
         <translation>关于 EasyPdf Editor(&amp;A)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="520"/>
+        <location filename="../src/app/mainwindow.cpp" line="521"/>
         <source>Find in document</source>
         <translation>在文档中查找</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="561"/>
+        <location filename="../src/app/mainwindow.cpp" line="562"/>
         <source>Ready</source>
         <translation>就绪</translation>
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="132"/>
-        <location filename="../src/app/mainwindow.cpp" line="774"/>
+        <location filename="../src/app/mainwindow.cpp" line="780"/>
         <source>Password</source>
         <translation>密码</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="775"/>
+        <location filename="../src/app/mainwindow.cpp" line="781"/>
         <source>%1 is protected. Password:</source>
         <translation>%1 已加密。请输入密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="781"/>
+        <location filename="../src/app/mainwindow.cpp" line="787"/>
         <source>Open</source>
         <translation>打开</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="781"/>
+        <location filename="../src/app/mainwindow.cpp" line="787"/>
         <source>Cannot open %1:
 %2</source>
         <translation>无法打开 %1：
 %2</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="789"/>
+        <location filename="../src/app/mainwindow.cpp" line="795"/>
         <source>Opened %1 (%2 pages)</source>
         <translation>已打开 %1（%2 页）</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="145"/>
+        <location filename="../src/app/mainwindow.cpp" line="146"/>
         <source>Untitled</source>
         <translation>未命名</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="132"/>
+        <location filename="../src/app/mainwindow.cpp" line="133"/>
         <source>Unsaved changes</source>
         <translation>未保存的修改</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="918"/>
+        <location filename="../src/app/mainwindow.cpp" line="924"/>
         <source>Open PDF</source>
         <translation>打开 PDF</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="919"/>
+        <location filename="../src/app/mainwindow.cpp" line="925"/>
         <source>PDF files (*.pdf);;All files (*)</source>
         <translation>PDF 文件 (*.pdf);;所有文件 (*)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="940"/>
-        <location filename="../src/app/mainwindow.cpp" line="966"/>
+        <location filename="../src/app/mainwindow.cpp" line="937"/>
+        <location filename="../src/app/mainwindow.cpp" line="953"/>
+        <location filename="../src/app/mainwindow.cpp" line="980"/>
         <source>Save</source>
         <translation>保存</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="945"/>
+        <location filename="../src/app/mainwindow.cpp" line="959"/>
         <source>Saved %1</source>
         <translation>已保存 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="951"/>
+        <location filename="../src/app/mainwindow.cpp" line="965"/>
         <source>Save As</source>
         <translation>另存为</translation>
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="125"/>
-        <location filename="../src/app/mainwindow.cpp" line="952"/>
-        <location filename="../src/app/mainwindow.cpp" line="960"/>
-        <location filename="../src/app/mainwindow.cpp" line="991"/>
-        <location filename="../src/app/mainwindow.cpp" line="1012"/>
-        <location filename="../src/app/mainwindow.cpp" line="1053"/>
+        <location filename="../src/app/mainwindow.cpp" line="966"/>
+        <location filename="../src/app/mainwindow.cpp" line="974"/>
+        <location filename="../src/app/mainwindow.cpp" line="1005"/>
+        <location filename="../src/app/mainwindow.cpp" line="1026"/>
+        <location filename="../src/app/mainwindow.cpp" line="1067"/>
         <source>PDF files (*.pdf)</source>
         <translation>PDF 文件 (*.pdf)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="960"/>
+        <location filename="../src/app/mainwindow.cpp" line="974"/>
         <source>Save Optimized Copy</source>
         <translation>压缩另存为</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="971"/>
+        <location filename="../src/app/mainwindow.cpp" line="985"/>
         <source>Saved optimized copy: %1 KB -&gt; %2 KB</source>
         <translation>已压缩另存：%1 KB -&gt; %2 KB</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="972"/>
+        <location filename="../src/app/mainwindow.cpp" line="986"/>
         <source>Saved optimized copy: %1 KB</source>
         <translation>已压缩另存：%1 KB</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="976"/>
+        <location filename="../src/app/mainwindow.cpp" line="990"/>
         <source>Protect with Password</source>
         <translation>加密</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="981"/>
+        <location filename="../src/app/mainwindow.cpp" line="995"/>
         <source>Allow printing</source>
         <translation>允许打印</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="982"/>
+        <location filename="../src/app/mainwindow.cpp" line="996"/>
         <source>Allow copying text</source>
         <translation>允许复制文字</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="983"/>
+        <location filename="../src/app/mainwindow.cpp" line="997"/>
         <source>Allow editing</source>
         <translation>允许编辑</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="977"/>
+        <location filename="../src/app/mainwindow.cpp" line="991"/>
         <source>Open password:</source>
         <translation>打开密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="107"/>
+        <location filename="../src/app/mainwindow.cpp" line="108"/>
         <source>Close Tab</source>
         <translation>关闭标签页</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="135"/>
+        <location filename="../src/app/mainwindow.cpp" line="136"/>
         <source>Your changes will be lost if you don&apos;t save them.</source>
         <translation>如果不保存，所做的更改将会丢失。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="136"/>
+        <location filename="../src/app/mainwindow.cpp" line="137"/>
         <source>Save All</source>
         <translation>全部保存</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="137"/>
+        <location filename="../src/app/mainwindow.cpp" line="138"/>
         <source>Don&apos;t Save</source>
         <translation>不保存</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="259"/>
+        <location filename="../src/app/mainwindow.cpp" line="260"/>
         <source>Con&amp;vert Office File to PDF...</source>
         <translation>将 Office 文件转为 PDF(&amp;V)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="260"/>
+        <location filename="../src/app/mainwindow.cpp" line="261"/>
         <source>&amp;Close</source>
         <translation>关闭(&amp;C)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="270"/>
+        <location filename="../src/app/mainwindow.cpp" line="271"/>
         <source>Export to O&amp;ffice (Word, Excel, PowerPoint)...</source>
         <translation>导出为 Office（Word、Excel、PowerPoint）(&amp;F)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="328"/>
+        <location filename="../src/app/mainwindow.cpp" line="329"/>
         <source>Show &amp;Next Tab</source>
         <translation>显示下一个标签页(&amp;N)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="332"/>
+        <location filename="../src/app/mainwindow.cpp" line="333"/>
         <source>Show Pre&amp;vious Tab</source>
         <translation>显示上一个标签页(&amp;V)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="400"/>
+        <location filename="../src/app/mainwindow.cpp" line="401"/>
         <source>Mark for Redaction</source>
         <translation>标记涂黑</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="401"/>
+        <location filename="../src/app/mainwindow.cpp" line="402"/>
         <source>C</source>
         <translation>C</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="402"/>
+        <location filename="../src/app/mainwindow.cpp" line="403"/>
         <source>Measure</source>
         <translation>测量</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="402"/>
+        <location filename="../src/app/mainwindow.cpp" line="403"/>
         <source>M</source>
         <translation>M</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="407"/>
+        <location filename="../src/app/mainwindow.cpp" line="408"/>
         <source>Colour and line width</source>
         <translation>颜色和线宽</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="411"/>
+        <location filename="../src/app/mainwindow.cpp" line="412"/>
         <source>Red</source>
         <translation>红色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="411"/>
+        <location filename="../src/app/mainwindow.cpp" line="412"/>
         <source>Orange</source>
         <translation>橙色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="411"/>
+        <location filename="../src/app/mainwindow.cpp" line="412"/>
         <source>Yellow</source>
         <translation>黄色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="412"/>
+        <location filename="../src/app/mainwindow.cpp" line="413"/>
         <source>Green</source>
         <translation>绿色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="412"/>
+        <location filename="../src/app/mainwindow.cpp" line="413"/>
         <source>Blue</source>
         <translation>蓝色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="412"/>
+        <location filename="../src/app/mainwindow.cpp" line="413"/>
         <source>Purple</source>
         <translation>紫色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="413"/>
+        <location filename="../src/app/mainwindow.cpp" line="414"/>
         <source>Black</source>
         <translation>黑色</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="416"/>
+        <location filename="../src/app/mainwindow.cpp" line="417"/>
         <source>Other Colour...</source>
         <translation>其他颜色...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="417"/>
+        <location filename="../src/app/mainwindow.cpp" line="418"/>
         <source>Line Width</source>
         <translation>线宽</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="438"/>
+        <location filename="../src/app/mainwindow.cpp" line="439"/>
         <source>&amp;Header &amp;&amp; Footer / Bates...</source>
         <translation>页眉页脚 / Bates 编号(&amp;H)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="439"/>
+        <location filename="../src/app/mainwindow.cpp" line="440"/>
         <source>Back&amp;ground Colour...</source>
         <translation>背景颜色(&amp;G)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="441"/>
+        <location filename="../src/app/mainwindow.cpp" line="442"/>
         <source>Auto&amp;tag (Tagged PDF)...</source>
         <translation>自动添加标签（Tagged PDF）(&amp;T)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="442"/>
+        <location filename="../src/app/mainwindow.cpp" line="443"/>
         <source>Auto &amp;Bookmarks from Headings</source>
         <translation>根据标题自动生成书签(&amp;B)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="443"/>
+        <location filename="../src/app/mainwindow.cpp" line="444"/>
         <source>Page &amp;Labels...</source>
         <translation>页码标签(&amp;L)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="445"/>
+        <location filename="../src/app/mainwindow.cpp" line="446"/>
         <source>Recognise Te&amp;xt (OCR)...</source>
         <translation>识别文字 (OCR)(&amp;X)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="446"/>
+        <location filename="../src/app/mainwindow.cpp" line="447"/>
         <source>Show Recognised Text (OC&amp;R)...</source>
         <translation>查看识别出的文字 (OCR)(&amp;R)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="448"/>
+        <location filename="../src/app/mainwindow.cpp" line="449"/>
         <source>Sign &amp;Digitally...</source>
         <translation>数字签名(&amp;D)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="449"/>
+        <location filename="../src/app/mainwindow.cpp" line="450"/>
         <source>Show Si&amp;gnatures...</source>
         <translation>查看签名(&amp;G)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="451"/>
+        <location filename="../src/app/mainwindow.cpp" line="452"/>
         <source>Apply &amp;Redactions...</source>
         <translation>执行涂黑(&amp;R)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="452"/>
+        <location filename="../src/app/mainwindow.cpp" line="453"/>
         <source>&amp;Search &amp;&amp; Redact...</source>
         <translation>查找并涂黑(&amp;S)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="453"/>
+        <location filename="../src/app/mainwindow.cpp" line="454"/>
         <source>Remove &amp;Hidden Information...</source>
         <translation>清除隐藏信息(&amp;H)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="455"/>
+        <location filename="../src/app/mainwindow.cpp" line="456"/>
         <source>F&amp;orms</source>
         <translation>表单(&amp;O)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="456"/>
+        <location filename="../src/app/mainwindow.cpp" line="457"/>
         <source>Add Form &amp;Field...</source>
         <translation>添加表单域(&amp;F)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="458"/>
+        <location filename="../src/app/mainwindow.cpp" line="459"/>
         <source>&amp;Export Data (XFDF)...</source>
         <translation>导出数据 (XFDF)(&amp;E)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="459"/>
+        <location filename="../src/app/mainwindow.cpp" line="460"/>
         <source>&amp;Import Data (XFDF)...</source>
         <translation>导入数据 (XFDF)(&amp;I)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="460"/>
+        <location filename="../src/app/mainwindow.cpp" line="461"/>
         <source>&amp;Reset Form</source>
         <translation>重置表单(&amp;R)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="462"/>
+        <location filename="../src/app/mainwindow.cpp" line="463"/>
         <source>Export XFA &amp;Data...</source>
         <translation>导出 XFA 数据(&amp;D)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="463"/>
+        <location filename="../src/app/mainwindow.cpp" line="464"/>
         <source>Import XFA D&amp;ata...</source>
         <translation>导入 XFA 数据(&amp;A)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="464"/>
+        <location filename="../src/app/mainwindow.cpp" line="465"/>
         <source>&amp;Lay Out XFA Form...</source>
         <translation>排版 XFA 表单(&amp;L)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="467"/>
+        <location filename="../src/app/mainwindow.cpp" line="468"/>
         <source>&amp;Compare with Another PDF...</source>
         <translation>与另一个 PDF 比较(&amp;C)...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="481"/>
+        <location filename="../src/app/mainwindow.cpp" line="482"/>
         <source>Zoom</source>
         <translation>缩放</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="498"/>
+        <location filename="../src/app/mainwindow.cpp" line="499"/>
         <source>Page</source>
         <translation>页</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="856"/>
+        <location filename="../src/app/mainwindow.cpp" line="862"/>
         <source>Do you want to save the changes you made to “%1”?</source>
         <translation>要保存对“%1”所做的更改吗？</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/mainwindow.cpp" line="886"/>
+        <location filename="../src/app/mainwindow.cpp" line="892"/>
         <source>Do you want to save the changes to %n documents?</source>
         <translation>
             <numerusform>要保存对 %n 个文档所做的更改吗？</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../src/app/mainwindow.cpp" line="938"/>
+        <source>%1 has %n digital signature(s). Saving after redaction rewrites the whole file, and the signatures will no longer be valid. Save anyway?</source>
+        <translation>
+            <numerusform>%1 有 %n 个数字签名。涂黑（删除内容）后保存会重写整个文件，签名将不再有效。仍要保存吗？</numerusform>
+        </translation>
+    </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="935"/>
+        <location filename="../src/app/mainwindow.cpp" line="953"/>
         <source>Cannot write %1</source>
         <translation>无法写入 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="978"/>
+        <location filename="../src/app/mainwindow.cpp" line="992"/>
         <source>Confirm:</source>
         <translation>确认密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="979"/>
+        <location filename="../src/app/mainwindow.cpp" line="993"/>
         <source>Permissions password:</source>
         <translation>权限密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="984"/>
+        <location filename="../src/app/mainwindow.cpp" line="998"/>
         <source>Encryption: AES-256</source>
         <translation>加密方式：AES-256</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="987"/>
+        <location filename="../src/app/mainwindow.cpp" line="1001"/>
         <source>The passwords do not match.</source>
         <translation>两次输入的密码不一致。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="991"/>
+        <location filename="../src/app/mainwindow.cpp" line="1005"/>
         <source>Save Protected Copy</source>
         <translation>保存加密副本</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1004"/>
+        <location filename="../src/app/mainwindow.cpp" line="1018"/>
         <source>Saved protected copy %1</source>
         <translation>已保存加密副本 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1009"/>
-        <location filename="../src/app/mainwindow.cpp" line="1017"/>
+        <location filename="../src/app/mainwindow.cpp" line="1023"/>
+        <location filename="../src/app/mainwindow.cpp" line="1031"/>
         <source>Remove Password</source>
         <translation>移除密码</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1009"/>
+        <location filename="../src/app/mainwindow.cpp" line="1023"/>
         <source>This document is not encrypted.</source>
         <translation>此文档没有加密。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1012"/>
+        <location filename="../src/app/mainwindow.cpp" line="1026"/>
         <source>Save Unprotected Copy</source>
         <translation>保存未加密副本</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1019"/>
+        <location filename="../src/app/mainwindow.cpp" line="1033"/>
         <source>Saved unprotected copy %1</source>
         <translation>已保存未加密副本 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1023"/>
-        <location filename="../src/app/mainwindow.cpp" line="1026"/>
-        <location filename="../src/app/mainwindow.cpp" line="1032"/>
+        <location filename="../src/app/mainwindow.cpp" line="1037"/>
+        <location filename="../src/app/mainwindow.cpp" line="1040"/>
+        <location filename="../src/app/mainwindow.cpp" line="1046"/>
         <source>Images to PDF</source>
         <translation>图片转 PDF</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1024"/>
+        <location filename="../src/app/mainwindow.cpp" line="1038"/>
         <source>Images (*.png *.jpg *.jpeg *.bmp *.gif *.tga)</source>
         <translation>图片 (*.png *.jpg *.jpeg *.bmp *.gif *.tga)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1026"/>
+        <location filename="../src/app/mainwindow.cpp" line="1040"/>
         <source>Fit images onto A4 pages?</source>
         <translation>是否把图片放到 A4 页面上？</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1046"/>
-        <location filename="../src/app/mainwindow.cpp" line="1050"/>
-        <location filename="../src/app/mainwindow.cpp" line="1053"/>
-        <location filename="../src/app/mainwindow.cpp" line="1058"/>
+        <location filename="../src/app/mainwindow.cpp" line="1060"/>
+        <location filename="../src/app/mainwindow.cpp" line="1064"/>
+        <location filename="../src/app/mainwindow.cpp" line="1067"/>
+        <location filename="../src/app/mainwindow.cpp" line="1072"/>
         <source>Export Pages</source>
         <translation>导出页面</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1046"/>
+        <location filename="../src/app/mainwindow.cpp" line="1060"/>
         <source>Pages (e.g. 1-3,7):</source>
         <translation>页码（例如 1-3,7）：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1050"/>
+        <location filename="../src/app/mainwindow.cpp" line="1064"/>
         <source>Invalid page range.</source>
         <translation>页码范围无效。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1060"/>
+        <location filename="../src/app/mainwindow.cpp" line="1074"/>
         <source>Exported %1 page(s) to %2</source>
         <translation>已导出 %1 页到 %2</translation>
     </message>
@@ -1626,7 +1634,7 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="481"/>
-        <location filename="../src/app/mainwindow.cpp" line="401"/>
+        <location filename="../src/app/mainwindow.cpp" line="402"/>
         <source>Crop</source>
         <translation>裁剪</translation>
     </message>
@@ -1656,25 +1664,25 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>文档属性</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1119"/>
-        <location filename="../src/app/mainwindow.cpp" line="1122"/>
+        <location filename="../src/app/mainwindow.cpp" line="1133"/>
+        <location filename="../src/app/mainwindow.cpp" line="1136"/>
         <source>Delete Pages</source>
         <translation>删除页面</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1119"/>
+        <location filename="../src/app/mainwindow.cpp" line="1133"/>
         <source>A document must keep at least one page.</source>
         <translation>文档至少要保留一页。</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/mainwindow.cpp" line="1122"/>
+        <location filename="../src/app/mainwindow.cpp" line="1136"/>
         <source>Delete %n page(s)?</source>
         <translation>
             <numerusform>删除 %n 页？</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1138"/>
+        <location filename="../src/app/mainwindow.cpp" line="1152"/>
         <source>Insert Pages from File</source>
         <translation>从文件插入页面</translation>
     </message>
@@ -1684,159 +1692,159 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1140"/>
+        <location filename="../src/app/mainwindow.cpp" line="1154"/>
         <source>After current page</source>
         <translation>当前页之后</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1140"/>
+        <location filename="../src/app/mainwindow.cpp" line="1154"/>
         <source>Before current page</source>
         <translation>当前页之前</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1140"/>
+        <location filename="../src/app/mainwindow.cpp" line="1154"/>
         <source>At the end</source>
         <translation>文档末尾</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1140"/>
+        <location filename="../src/app/mainwindow.cpp" line="1154"/>
         <source>At the beginning</source>
         <translation>文档开头</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/mainwindow.cpp" line="1142"/>
+        <location filename="../src/app/mainwindow.cpp" line="1156"/>
         <source>Insert %n page(s)</source>
         <translation>
             <numerusform>插入 %n 页</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1142"/>
-        <location filename="../src/app/mainwindow.cpp" line="1195"/>
+        <location filename="../src/app/mainwindow.cpp" line="1156"/>
+        <location filename="../src/app/mainwindow.cpp" line="1209"/>
         <source>Position:</source>
         <translation>位置：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1162"/>
+        <location filename="../src/app/mainwindow.cpp" line="1176"/>
         <source>Add Watermark</source>
         <translation>添加水印</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1163"/>
+        <location filename="../src/app/mainwindow.cpp" line="1177"/>
         <source>CONFIDENTIAL</source>
         <translation>机密</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1168"/>
+        <location filename="../src/app/mainwindow.cpp" line="1182"/>
         <source>Colour...</source>
         <translation>颜色...</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1163"/>
+        <location filename="../src/app/mainwindow.cpp" line="1177"/>
         <source>Text:</source>
         <translation>文字：</translation>
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="199"/>
-        <location filename="../src/app/mainwindow.cpp" line="1164"/>
+        <location filename="../src/app/mainwindow.cpp" line="1178"/>
         <source>Font size:</source>
         <translation>字号：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1165"/>
+        <location filename="../src/app/mainwindow.cpp" line="1179"/>
         <source>Angle:</source>
         <translation>角度：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1166"/>
+        <location filename="../src/app/mainwindow.cpp" line="1180"/>
         <source>Opacity:</source>
         <translation>不透明度：</translation>
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="216"/>
-        <location filename="../src/app/mainwindow.cpp" line="1177"/>
+        <location filename="../src/app/mainwindow.cpp" line="1191"/>
         <source>Choose a CJK TrueType font first (Tools &gt; Text Font for CJK).</source>
         <translation>请先选择一个中文 TrueType 字体（工具 &gt; 中文字体）。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1185"/>
+        <location filename="../src/app/mainwindow.cpp" line="1199"/>
         <source>Could not add the watermark.</source>
         <translation>无法添加水印。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1190"/>
+        <location filename="../src/app/mainwindow.cpp" line="1204"/>
         <source>Page {n} of {N}</source>
         <translation>Page {n} of {N}</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1192"/>
-        <location filename="../src/app/mainwindow.cpp" line="1195"/>
-        <location filename="../src/app/mainwindow.cpp" line="1199"/>
+        <location filename="../src/app/mainwindow.cpp" line="1206"/>
+        <location filename="../src/app/mainwindow.cpp" line="1209"/>
+        <location filename="../src/app/mainwindow.cpp" line="1213"/>
         <source>Add Page Numbers</source>
         <translation>添加页码</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1192"/>
+        <location filename="../src/app/mainwindow.cpp" line="1206"/>
         <source>Format ({n} = page, {N} = total):</source>
         <translation>格式（{n} = 页码，{N} = 总页数）：</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1194"/>
+        <location filename="../src/app/mainwindow.cpp" line="1208"/>
         <source>Bottom centre</source>
         <translation>底部居中</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1194"/>
+        <location filename="../src/app/mainwindow.cpp" line="1208"/>
         <source>Bottom right</source>
         <translation>底部右侧</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1194"/>
+        <location filename="../src/app/mainwindow.cpp" line="1208"/>
         <source>Top right</source>
         <translation>顶部右侧</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1199"/>
+        <location filename="../src/app/mainwindow.cpp" line="1213"/>
         <source>Page numbers support Latin text only.</source>
         <translation>页码格式目前只支持英文字符。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1204"/>
+        <location filename="../src/app/mainwindow.cpp" line="1218"/>
         <source>Flatten</source>
         <translation>拼合</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1204"/>
+        <location filename="../src/app/mainwindow.cpp" line="1218"/>
         <source>Merge all annotations and form fields into the page content? They will no longer be editable.</source>
         <translation>把所有批注和表单域合并到页面内容中？合并后将不能再编辑。</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1221"/>
+        <location filename="../src/app/mainwindow.cpp" line="1235"/>
         <source>TrueType font for Chinese/Japanese/Korean text</source>
         <translation>用于中日韩文字的 TrueType 字体</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1223"/>
+        <location filename="../src/app/mainwindow.cpp" line="1237"/>
         <source>TrueType fonts (*.ttf *.ttc)</source>
         <translation>TrueType 字体 (*.ttf *.ttc)</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1228"/>
+        <location filename="../src/app/mainwindow.cpp" line="1242"/>
         <source>CJK text font: %1</source>
         <translation>中文字体：%1</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1239"/>
+        <location filename="../src/app/mainwindow.cpp" line="1253"/>
         <source> No matches </source>
         <translation> 没有找到 </translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1248"/>
+        <location filename="../src/app/mainwindow.cpp" line="1262"/>
         <source>About EasyPdf Editor</source>
         <translation>关于 EasyPdf Editor</translation>
     </message>
     <message>
-        <location filename="../src/app/mainwindow.cpp" line="1249"/>
+        <location filename="../src/app/mainwindow.cpp" line="1263"/>
         <source>&lt;h3&gt;EasyPdf Editor %1&lt;/h3&gt;&lt;p&gt;A small, fast PDF editor.&lt;/p&gt;&lt;p&gt;Built on PDFium (BSD/Apache-2.0), Qt %2 (LGPL-3.0), qpdf (Apache-2.0), HarfBuzz (MIT) and stb (public domain).&lt;/p&gt;</source>
         <translation>&lt;h3&gt;EasyPdf Editor %1&lt;/h3&gt;&lt;p&gt;小巧、快速的 PDF 编辑器。&lt;/p&gt;&lt;p&gt;基于 PDFium (BSD/Apache-2.0)、Qt %2 (LGPL-3.0)、qpdf (Apache-2.0)、HarfBuzz (MIT) 和 stb（公有领域）构建。&lt;/p&gt;</translation>
     </message>
@@ -1846,22 +1854,27 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>“%1”需要使用已保存的文件。先保存 %2 吗？</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="55"/>
+        <location filename="../src/app/pluginactions.cpp" line="39"/>
+        <source>Reloaded %1</source>
+        <translation>已重新载入 %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginactions.cpp" line="83"/>
         <source>Export to Office</source>
         <translation>导出为 Office 文档</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="59"/>
+        <location filename="../src/app/pluginactions.cpp" line="87"/>
         <source>Export XFA Data</source>
         <translation>导出 XFA 数据</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="64"/>
+        <location filename="../src/app/pluginactions.cpp" line="92"/>
         <source>Import XFA Data</source>
         <translation>导入 XFA 数据</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="70"/>
+        <location filename="../src/app/pluginactions.cpp" line="98"/>
         <source>Lay Out XFA Form</source>
         <translation>排版 XFA 表单</translation>
     </message>
@@ -2313,8 +2326,8 @@ To add it, unpack %2 into the program folder %3 (it adds the folder %4), then tr
     <name>SignDialogs</name>
     <message>
         <location filename="../src/app/signdialogs.cpp" line="39"/>
-        <source>Digital signatures need the signature plugin: copy the plugins/sign folder next to the program.</source>
-        <translation>数字签名需要签名插件：把 plugins/sign 文件夹复制到程序所在目录即可。</translation>
+        <source>The digital signature plugin is not installed.</source>
+        <translation>未安装数字签名插件。</translation>
     </message>
     <message>
         <location filename="../src/app/signdialogs.cpp" line="45"/>

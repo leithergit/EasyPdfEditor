@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -757,14 +758,19 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc, const QString& path,
   updateActions();
 }
 
-bool MainWindow::openFile(const QString& path) {
+int MainWindow::tabOfFile(const QString& path) const {
   const QString key = QFileInfo(path).canonicalFilePath();
   for (int i = 0; !key.isEmpty() && i < tabs_->count(); ++i) {
     const DocumentTab* t = tabAt(i);
-    if (!t->path.isEmpty() && QFileInfo(t->path).canonicalFilePath().compare(key, kPathCase) == 0) {
-      setCurrentIndex(i);  // already open: show it
-      return true;
-    }
+    if (!t->path.isEmpty() && QFileInfo(t->path).canonicalFilePath().compare(key, kPathCase) == 0) return i;
+  }
+  return -1;
+}
+
+bool MainWindow::openFile(const QString& path) {
+  if (int i = tabOfFile(path); i >= 0) {
+    setCurrentIndex(i);  // already open: show it
+    return true;
   }
   std::string err;
   bool needPw = false;
@@ -923,23 +929,31 @@ void MainWindow::open() {
 bool MainWindow::save() {
   if (!cur_) return false;
   if (cur_->path.isEmpty()) return saveAs();
-  std::string err;
-  bool ok;
-  if (xfaKind(*cur_->doc) == XfaKind::Static) {
-    // A static XFA form: copy the filled field values into its XFA data too, so Adobe Reader
-    // (which shows the XFA data) agrees with what was filled in here.
-    Bytes out, in = cur_->doc->saveToMemory();
-    if (!syncXfaData(in, cur_->doc->password(), &out)) out = std::move(in);  // keep the plain save
-    QFile f(cur_->path);
-    ok = f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) == qint64(out.size());
-    if (!ok) err = tr("Cannot write %1").arg(cur_->path).toStdString();
-  } else {
-    ok = cur_->doc->save(cur_->path.toStdString(), false, &err);
+  Document& d = *cur_->doc;
+  // A signed file is saved as an incremental update, which keeps the signed bytes and so the
+  // signatures; a full rewrite (needed after redaction) would break them: ask first.
+  const int sigs = d.signatureCount();
+  if (sigs > 0 && d.needsFullSave() &&
+      QMessageBox::warning(this, tr("Save"),
+                           tr("%1 has %n digital signature(s). Saving after redaction rewrites the whole file, "
+                              "and the signatures will no longer be valid. Save anyway?", nullptr, sigs).arg(cur_->name()),
+                           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
+    return false;
+  Bytes out = d.saveToMemory(sigs > 0);
+  // A static XFA form: copy the filled field values into its XFA data too, so Adobe Reader
+  // (which shows the XFA data) agrees with what was filled in here. Not on signed files: the
+  // qpdf rewrite would break the signatures.
+  if (sigs == 0 && xfaKind(d) == XfaKind::Static) {
+    Bytes synced;
+    if (syncXfaData(out, d.password(), &synced)) out = std::move(synced);
   }
-  if (!ok) {
-    QMessageBox::critical(this, tr("Save"), QString::fromStdString(err));
+  QSaveFile f(cur_->path);  // a failed write leaves the old file as it was
+  if (out.empty() || !f.open(QIODevice::WriteOnly) ||
+      f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) != qint64(out.size()) || !f.commit()) {
+    QMessageBox::critical(this, tr("Save"), tr("Cannot write %1").arg(QDir::toNativeSeparators(cur_->path)));
     return false;
   }
+  d.setModified(false);
   cur_->dirty = false;
   updateTitle();
   statusBar()->showMessage(tr("Saved %1").arg(cur_->path), 4000);

@@ -27,6 +27,7 @@
 #include "../src/app/mainwindow.h"
 #include "../src/app/pageview.h"
 #include "../src/app/sidebar.h"
+#include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
 
@@ -894,6 +895,42 @@ TEST(gui_plugin_menu_actions) {
     QAction* x = findAction(w, t);
     CHECK(x && x->isEnabled());
   }
+}
+
+// Saving a signed file appends an incremental update: the signed bytes stay as they were,
+// so the signature still checks (as changed after signing, not as broken).
+TEST(gui_save_keeps_signatures) {
+  if (!signPluginAvailable()) return;  // the sign plugin is optional
+  QDir dir(tabsDir());
+  const QString plain = writeDoc(dir, "sig_plain"), path = dir.filePath("sig_signed.pdf");
+  QFile in(plain);
+  CHECK(in.open(QIODevice::ReadOnly));
+  const QByteArray raw = in.readAll();
+  SignOptions o;
+  o.pfxPath = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12";
+  o.password = "test123";
+  std::vector<uint8_t> sig;
+  std::string err;
+  CHECK(signPdf(std::vector<uint8_t>(raw.begin(), raw.end()), o, &sig, &err));
+  QFile out(path);
+  CHECK(out.open(QIODevice::WriteOnly) && out.write(reinterpret_cast<const char*>(sig.data()), qint64(sig.size())) == qint64(sig.size()));
+  out.close();
+  MainWindow w;
+  w.openFiles({path});
+  CHECK(w.tabCount() == 1 && w.tabAt(0)->doc->signatureCount() == 1);
+  CHECK(w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED"));
+  QAction* save = findAction(w, "&Save");
+  CHECK(save);
+  if (!save) return;
+  save->trigger();
+  QFile back(path);
+  CHECK(back.open(QIODevice::ReadOnly));
+  const QByteArray now = back.readAll();
+  CHECK(now.size() > qint64(sig.size()) && now.left(qint64(sig.size())) == QByteArray(reinterpret_cast<const char*>(sig.data()), qint64(sig.size())));
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(now.begin(), now.end()), &sigs));
+  CHECK(sigs.size() == 1 && sigs[0].status != SignatureStatus::Invalid);
+  CHECK(!w.tabAt(0)->dirty);
 }
 
 TEST(gui_xfa_notice) {

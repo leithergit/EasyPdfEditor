@@ -36,7 +36,7 @@ struct SignDialogs {
 };
 
 QString pluginMissing() {
-  return SignDialogs::tr("Digital signatures need the signature plugin: copy the plugins/sign folder next to the program.");
+  return pluginMissingText(SignDialogs::tr("The digital signature plugin is not installed."), "sign");
 }
 
 // Known messages from the core / plugin, in the UI language; anything else as it is.

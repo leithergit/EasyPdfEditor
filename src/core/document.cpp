@@ -11,6 +11,7 @@
 #include <fpdf_formfill.h>
 #include <fpdf_ppo.h>
 #include <fpdf_save.h>
+#include <fpdf_signature.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
 
@@ -507,6 +508,8 @@ bool Document::save(const std::string& path, bool incremental, std::string* erro
   modified_ = false;
   return true;
 }
+
+int Document::signatureCount() { return std::max(0, FPDF_GetSignatureCount(doc_)); }
 
 std::unique_ptr<Document> Document::clone() {
   return openMemory(saveToMemory(false), password_);

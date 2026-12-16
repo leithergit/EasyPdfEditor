@@ -123,6 +123,8 @@ class MainWindow : public QMainWindow {
   void exportXfdf();
   // Optional plugins (pluginactions.cpp).
   bool ensureSaved(const QString& title);
+  void openResult(const QString& path);
+  int tabOfFile(const QString& path) const;  // index of the tab showing that file, or -1
   void signDigitally();
   void showSignatures();
   void recognizeText();

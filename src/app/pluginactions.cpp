@@ -21,16 +21,44 @@ bool MainWindow::ensureSaved(const QString& title) {
   return save();
 }
 
-void MainWindow::signDigitally() {
-  QString signedPath;
-  if (!signDocumentDialog(this, *cur_->doc, cur_->path, &signedPath, view_->currentPage(), nullptr, cjkFont_))
+// A plugin wrote `path`: show it in a tab. When that file is already open (signed in place,
+// or an output chosen over an open file), that tab is reloaded from disk, or its next save
+// would write the old content back over the new file.
+void MainWindow::openResult(const QString& path) {
+  if (int i = tabOfFile(path); i >= 0) {
+    DocumentTab* t = tabAt(i);
+    std::string err;
+    auto d = Document::open(path.toStdString(), t->doc->password(), &err);
+    setCurrentIndex(i);
+    if (!d) return;  // the tab stays as it was
+    setDocument(std::move(d), path, true);
+    t->history.clear();
+    t->dirty = false;
+    updateTitle();
+    updateActions();
+    statusBar()->showMessage(tr("Reloaded %1").arg(t->name()), 6000);
     return;
-  // The dialog may have saved the tab's own file first.
-  if (!cur_->path.isEmpty() && signedPath != cur_->path && cur_->dirty) cur_->dirty = false, updateTitle();
-  openFile(signedPath);  // the signed copy, in a tab of its own (or the same tab, signed in place)
+  }
+  openFile(path);
 }
 
-void MainWindow::showSignatures() { showSignaturesDialog(this, *cur_->doc, cur_->path); }
+// The sign dialogs read the saved file unless the document says it changed: an edit made
+// through a transform, OCR or undo marks only the tab.
+static void markChanged(DocumentTab* t) {
+  if (t->dirty) t->doc->setModified(true);
+}
+
+void MainWindow::signDigitally() {
+  markChanged(cur_);
+  QString signedPath;
+  if (signDocumentDialog(this, *cur_->doc, cur_->path, &signedPath, view_->currentPage(), nullptr, cjkFont_))
+    openResult(signedPath);  // the signed copy, in a tab of its own (or this tab, signed in place)
+}
+
+void MainWindow::showSignatures() {
+  markChanged(cur_);
+  showSignaturesDialog(this, *cur_->doc, cur_->path);
+}
 
 void MainWindow::recognizeText() {
   std::vector<uint8_t> before;
@@ -48,7 +76,7 @@ void MainWindow::recognizedText() { ocrTextDialog(this, *cur_->doc, view_->curre
 
 void MainWindow::convertToPdf() {
   const QString pdf = convertToPdfDialog(this);
-  if (!pdf.isEmpty()) openFile(pdf);
+  if (!pdf.isEmpty()) openResult(pdf);
 }
 
 void MainWindow::exportOffice() {
@@ -63,11 +91,11 @@ void MainWindow::xfaExportData() {
 void MainWindow::xfaImportData() {
   if (!ensureSaved(tr("Import XFA Data"))) return;
   const QString out = xfaImportDataDialog(this, cur_->path, QString::fromStdString(cur_->doc->password()));
-  if (!out.isEmpty()) openFile(out);
+  if (!out.isEmpty()) openResult(out);
 }
 
 void MainWindow::xfaLayout() {
   if (!ensureSaved(tr("Lay Out XFA Form"))) return;
   const QString out = xfaLayoutDialog(this, cur_->path, QString::fromStdString(cur_->doc->password()));
-  if (!out.isEmpty()) openFile(out);
+  if (!out.isEmpty()) openResult(out);
 }
