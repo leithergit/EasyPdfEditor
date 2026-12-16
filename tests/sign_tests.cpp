@@ -448,6 +448,51 @@ TEST(sign_deep_field_tree) {
   CHECK(ms < 3000);
 }
 
+// A hybrid file (PDF 1.5): a classic xref table whose trailer points with /XRefStm to a
+// cross-reference stream for an object that lives in an object stream.
+TEST(sign_hybrid_xref) {
+  std::string out = "%PDF-1.5\n";
+  std::vector<size_t> off(7, 0);
+  auto obj = [&](int n, const std::string& body) {
+    off[size_t(n)] = out.size();
+    out += std::to_string(n) + " 0 obj\n" + body + "\nendobj\n";
+  };
+  obj(1, "<< /Type /Catalog /Pages 2 0 R /Extra 5 0 R >>");
+  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+  std::string objstm = "5 0 << /Note (Hello World) >>";
+  obj(4, "<< /Type /ObjStm /N 1 /First 4 /Length " + std::to_string(objstm.size()) + " >>\nstream\n" + objstm +
+             "\nendstream");
+  std::string xs("\x02\x00\x04\x00", 4);
+  obj(6, "<< /Type /XRef /Size 7 /W [1 2 1] /Index [5 1] /Length 4 >>\nstream\n" + xs + "\nendstream");
+  size_t xref = out.size();
+  out += "xref\n0 7\n0000000000 65535 f \n";
+  for (int n = 1; n <= 6; ++n) {
+    char buf[32];
+    if (n == 5)
+      std::snprintf(buf, sizeof buf, "0000000000 00001 f \n");
+    else
+      std::snprintf(buf, sizeof buf, "%010zu 00000 n \n", off[size_t(n)]);
+    out += buf;
+  }
+  out += "trailer\n<< /Size 7 /Root 1 0 R /XRefStm " + std::to_string(off[6]) + " >>\nstartxref\n" +
+         std::to_string(xref) + "\n%%EOF\n";
+  Bytes in(out.begin(), out.end()), signedPdf;
+  std::string err;
+  CHECK(signPdf(in, alice(), &signedPdf, &err));
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  checkStructure(in, signedPdf, 1);
+  CHECK(contains(signedPdf, in.size(), "\nxref\n"));  // the update follows the table form
+  auto v = verify(signedPdf);
+  CHECK(v.size() == 1 && v[0].status == SignatureStatus::Valid);
+#if EASYPDF_WITH_QPDF_TEST
+  QPDF q;  // the object in the object stream is still found through the old /XRefStm
+  q.setSuppressWarnings(true);
+  q.processMemoryFile("h", reinterpret_cast<const char*>(signedPdf.data()), signedPdf.size());
+  CHECK(q.getRoot().getKey("/Extra").getKey("/Note").getUTF8Value() == "Hello World");
+#endif
+}
+
 int main() {
 #ifdef _WIN32
   _putenv_s("EASYPDF_SIGN_TRUST", (dataDir() + "/ca.pem").c_str());
