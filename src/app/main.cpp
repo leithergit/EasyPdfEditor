@@ -1,14 +1,17 @@
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QTranslator>
+#include <QSettings>
 #include <QTimer>
 
 #include "easypdf/document.h"
 #include "appicon.h"
 #include "icons.h"
 #include "theme.h"
+#include "instance.h"
 #include "mainwindow.h"
 #include "starttrace.h"
 
@@ -23,6 +26,8 @@ int main(int argc, char** argv) {
   QApplication::setApplicationName("EasyPdf Editor");
   QApplication::setOrganizationName("EasyPdf");
   QApplication::setApplicationVersion(EASYPDF_VERSION);
+  // Portable: settings go to an INI file in the user's config folder, never the Windows registry.
+  QSettings::setDefaultFormat(QSettings::IniFormat);
   QGuiApplication::setDesktopFileName("easypdf-editor");
   theme::apply(app, theme::systemPrefersDark());  // Apple-style light/dark theme
   {
@@ -47,12 +52,16 @@ int main(int argc, char** argv) {
   parser.setApplicationDescription("EasyPdf Editor - a small, fast PDF editor");
   parser.addHelpOption();
   parser.addVersionOption();
-  parser.addPositionalArgument("file", "PDF file to open");
+  parser.addPositionalArgument("files", "PDF files to open (one tab each)", "[files...]");
   QCommandLineOption shot("screenshot", "Open the file, save a window screenshot to <png> and quit (testing aid).", "png");
   parser.addOption(shot);
   parser.addOption(QCommandLineOption("lang", "UI language, e.g. zh_CN or en.", "code"));
   parser.addOption(QCommandLineOption("startup-trace", "Print start-up times to stderr and <temp>/easypdf-startup.log."));
   parser.process(app);
+  QStringList files;
+  for (const QString& f : parser.positionalArguments()) files << QFileInfo(f).absoluteFilePath();
+  // A PDF opened from Explorer / the file manager while a window runs: open it there as a tab.
+  if (!parser.isSet(shot) && instance::forwardOrListen(files)) return 0;
 
   // PDFium is initialised by the first Document::open(), not here: starting
   // without a file does not touch pdfium.dll (delay-loaded on Windows).
@@ -60,14 +69,20 @@ int main(int argc, char** argv) {
   {
     MainWindow w;
     starttrace::mark("MainWindow constructed");
-    const QStringList files = parser.positionalArguments();
     starttrace::watch(app, &w, !files.isEmpty());
     w.show();
     starttrace::mark("window shown");
-    if (!files.isEmpty()) {
-      w.openFile(files.first());
-      starttrace::fileOpened();
-    }
+    if (!files.isEmpty())  // after the first paint, so the window shows before the document loads
+      QTimer::singleShot(0, &w, [&w, files] {
+        w.openFiles(files);
+        starttrace::fileOpened();
+      });
+    instance::setReceiver([&w](const QStringList& more) {
+      if (w.isMinimized()) w.showNormal();
+      w.raise();
+      w.activateWindow();
+      w.openFiles(more);
+    });
     if (parser.isSet(shot)) {
       const QString out = parser.value(shot);
       QTimer::singleShot(1500, &w, [&w, out] {

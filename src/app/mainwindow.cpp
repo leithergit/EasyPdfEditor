@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -9,6 +10,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -17,14 +19,18 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QSettings>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTimer>
 #include <QToolBar>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QVBoxLayout>
 
 #include "dialogs.h"
 #include "icons.h"
@@ -69,7 +75,72 @@ QIcon swatch(const QColor& c) {
   return QIcon(pm);
 }
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
+#else
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
+#endif
+
+// Document tabs: a middle click closes a tab, like in a browser.
+class DocTabBar : public QTabBar {
+ public:
+  using QTabBar::QTabBar;
+
+ protected:
+  void mouseReleaseEvent(QMouseEvent* e) override {
+    const int i = e->button() == Qt::MiddleButton ? tabAt(e->position().toPoint()) : -1;
+    if (i >= 0) emit tabCloseRequested(i);
+    else QTabBar::mouseReleaseEvent(e);
+  }
+};
+
+// The small "x" on a tab, with a soft round background under the mouse (Safari).
+class TabCloseButton : public QAbstractButton {
+ public:
+  TabCloseButton() {
+    setFixedSize(16, 16);
+    setFocusPolicy(Qt::NoFocus);
+    setAttribute(Qt::WA_Hover);  // repaint on enter / leave
+    setToolTip(MainWindow::tr("Close Tab"));
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    QColor c = palette().color(QPalette::PlaceholderText);
+    if (underMouse()) {
+      c = palette().color(QPalette::WindowText);
+      QColor bg = c;
+      bg.setAlpha(isDown() ? 50 : 26);
+      p.setPen(Qt::NoPen);
+      p.setBrush(bg);
+      p.drawRoundedRect(QRectF(rect()), 4, 4);
+    }
+    p.setPen(QPen(c, 1.3, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(5, 5), QPointF(11, 11));
+    p.drawLine(QPointF(11, 5), QPointF(5, 11));
+  }
+};
+
+// The HIG save alert: Save (All) / Don't Save / Cancel.
+QMessageBox::StandardButton askToSave(QWidget* parent, const QString& text, const QString& names,
+                                      bool all) {
+  QMessageBox box(QMessageBox::Warning, MainWindow::tr("Unsaved changes"), text,
+                  QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, parent);
+  box.setInformativeText((names.isEmpty() ? QString() : names + "\n\n") +
+                         MainWindow::tr("Your changes will be lost if you don't save them."));
+  if (all) box.button(QMessageBox::Save)->setText(MainWindow::tr("Save All"));
+  box.button(QMessageBox::Discard)->setText(MainWindow::tr("Don't Save"));
+  box.setDefaultButton(QMessageBox::Save);
+  return QMessageBox::StandardButton(box.exec());
+}
+
 }  // namespace
+
+QString DocumentTab::name() const {
+  return path.isEmpty() ? MainWindow::tr("Untitled") : QFileInfo(path).fileName();
+}
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   // window icon comes from QApplication (see main.cpp)
@@ -78,7 +149,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   cjkFont_ = s.value("cjkFont").toString();
   if (cjkFont_.isEmpty() || !QFileInfo::exists(cjkFont_)) cjkFont_ = findCjkTrueTypeFont();
   buildUi();
-  view_->setCjkFont(cjkFont_);
   if (s.value("night").toBool()) nightAct_->setChecked(true);
   restoreGeometry(s.value("geometry").toByteArray());
   updateTitle();
@@ -119,17 +189,48 @@ void MainWindow::setAnnotColor(const QColor& c) {
   colorButton_->setIcon(swatch(c));
 }
 
+MainWindow::~MainWindow() {
+  sidebar_->setDocument(nullptr);
+  docs_.clear();  // each tab deletes its view before its document
+}
+
 void MainWindow::buildUi() {
   setUnifiedTitleAndToolBarOnMac(true);
-  view_ = new PageView;
-  sidebar_ = new Sidebar;
-  auto* split = new QSplitter;
+  // Parents first: a widget created inside the window resolves the style sheet once, while
+  // re-parenting a finished subtree (the sidebar) resolves it again for every widget in it.
+  auto* central = new QWidget;
+  setCentralWidget(central);
+  auto* box = new QVBoxLayout(central);
+  box->setContentsMargins(0, 0, 0, 0);
+  box->setSpacing(0);
+  // Tab bar across the window, under the toolbar (Safari, Preview); hidden with one document.
+  tabs_ = new DocTabBar(central);
+  tabs_->setObjectName("docTabs");
+  tabs_->setDocumentMode(true);
+  tabs_->setDrawBase(false);
+  tabs_->setMovable(true);
+  tabs_->setExpanding(true);
+  tabs_->setElideMode(Qt::ElideMiddle);
+  tabs_->setUsesScrollButtons(true);
+  tabs_->setFocusPolicy(Qt::NoFocus);
+  tabs_->setAutoHide(true);
+  connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::tabChanged);
+  connect(tabs_, &QTabBar::tabCloseRequested, this, &MainWindow::closeTab);
+  box->addWidget(tabs_);
+  auto* split = new QSplitter(central);
+  box->addWidget(split, 1);
+  sidebar_ = new Sidebar(split);  // one sidebar for all tabs: it shows the current document
+  pages_ = new QStackedWidget(split);
+  // With no document open the stack shows a spare, empty view; the first tab takes it over, so
+  // the empty window builds no more than before tabs existed.
+  view_ = new PageView(pages_);
+  view_->setCjkFont(cjkFont_);
+  pages_->addWidget(view_);
   split->addWidget(sidebar_);
-  split->addWidget(view_);
+  split->addWidget(pages_);
   split->setStretchFactor(1, 1);
   split->setSizes({220, 980});
   split->setHandleWidth(1);
-  setCentralWidget(split);
 
   // One clean, unified toolbar; everything else lives in the menus.
   auto* tb = addToolBar(tr("Main"));
@@ -152,6 +253,7 @@ void MainWindow::buildUi() {
   };
   act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
   act(file, tr("New from &Images..."), &MainWindow::createFromImages, {}, {}, false);
+  act(file, tr("&Close"), [this] { closeTab(currentIndex()); }, QKeySequence::Close);
   file->addSeparator();
   act(file, tr("&Save"), &MainWindow::save, QKeySequence::Save, "save");
   act(file, tr("Save &As..."), &MainWindow::saveAs, QKeySequence::SaveAs);
@@ -197,9 +299,11 @@ void MainWindow::buildUi() {
   act(view, tr("Fit &Page"), [this] { view_->setZoom(1, PageView::FitMode::Page); }, QKeySequence(tr("Ctrl+1")));
   act(view, tr("&Actual Size"), [this] { view_->setZoom(1.0f); }, QKeySequence(tr("Ctrl+0")));
   view->addSeparator();
-  QAction* facing = view->addAction(makeIcon("facing-pages"), tr("&Two Pages"));
-  facing->setCheckable(true);
-  connect(facing, &QAction::toggled, view_, &PageView::setFacingPages);
+  facingAct_ = view->addAction(makeIcon("facing-pages"), tr("&Two Pages"));
+  facingAct_->setCheckable(true);
+  connect(facingAct_, &QAction::toggled, this, [this](bool on) {
+    for (PageView* v : pages_->findChildren<PageView*>(Qt::FindDirectChildrenOnly)) v->setFacingPages(on);
+  });
   nightAct_ = view->addAction(makeIcon("night"), tr("&Night Mode"));
   nightAct_->setCheckable(true);
   nightAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+N")));
@@ -212,9 +316,18 @@ void MainWindow::buildUi() {
   act(view, tr("&Go to Page..."), [this] {
     bool ok;
     int p = QInputDialog::getInt(this, tr("Go to Page"), tr("Page:"), view_->currentPage() + 1, 1,
-                                 doc_->pageCount(), 1, &ok);
+                                 cur_->doc->pageCount(), 1, &ok);
     if (ok) view_->goToPage(p - 1);
   }, QKeySequence(tr("Ctrl+G")));
+  view->addSeparator();
+  nextTabAct_ = act(view, tr("Show &Next Tab"), [this] {
+    if (tabCount() > 1) setCurrentIndex((currentIndex() + 1) % tabCount());
+  }, {}, {}, false);
+  nextTabAct_->setShortcuts({QKeySequence(QKeySequence::NextChild), QKeySequence(Qt::CTRL | Qt::Key_PageDown)});
+  prevTabAct_ = act(view, tr("Show Pre&vious Tab"), [this] {
+    if (tabCount() > 1) setCurrentIndex((currentIndex() + tabCount() - 1) % tabCount());
+  }, {}, {}, false);
+  prevTabAct_->setShortcuts({QKeySequence(QKeySequence::PreviousChild), QKeySequence(Qt::CTRL | Qt::Key_PageUp)});
 
   // ---- Pages
   QMenu* page = menuBar()->addMenu(tr("&Pages"));
@@ -299,7 +412,10 @@ void MainWindow::buildUi() {
   colorMenu->addSection(tr("Line Width"));
   auto* widths = new QActionGroup(colorMenu);
   for (float w : {1.f, 2.f, 3.f, 5.f, 8.f}) {
-    QAction* a = colorMenu->addAction(QString("%1 pt").arg(w), this, [this, w] { view_->setStrokeWidth(w); });
+    QAction* a = colorMenu->addAction(QString("%1 pt").arg(w), this, [this, w] {
+      strokeWidth_ = w;
+      view_->setStrokeWidth(w);
+    });
     a->setCheckable(true);
     a->setChecked(w == 2.f);
     widths->addAction(a);
@@ -395,7 +511,7 @@ void MainWindow::buildUi() {
   });
   connect(searchEdit_, &QLineEdit::textChanged, this, [this](const QString& t) {
     if (t.isEmpty()) {
-      search_.reset();
+      if (cur_) cur_->search.reset();
       view_->clearSearch();
       searchLabel_->clear();
     }
@@ -405,37 +521,24 @@ void MainWindow::buildUi() {
   tb->addWidget(searchEdit_);
 
   // ---- wiring
-  connect(view_, &PageView::currentPageChanged, this, [this](int p) {
-    if (p < 0) return;
-    QSignalBlocker b(pageSpin_);
-    pageSpin_->setValue(p + 1);
-    sidebar_->setCurrentPage(p);
-    updatePageIndicator(p);
-  });
-  connect(view_, &PageView::zoomChanged, this, [this](float z) {
-    zoomCombo_->setEditText(QString("%1%").arg(qRound(z * 100)));
-  });
-  connect(view_, &PageView::aboutToModify, this, &MainWindow::snapshot);
-  connect(view_, &PageView::modified, this, &MainWindow::afterEdit);
-  connect(view_, &PageView::rectDrawn, this, &MainWindow::rectDrawn);
-  connect(view_, &PageView::statusMessage, this,
-          [this](const QString& m) { statusBar()->showMessage(m, 6000); });
+  wireView(view_);
   connect(sidebar_, &Sidebar::pageActivated, this,
           [this](int p, float y) { view_->goToPage(p, y); });
   connect(sidebar_, &Sidebar::pageMoveRequested, this, [this](int from, int to) {
     // Defer: the list widget is still inside its drop handler.
     QTimer::singleShot(0, this, [this, from, to] {
-      if (!doc_ || from == to) return;
+      if (!cur_ || from == to) return;
       snapshot();
-      doc_->movePages({from}, to);
+      cur_->doc->movePages({from}, to);
       afterStructureChange(to);
     });
   });
   // Queued: the bookmark tree is still inside its context menu when it asks.
   connect(sidebar_, &Sidebar::outlineEdited, this, &MainWindow::writeBookmarks, Qt::QueuedConnection);
-  connect(sidebar_, &Sidebar::aboutToModify, this, &MainWindow::snapshot);
+  connect(sidebar_, &Sidebar::aboutToModify, this, [this] { snapshot(); });
   connect(sidebar_, &Sidebar::modified, this, [this] {
-    dirty_ = true;
+    if (!cur_) return;
+    cur_->dirty = true;
     updateTitle();
     updateActions();
   });
@@ -445,8 +548,8 @@ void MainWindow::buildUi() {
 }
 
 void MainWindow::updatePageIndicator(int p) {
-  const int n = doc_ ? doc_->pageCount() : 0;
-  QString label = doc_ && p >= 0 ? QString::fromStdString(doc_->pageLabel(p)) : QString();
+  const int n = cur_ ? cur_->doc->pageCount() : 0;
+  QString label = cur_ && p >= 0 ? QString::fromStdString(cur_->doc->pageLabel(p)) : QString();
   if (!label.isEmpty() && label != QString::number(p + 1))
     pageCountLabel_->setText(QString(" / %1  (%2) ").arg(n).arg(label));
   else
@@ -455,28 +558,199 @@ void MainWindow::updatePageIndicator(int p) {
 
 void MainWindow::setNightMode(bool on) {
   theme::apply(*qApp, on || theme::systemPrefersDark());
-  view_->setNightMode(on);
+  for (PageView* v : pages_->findChildren<PageView*>(Qt::FindDirectChildrenOnly)) v->setNightMode(on);
   sidebar_->setNightMode(on);
+  if (tabsStyled_) styleTabBar();
   QSettings().setValue("night", on);
 }
 
-// ---------------------------------------------------------------- document state
+// ---------------------------------------------------------------- tabs and document state
+int MainWindow::tabCount() const { return tabs_->count(); }
+int MainWindow::currentIndex() const { return tabs_->currentIndex(); }
+void MainWindow::setCurrentIndex(int index) { tabs_->setCurrentIndex(index); }
+
+DocumentTab* MainWindow::tabAt(int index) const {
+  return static_cast<DocumentTab*>(tabs_->tabData(index).value<void*>());
+}
+
+int MainWindow::indexOf(const DocumentTab* t) const {
+  for (int i = 0; i < tabs_->count(); ++i)
+    if (tabAt(i) == t) return i;
+  return -1;
+}
+
+DocumentTab* MainWindow::tabOf(const PageView* v) const {
+  for (const auto& t : docs_)
+    if (t->view == v) return t.get();
+  return nullptr;
+}
+
+void MainWindow::wireView(PageView* v) {
+  // Only the shown view drives the toolbar; edits are booked to the view's own tab.
+  connect(v, &PageView::currentPageChanged, this, [this, v](int p) {
+    if (v != view_ || p < 0) return;
+    QSignalBlocker b(pageSpin_);
+    pageSpin_->setValue(p + 1);
+    sidebar_->setCurrentPage(p);
+    updatePageIndicator(p);
+  });
+  connect(v, &PageView::zoomChanged, this, [this, v](float z) {
+    if (v == view_) zoomCombo_->setEditText(QString("%1%").arg(qRound(z * 100)));
+  });
+  connect(v, &PageView::aboutToModify, this, [this, v] {
+    if (DocumentTab* t = tabOf(v)) snapshot(t);
+  });
+  connect(v, &PageView::modified, this, [this, v](int page) {
+    if (DocumentTab* t = tabOf(v)) afterEdit(page, t);
+  });
+  connect(v, &PageView::rectDrawn, this, &MainWindow::rectDrawn);
+  connect(v, &PageView::statusMessage, this,
+          [this](const QString& m) { statusBar()->showMessage(m, 6000); });
+}
+
+DocumentTab* MainWindow::addTab(std::unique_ptr<Document> doc, const QString& path) {
+  auto tab = std::make_unique<DocumentTab>();
+  DocumentTab* t = tab.get();
+  t->doc = std::move(doc);
+  t->path = path;
+  if (docs_.empty() && !view_->document()) {
+    t->view = view_;  // the spare view of the empty window
+  } else {
+    t->view = new PageView(pages_);
+    t->view->setCjkFont(cjkFont_);
+    t->view->setNightMode(nightAct_->isChecked());
+    t->view->setFacingPages(facingAct_->isChecked());
+    pages_->addWidget(t->view);
+    wireView(t->view);
+  }
+  t->view->setDocument(t->doc.get());
+  docs_.push_back(std::move(tab));
+  int i;
+  {
+    QSignalBlocker b(tabs_);  // tabChanged() below, once the tab knows its document
+    i = tabs_->insertTab(tabs_->currentIndex() + 1, QString());  // next to the current one
+    tabs_->setTabData(i, QVariant::fromValue<void*>(t));
+    auto* close = new TabCloseButton;
+    connect(close, &QAbstractButton::clicked, this, [this, t] { closeTab(indexOf(t)); });
+    tabs_->setTabButton(i, QTabBar::ButtonPosition(style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, tabs_)), close);
+    tabs_->setCurrentIndex(i);
+  }
+  if (!tabsStyled_ && tabs_->count() > 1) styleTabBar();  // the bar shows from two tabs on
+  tabChanged(i);
+  return t;
+}
+
+void MainWindow::tabChanged(int index) {
+  DocumentTab* t = tabAt(index);  // nullptr: the last tab was closed
+  if (t && t == cur_) return;
+  if (cur_) cur_->findText = searchEdit_->text();
+  cur_ = t;
+  if (t && t->view != view_) {
+    PageView* old = view_;
+    // Tool, colour and line width belong to the window, not to a document.
+    if (t->view->tool() != old->tool()) t->view->setTool(old->tool());
+    t->view->setAnnotColor(old->annotColor());
+    t->view->setStrokeWidth(strokeWidth_);
+    pages_->setCurrentWidget(t->view);
+    view_ = t->view;
+  }
+  sidebar_->setDocument(currentDoc());
+  {
+    QSignalBlocker b(searchEdit_);  // textChanged would reset the tab's search
+    searchEdit_->setText(t ? t->findText : QString());
+  }
+  if (t && t->search.index >= 0 && !t->search.hits.empty())
+    searchLabel_->setText(QString(" %1/%2 ").arg(t->search.index + 1).arg(t->search.hits.size()));
+  else
+    searchLabel_->clear();
+  zoomCombo_->setEditText(QString("%1%").arg(qRound(view_->zoom() * 100)));
+  const int p = t ? view_->currentPage() : -1;
+  if (p >= 0) {
+    QSignalBlocker b(pageSpin_);
+    pageSpin_->setRange(1, std::max(1, t->doc->pageCount()));
+    pageSpin_->setValue(p + 1);
+    sidebar_->setCurrentPage(p);
+  }
+  updateTitle();
+  updateActions();
+  if (t) view_->setFocus();
+}
+
+bool MainWindow::closeTab(int index) {
+  DocumentTab* t = tabAt(index);
+  if (!t) return false;
+  if (t->dirty) {
+    setCurrentIndex(index);  // show what the question is about
+    if (!maybeSave(t)) return false;
+  }
+  if (tabs_->count() == 1) {  // keep its view as the spare of the empty window
+    view_->setDocument(nullptr);
+    t->view = nullptr;
+  }
+  {
+    QSignalBlocker b(tabs_);
+    tabs_->removeTab(indexOf(t));
+  }
+  tabChanged(tabs_->currentIndex());  // moves the sidebar off t's document
+  for (auto it = docs_.begin(); it != docs_.end(); ++it)
+    if (it->get() == t) {
+      docs_.erase(it);
+      break;
+    }
+  updateTitle();
+  updateActions();
+  return true;
+}
+
+void MainWindow::updateTabText(DocumentTab* t) {
+  const int i = indexOf(t);
+  if (i < 0) return;
+  QString name = t->name();
+  name.replace('&', "&&");  // no mnemonics in file names
+  tabs_->setTabText(i, t->dirty ? QString::fromUtf8("• ") + name : name);
+  tabs_->setTabToolTip(i, t->path.isEmpty() ? t->name() : QDir::toNativeSeparators(t->path));
+}
+
+// Safari-like: a slightly darker strip, the current tab in the toolbar's colour.
+void MainWindow::styleTabBar() {
+  tabsStyled_ = true;
+  const bool dark = theme::isDark();
+  tabs_->setStyleSheet(QString::fromLatin1(
+      "QTabBar#docTabs{background:%1;border-bottom:1px solid %2}"
+      "QTabBar#docTabs::tab{background:transparent;color:%3;border:none;border-right:1px solid %2;"
+      "border-top-left-radius:0;border-top-right-radius:0;border-bottom-left-radius:0;"
+      "border-bottom-right-radius:0;margin:0;padding:4px 8px;min-width:90px;max-width:280px}"
+      "QTabBar#docTabs::tab:selected{background:%4;color:%5}"
+      "QTabBar#docTabs::tab:!selected:hover{background:%6;color:%5}")
+                           .arg(dark ? "#1c1c1e" : "#e3e3e8", dark ? "#3a3a3d" : "#d2d2d7",
+                                dark ? "#98989d" : "#6e6e73", dark ? "#2a2a2c" : "#f5f5f7",
+                                dark ? "#f5f5f7" : "#1d1d1f", dark ? "#242426" : "#ebebef"));
+}
+
 void MainWindow::setDocument(std::unique_ptr<Document> doc, const QString& path, bool keepPosition) {
+  if (!cur_) return;
   // The view and sidebar hold raw pointers: detach them before the old document dies.
   view_->setDocument(nullptr);
   sidebar_->setDocument(nullptr);
-  doc_ = std::move(doc);
-  path_ = path;
-  view_->setDocument(doc_.get(), keepPosition);
-  sidebar_->setDocument(doc_.get());
-  search_.reset();  // the old hits (and query) belong to the old document
+  cur_->doc = std::move(doc);
+  cur_->path = path;
+  view_->setDocument(cur_->doc.get(), keepPosition);
+  sidebar_->setDocument(cur_->doc.get());
+  cur_->search.reset();  // the old hits (and query) belong to the old document
   searchLabel_->clear();
   updateTitle();
   updateActions();
 }
 
 bool MainWindow::openFile(const QString& path) {
-  if (!maybeSave()) return false;
+  const QString key = QFileInfo(path).canonicalFilePath();
+  for (int i = 0; !key.isEmpty() && i < tabs_->count(); ++i) {
+    const DocumentTab* t = tabAt(i);
+    if (!t->path.isEmpty() && QFileInfo(t->path).canonicalFilePath().compare(key, kPathCase) == 0) {
+      setCurrentIndex(i);  // already open: show it
+      return true;
+    }
+  }
   std::string err;
   bool needPw = false;
   auto d = Document::open(path.toStdString(), {}, &err, &needPw);
@@ -492,23 +766,40 @@ bool MainWindow::openFile(const QString& path) {
     QMessageBox::critical(this, tr("Open"), tr("Cannot open %1:\n%2").arg(path, QString::fromStdString(err)));
     return false;
   }
-  history_.clear();
-  dirty_ = false;
-  setDocument(std::move(d), path);
+  addTab(std::move(d), path);
   view_->setZoom(1, PageView::FitMode::Width);
   QSettings().setValue("lastDir", QFileInfo(path).absolutePath());
-  statusBar()->showMessage(tr("Opened %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(doc_->pageCount()), 4000);
+  statusBar()->showMessage(tr("Opened %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(cur_->doc->pageCount()), 4000);
   return true;
 }
 
-void MainWindow::snapshot() {
-  if (!doc_) return;
-  history_.push(doc_->saveToMemory());
-  updateActions();
+void MainWindow::openFiles(const QStringList& paths) {
+  pendingOpen_ += paths;
+  // Files handed over by another launch can arrive while a dialog runs an operation on the
+  // current tab: switching tabs under it would redirect the operation. Wait until it closes.
+  if (QApplication::activeModalWidget()) {
+    QTimer::singleShot(300, this, [this] { openFiles({}); });
+    return;
+  }
+  const QStringList todo = std::exchange(pendingOpen_, {});
+  for (const QString& p : todo) openFile(p);
 }
 
-void MainWindow::afterEdit(int page) {
-  dirty_ = true;
+void MainWindow::snapshot(DocumentTab* t) {
+  if (!t) t = cur_;
+  if (!t) return;
+  t->history.push(t->doc->saveToMemory());
+  if (t == cur_) updateActions();
+}
+
+void MainWindow::afterEdit(int page, DocumentTab* t) {
+  if (!t) t = cur_;
+  if (!t) return;
+  t->dirty = true;
+  if (t != cur_) {  // e.g. a form field committed while its tab was being left
+    updateTabText(t);
+    return;
+  }
   sidebar_->refreshThumbnail(page);
   sidebar_->refreshComments();
   updateTitle();
@@ -516,36 +807,41 @@ void MainWindow::afterEdit(int page) {
 }
 
 void MainWindow::afterStructureChange(int gotoPage) {
-  dirty_ = true;
+  if (!cur_) return;
+  cur_->dirty = true;
   int cur = gotoPage >= 0 ? gotoPage : view_->currentPage();
-  view_->setDocument(doc_.get(), true);
-  sidebar_->setDocument(doc_.get());
-  if (gotoPage >= 0) view_->goToPage(std::min(cur, doc_->pageCount() - 1));
+  view_->setDocument(cur_->doc.get(), true);
+  sidebar_->setDocument(cur_->doc.get());
+  if (gotoPage >= 0) view_->goToPage(std::min(cur, cur_->doc->pageCount() - 1));
   updateTitle();
   updateActions();
 }
 
 void MainWindow::updateTitle() {
-  QString name = path_.isEmpty() ? (doc_ ? tr("Untitled") : QString()) : QFileInfo(path_).fileName();
-  QString t = name.isEmpty() ? QString("EasyPdf Editor") : name + (dirty_ ? " *" : "") + " - EasyPdf Editor";
-  setWindowTitle(t);
+  if (cur_) updateTabText(cur_);
+  setWindowTitle(cur_ ? cur_->name() + (cur_->dirty ? " *" : "") + " - EasyPdf Editor"
+                      : QString("EasyPdf Editor"));
 }
 
 void MainWindow::updateActions() {
-  bool has = doc_ != nullptr;
+  bool has = cur_ != nullptr;
   for (QAction* a : docActions_) a->setEnabled(has);
-  undoAct_->setEnabled(has && history_.canUndo());
-  redoAct_->setEnabled(has && history_.canRedo());
-  pageSpin_->setRange(1, has ? std::max(1, doc_->pageCount()) : 1);
+  undoAct_->setEnabled(has && cur_->history.canUndo());
+  redoAct_->setEnabled(has && cur_->history.canRedo());
+  nextTabAct_->setEnabled(tabs_->count() > 1);
+  prevTabAct_->setEnabled(tabs_->count() > 1);
+  pageSpin_->setRange(1, has ? std::max(1, cur_->doc->pageCount()) : 1);
   updatePageIndicator(has ? view_->currentPage() : -1);
 }
 
-bool MainWindow::maybeSave() {
-  if (!doc_ || !dirty_) return true;
-  auto r = QMessageBox::question(this, tr("Unsaved changes"),
-                                 tr("Save changes to %1?").arg(path_.isEmpty() ? tr("Untitled") : QFileInfo(path_).fileName()),
-                                 QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-  if (r == QMessageBox::Save) return save();
+bool MainWindow::maybeSave(DocumentTab* t) {
+  if (!t || !t->dirty) return true;
+  auto r = askToSave(this, tr("Do you want to save the changes you made to “%1”?").arg(t->name()),
+                     {}, false);
+  if (r == QMessageBox::Save) {
+    setCurrentIndex(indexOf(t));
+    return save();
+  }
   return r == QMessageBox::Discard;
 }
 
@@ -557,13 +853,32 @@ std::vector<int> MainWindow::targetPages() const {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-  if (!maybeSave()) {
+  std::vector<DocumentTab*> dirty;
+  QStringList names;
+  for (int i = 0; i < tabs_->count(); ++i)
+    if (tabAt(i)->dirty) {
+      dirty.push_back(tabAt(i));
+      names << tabAt(i)->name();
+    }
+  bool ok = true;
+  if (dirty.size() == 1) {
+    setCurrentIndex(indexOf(dirty[0]));
+    ok = maybeSave(dirty[0]);
+  } else if (dirty.size() > 1) {  // one question for all of them
+    if (names.size() > 8) names = names.mid(0, 8) << QString::fromUtf8("…");
+    auto r = askToSave(this, tr("Do you want to save the changes to %n documents?", nullptr, int(dirty.size())),
+                       names.join('\n'), true);
+    ok = r != QMessageBox::Cancel;
+    for (size_t i = 0; ok && r == QMessageBox::Save && i < dirty.size(); ++i) {
+      setCurrentIndex(indexOf(dirty[i]));
+      ok = save();  // an untitled one asks where; cancelling that keeps the window open
+    }
+  }
+  if (!ok) {
     e->ignore();
     return;
   }
   QSettings().setValue("geometry", saveGeometry());
-  view_->setDocument(nullptr);
-  sidebar_->setDocument(nullptr);
   e->accept();
 }
 
@@ -572,56 +887,57 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
 }
 
 void MainWindow::dropEvent(QDropEvent* e) {
-  for (const QUrl& u : e->mimeData()->urls()) {
-    if (u.isLocalFile() && u.toLocalFile().endsWith(".pdf", Qt::CaseInsensitive)) {
-      openFile(u.toLocalFile());
-      return;
-    }
-  }
+  QStringList files;
+  for (const QUrl& u : e->mimeData()->urls())
+    if (u.isLocalFile() && u.toLocalFile().endsWith(".pdf", Qt::CaseInsensitive)) files << u.toLocalFile();
+  if (files.isEmpty()) return;
+  e->acceptProposedAction();
+  // Not inside the drop handler: an open can show a dialog, and the source waits for us.
+  QTimer::singleShot(0, this, [this, files] { openFiles(files); });
 }
 
 // ---------------------------------------------------------------- file actions
 void MainWindow::open() {
-  QString path = QFileDialog::getOpenFileName(this, tr("Open PDF"), QSettings().value("lastDir").toString(),
-                                              tr("PDF files (*.pdf);;All files (*)"));
-  if (!path.isEmpty()) openFile(path);
+  const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Open PDF"), QSettings().value("lastDir").toString(),
+                                                          tr("PDF files (*.pdf);;All files (*)"));
+  openFiles(paths);
 }
 
 bool MainWindow::save() {
-  if (!doc_) return false;
-  if (path_.isEmpty()) return saveAs();
+  if (!cur_) return false;
+  if (cur_->path.isEmpty()) return saveAs();
   std::string err;
-  if (!doc_->save(path_.toStdString(), false, &err)) {
+  if (!cur_->doc->save(cur_->path.toStdString(), false, &err)) {
     QMessageBox::critical(this, tr("Save"), QString::fromStdString(err));
     return false;
   }
-  dirty_ = false;
+  cur_->dirty = false;
   updateTitle();
-  statusBar()->showMessage(tr("Saved %1").arg(path_), 4000);
+  statusBar()->showMessage(tr("Saved %1").arg(cur_->path), 4000);
   return true;
 }
 
 bool MainWindow::saveAs() {
-  if (!doc_) return false;
-  QString path = QFileDialog::getSaveFileName(this, tr("Save As"), path_.isEmpty() ? QSettings().value("lastDir").toString() : path_,
+  if (!cur_) return false;
+  QString path = QFileDialog::getSaveFileName(this, tr("Save As"), cur_->path.isEmpty() ? QSettings().value("lastDir").toString() : cur_->path,
                                               tr("PDF files (*.pdf)"));
   if (path.isEmpty()) return false;
   if (!path.endsWith(".pdf", Qt::CaseInsensitive)) path += ".pdf";
-  path_ = path;
+  cur_->path = path;
   return save();
 }
 
 void MainWindow::saveOptimized() {
-  QString path = QFileDialog::getSaveFileName(this, tr("Save Optimized Copy"), path_, tr("PDF files (*.pdf)"));
+  QString path = QFileDialog::getSaveFileName(this, tr("Save Optimized Copy"), cur_->path, tr("PDF files (*.pdf)"));
   if (path.isEmpty()) return;
   Document::WriteOptions o;
   o.optimize = true;
   std::string err;
-  if (!doc_->saveWithQpdf(path.toStdString(), o, &err)) {
+  if (!cur_->doc->saveWithQpdf(path.toStdString(), o, &err)) {
     QMessageBox::critical(this, tr("Save"), QString::fromStdString(err));
     return;
   }
-  qint64 before = QFileInfo(path_).exists() ? QFileInfo(path_).size() : 0;
+  qint64 before = QFileInfo(cur_->path).exists() ? QFileInfo(cur_->path).size() : 0;
   qint64 after = QFileInfo(path).size();
   statusBar()->showMessage(before > 0 ? tr("Saved optimized copy: %1 KB -> %2 KB").arg(before / 1024).arg(after / 1024)
                                       : tr("Saved optimized copy: %1 KB").arg(after / 1024), 8000);
@@ -643,7 +959,7 @@ void MainWindow::protect() {
     return;
   }
   if (user->text().isEmpty() && owner->text().isEmpty()) return;
-  QString path = QFileDialog::getSaveFileName(this, tr("Save Protected Copy"), path_, tr("PDF files (*.pdf)"));
+  QString path = QFileDialog::getSaveFileName(this, tr("Save Protected Copy"), cur_->path, tr("PDF files (*.pdf)"));
   if (path.isEmpty()) return;
   Document::WriteOptions o;
   o.encrypt = true;
@@ -653,22 +969,22 @@ void MainWindow::protect() {
   o.allowCopy = copy->isChecked();
   o.allowModify = modify->isChecked();
   std::string err;
-  if (!doc_->saveWithQpdf(path.toStdString(), o, &err))
+  if (!cur_->doc->saveWithQpdf(path.toStdString(), o, &err))
     QMessageBox::critical(this, dlg.windowTitle(), QString::fromStdString(err));
   else
     statusBar()->showMessage(tr("Saved protected copy %1").arg(path), 5000);
 }
 
 void MainWindow::removePassword() {
-  if (!doc_->isEncrypted()) {
+  if (!cur_->doc->isEncrypted()) {
     QMessageBox::information(this, tr("Remove Password"), tr("This document is not encrypted."));
     return;
   }
-  QString path = QFileDialog::getSaveFileName(this, tr("Save Unprotected Copy"), path_, tr("PDF files (*.pdf)"));
+  QString path = QFileDialog::getSaveFileName(this, tr("Save Unprotected Copy"), cur_->path, tr("PDF files (*.pdf)"));
   if (path.isEmpty()) return;
   Document::WriteOptions o;
   std::string err;
-  if (!doc_->saveWithQpdf(path.toStdString(), o, &err))
+  if (!cur_->doc->saveWithQpdf(path.toStdString(), o, &err))
     QMessageBox::critical(this, tr("Remove Password"), QString::fromStdString(err));
   else
     statusBar()->showMessage(tr("Saved unprotected copy %1").arg(path), 5000);
@@ -677,7 +993,7 @@ void MainWindow::removePassword() {
 void MainWindow::createFromImages() {
   QStringList files = QFileDialog::getOpenFileNames(this, tr("Images to PDF"), QSettings().value("lastDir").toString(),
                                                     tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.tga)"));
-  if (files.isEmpty() || !maybeSave()) return;
+  if (files.isEmpty()) return;
   auto a4 = QMessageBox::question(this, tr("Images to PDF"), tr("Fit images onto A4 pages?"),
                                   QMessageBox::Yes | QMessageBox::No);
   auto d = Document::createNew();
@@ -688,9 +1004,8 @@ void MainWindow::createFromImages() {
       return;
     }
   }
-  history_.clear();
-  setDocument(std::move(d), {});
-  dirty_ = true;
+  addTab(std::move(d), {});  // a new, untitled tab
+  cur_->dirty = true;
   updateTitle();
 }
 
@@ -702,13 +1017,13 @@ void MainWindow::exportPages() {
   QString spec = QInputDialog::getText(this, tr("Export Pages"), tr("Pages (e.g. 1-3,7):"), QLineEdit::Normal, def, &ok);
   if (!ok) return;
   std::vector<int> list;
-  if (!parsePageRange(spec.toStdString(), doc_->pageCount(), &list)) {
+  if (!parsePageRange(spec.toStdString(), cur_->doc->pageCount(), &list)) {
     QMessageBox::warning(this, tr("Export Pages"), tr("Invalid page range."));
     return;
   }
   QString path = QFileDialog::getSaveFileName(this, tr("Export Pages"), QString(), tr("PDF files (*.pdf)"));
   if (path.isEmpty()) return;
-  auto out = doc_->extractPages(list);
+  auto out = cur_->doc->extractPages(list);
   std::string err;
   if (!out || !out->save(path.toStdString(), false, &err))
     QMessageBox::critical(this, tr("Export Pages"), QString::fromStdString(err));
@@ -718,18 +1033,18 @@ void MainWindow::exportPages() {
 
 void MainWindow::print() {
   QPrinter printer(QPrinter::HighResolution);
-  printer.setDocName(QFileInfo(path_).fileName());
-  printer.setFromTo(1, doc_->pageCount());
+  printer.setDocName(QFileInfo(cur_->path).fileName());
+  printer.setFromTo(1, cur_->doc->pageCount());
   QPrintDialog dlg(&printer, this);
   if (dlg.exec() != QDialog::Accepted) return;
   int from = printer.fromPage() > 0 ? printer.fromPage() - 1 : 0;
-  int to = printer.toPage() > 0 ? printer.toPage() - 1 : doc_->pageCount() - 1;
+  int to = printer.toPage() > 0 ? printer.toPage() - 1 : cur_->doc->pageCount() - 1;
   QPainter p(&printer);
   const float dpi = std::min(300, printer.resolution());
   QApplication::setOverrideCursor(Qt::WaitCursor);
   for (int i = from; i <= to; ++i) {
     if (i > from) printer.newPage();
-    Image img = doc_->renderPage(i, dpi / 72.f, true, true);
+    Image img = cur_->doc->renderPage(i, dpi / 72.f, true, true);
     QImage qi(img.pixels.data(), img.width, img.height, img.stride, QImage::Format_ARGB32);
     QRect target = p.viewport();
     QSize sz = qi.size().scaled(target.size(), Qt::KeepAspectRatio);
@@ -740,22 +1055,22 @@ void MainWindow::print() {
 
 // ---------------------------------------------------------------- edit
 void MainWindow::undo() {
-  if (!history_.canUndo()) return;
-  auto bytes = history_.undo(doc_->saveToMemory());
-  auto d = Document::openMemory(std::move(bytes), doc_->password());
+  if (!cur_ || !cur_->history.canUndo()) return;
+  auto bytes = cur_->history.undo(cur_->doc->saveToMemory());
+  auto d = Document::openMemory(std::move(bytes), cur_->doc->password());
   if (!d) return;
-  setDocument(std::move(d), path_, true);
-  dirty_ = true;
+  setDocument(std::move(d), cur_->path, true);
+  cur_->dirty = true;
   updateTitle();
 }
 
 void MainWindow::redo() {
-  if (!history_.canRedo()) return;
-  auto bytes = history_.redo(doc_->saveToMemory());
-  auto d = Document::openMemory(std::move(bytes), doc_->password());
+  if (!cur_ || !cur_->history.canRedo()) return;
+  auto bytes = cur_->history.redo(cur_->doc->saveToMemory());
+  auto d = Document::openMemory(std::move(bytes), cur_->doc->password());
   if (!d) return;
-  setDocument(std::move(d), path_, true);
-  dirty_ = true;
+  setDocument(std::move(d), cur_->path, true);
+  cur_->dirty = true;
   updateTitle();
 }
 
@@ -764,29 +1079,29 @@ void MainWindow::rotate(int q) {
   auto pages = targetPages();
   if (pages.empty()) return;
   snapshot();
-  for (int p : pages) doc_->rotatePage(p, q);
+  for (int p : pages) cur_->doc->rotatePage(p, q);
   afterStructureChange();
 }
 
 void MainWindow::deletePages() {
   auto pages = targetPages();
   if (pages.empty()) return;
-  if (int(pages.size()) >= doc_->pageCount()) {
+  if (int(pages.size()) >= cur_->doc->pageCount()) {
     QMessageBox::warning(this, tr("Delete Pages"), tr("A document must keep at least one page."));
     return;
   }
   if (QMessageBox::question(this, tr("Delete Pages"), tr("Delete %n page(s)?", nullptr, int(pages.size()))) != QMessageBox::Yes)
     return;
   snapshot();
-  doc_->deletePages(pages);
-  afterStructureChange(std::min(pages.front(), doc_->pageCount() - 1));
+  cur_->doc->deletePages(pages);
+  afterStructureChange(std::min(pages.front(), cur_->doc->pageCount() - 1));
 }
 
 void MainWindow::insertBlank() {
   int at = view_->currentPage() + 1;
-  SizeF s = doc_->pageSize(std::max(0, at - 1));
+  SizeF s = cur_->doc->pageSize(std::max(0, at - 1));
   snapshot();
-  doc_->insertBlankPage(at, s.width, s.height);
+  cur_->doc->insertBlankPage(at, s.width, s.height);
   afterStructureChange(at);
 }
 
@@ -798,18 +1113,18 @@ void MainWindow::insertFromFile() {
   QString choice = QInputDialog::getItem(this, tr("Insert %n page(s)", nullptr, other->pageCount()), tr("Position:"), where, 0, false, &ok);
   if (!ok) return;
   int cur = view_->currentPage();
-  int at = choice == where[0] ? cur + 1 : choice == where[1] ? cur : choice == where[2] ? doc_->pageCount() : 0;
+  int at = choice == where[0] ? cur + 1 : choice == where[1] ? cur : choice == where[2] ? cur_->doc->pageCount() : 0;
   snapshot();
-  doc_->importPages(*other, {}, at);
+  cur_->doc->importPages(*other, {}, at);
   afterStructureChange(at);
 }
 
 void MainWindow::movePage(int delta) {
   int p = view_->currentPage();
   int to = p + delta;
-  if (p < 0 || to < 0 || to >= doc_->pageCount()) return;
+  if (p < 0 || to < 0 || to >= cur_->doc->pageCount()) return;
   snapshot();
-  doc_->movePages({p}, to);
+  cur_->doc->movePages({p}, to);
   afterStructureChange(to);
 }
 
@@ -836,7 +1151,7 @@ void MainWindow::watermark() {
   Color c = toColor(color);
   c.a = uint8_t(255 * opacity->value() / 100);
   snapshot();
-  if (!doc_->addWatermark(text->text().toStdString(), float(size->value()), c, float(angle->value()),
+  if (!cur_->doc->addWatermark(text->text().toStdString(), float(size->value()), c, float(angle->value()),
                           latin ? std::string() : cjkFont_.toStdString()))
     QMessageBox::warning(this, dlg.windowTitle(), tr("Could not add the watermark."));
   afterStructureChange();
@@ -851,7 +1166,7 @@ void MainWindow::pageNumbers() {
   QString p = QInputDialog::getItem(this, tr("Add Page Numbers"), tr("Position:"), pos, 0, false, &ok);
   if (!ok) return;
   snapshot();
-  if (!doc_->addPageNumbers(fmt.toStdString(), 10, int(pos.indexOf(p))))
+  if (!cur_->doc->addPageNumbers(fmt.toStdString(), 10, int(pos.indexOf(p))))
     QMessageBox::warning(this, tr("Add Page Numbers"), tr("Page numbers support Latin text only."));
   afterStructureChange();
 }
@@ -860,7 +1175,7 @@ void MainWindow::flatten() {
   if (QMessageBox::question(this, tr("Flatten"), tr("Merge all annotations and form fields into the page content? They will no longer be editable.")) != QMessageBox::Yes)
     return;
   snapshot();
-  for (int i = 0; i < doc_->pageCount(); ++i) doc_->flattenPage(i);
+  for (int i = 0; i < cur_->doc->pageCount(); ++i) cur_->doc->flattenPage(i);
   afterStructureChange();
 }
 
@@ -880,24 +1195,24 @@ void MainWindow::chooseFont() {
   if (path.isEmpty()) return;
   cjkFont_ = path;
   QSettings().setValue("cjkFont", path);
-  view_->setCjkFont(path);
+  for (PageView* v : pages_->findChildren<PageView*>(Qt::FindDirectChildrenOnly)) v->setCjkFont(path);
   statusBar()->showMessage(tr("CJK text font: %1").arg(path), 5000);
 }
 
 void MainWindow::find(bool forward) {
-  if (!doc_) return;
+  if (!cur_) return;
   QString q = searchEdit_->text();
   if (q.isEmpty()) return;
   QApplication::setOverrideCursor(Qt::WaitCursor);
-  int i = search_.step(*doc_, q, forward, view_->currentPage());
+  int i = cur_->search.step(*cur_->doc, q, forward, view_->currentPage());
   QApplication::restoreOverrideCursor();
   if (i < 0) {
     searchLabel_->setText(tr(" No matches "));
     view_->clearSearch();
     return;
   }
-  searchLabel_->setText(QString(" %1/%2 ").arg(i + 1).arg(search_.hits.size()));
-  view_->setSearchHits(search_.hits, i);
+  searchLabel_->setText(QString(" %1/%2 ").arg(i + 1).arg(cur_->search.hits.size()));
+  view_->setSearchHits(cur_->search.hits, i);
 }
 
 void MainWindow::about() {

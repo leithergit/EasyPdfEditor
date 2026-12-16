@@ -106,6 +106,9 @@ class PageView : public QAbstractScrollArea {
 
   void invalidatePage(int page);
   void invalidateAll();
+  // Rendered pages held (at most 24 while shown; a hidden view keeps only the pages it showed,
+  // so tabs in the background cost about one screenful each).
+  int cachedPages() const { return int(cache_.size()); }
 
  signals:
   void currentPageChanged(int page);
@@ -120,6 +123,7 @@ class PageView : public QAbstractScrollArea {
  protected:
   void paintEvent(QPaintEvent*) override;
   void resizeEvent(QResizeEvent*) override;
+  void hideEvent(QHideEvent*) override;
   void scrollContentsBy(int dx, int dy) override;
   void mousePressEvent(QMouseEvent*) override;
   void mouseMoveEvent(QMouseEvent*) override;

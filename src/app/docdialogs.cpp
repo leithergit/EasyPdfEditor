@@ -88,7 +88,7 @@ int countItems(const std::vector<OutlineItem>& v) {
 
 // ---------------------------------------------------------------- shared helpers
 bool MainWindow::runTransform(const QString& title, const Transform& fn) {
-  if (!doc_) return false;
+  if (!cur_) return false;
   std::string err;
   Bytes before;  // the serialised input doubles as the undo step: no second save
   std::unique_ptr<Document> nd;
@@ -97,7 +97,7 @@ bool MainWindow::runTransform(const QString& title, const Transform& fn) {
   statusBar()->repaint();
   QApplication::setOverrideCursor(Qt::WaitCursor);
   try {
-    nd = applyTransform(*doc_, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+    nd = applyTransform(*cur_->doc, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
       before = in;
       return fn(in, pw, out, e);
     }, &err);
@@ -111,9 +111,9 @@ bool MainWindow::runTransform(const QString& title, const Transform& fn) {
     QMessageBox::warning(this, title, err.empty() ? tr("The operation failed.") : QString::fromStdString(err));
     return false;
   }
-  history_.push(std::move(before));  // the current (old) state becomes the undo step
-  setDocument(std::move(nd), path_, true);
-  dirty_ = true;
+  cur_->history.push(std::move(before));  // the current (old) state becomes the undo step
+  setDocument(std::move(nd), cur_->path, true);
+  cur_->dirty = true;
   updateTitle();
   return true;
 }
@@ -142,14 +142,14 @@ void MainWindow::properties() {
                             tr("Creator:"), tr("Producer:")};
   QLineEdit* edits[6];
   for (int i = 0; i < 6; ++i)
-    edits[i] = dlg.addText(labels[i], QString::fromStdString(doc_->metadata(keys[i])));
-  SizeF s = doc_->pageSize(std::max(0, view_->currentPage()));
-  QString info = tr("File: %1\n").arg(path_.isEmpty() ? tr("(unsaved)") : QFileInfo(path_).fileName());
-  if (!path_.isEmpty()) info += tr("Size: %1 KB\n").arg(QFileInfo(path_).size() / 1024);
-  info += tr("PDF version: %1.%2\n").arg(doc_->fileVersion() / 10).arg(doc_->fileVersion() % 10);
-  info += tr("Pages: %1\n").arg(doc_->pageCount());
-  info += tr("Encrypted: %1\n").arg(doc_->isEncrypted() ? tr("yes") : tr("no"));
-  info += tr("Form: %1\n").arg(doc_->hasForm() ? tr("yes") : tr("no"));
+    edits[i] = dlg.addText(labels[i], QString::fromStdString(cur_->doc->metadata(keys[i])));
+  SizeF s = cur_->doc->pageSize(std::max(0, view_->currentPage()));
+  QString info = tr("File: %1\n").arg(cur_->path.isEmpty() ? tr("(unsaved)") : QFileInfo(cur_->path).fileName());
+  if (!cur_->path.isEmpty()) info += tr("Size: %1 KB\n").arg(QFileInfo(cur_->path).size() / 1024);
+  info += tr("PDF version: %1.%2\n").arg(cur_->doc->fileVersion() / 10).arg(cur_->doc->fileVersion() % 10);
+  info += tr("Pages: %1\n").arg(cur_->doc->pageCount());
+  info += tr("Encrypted: %1\n").arg(cur_->doc->isEncrypted() ? tr("yes") : tr("no"));
+  info += tr("Form: %1\n").arg(cur_->doc->hasForm() ? tr("yes") : tr("no"));
   info += tr("Page size: %1 x %2 mm").arg(s.width / 72 * 25.4, 0, 'f', 0).arg(s.height / 72 * 25.4, 0, 'f', 0);
   dlg.addNote(info);
   if (!dlg.run()) return;
@@ -157,7 +157,7 @@ void MainWindow::properties() {
   bool changed = false;
   for (int i = 0; i < 6; ++i) {
     meta[keys[i]] = edits[i]->text().trimmed().toStdString();
-    changed |= meta[keys[i]] != doc_->metadata(keys[i]);
+    changed |= meta[keys[i]] != cur_->doc->metadata(keys[i]);
   }
   if (changed &&
       runTransform(dlg.windowTitle(), [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
@@ -169,7 +169,7 @@ void MainWindow::properties() {
 // ---------------------------------------------------------------- pages and decoration
 void MainWindow::reversePages() {
   snapshot();
-  doc_->reversePages();
+  cur_->doc->reversePages();
   afterStructureChange(0);
 }
 
@@ -177,7 +177,7 @@ void MainWindow::background() {
   QColor c = QColorDialog::getColor(QColor(255, 250, 230), this, tr("Background Colour"));
   if (!c.isValid()) return;
   snapshot();
-  doc_->setBackground(toColor(c));
+  cur_->doc->setBackground(toColor(c));
   afterStructureChange();
 }
 
@@ -219,17 +219,17 @@ void MainWindow::headerFooter() {
   o.batesPrefix = prefix->text().toStdString();
   o.batesStart = int(bstart->value());
   o.batesDigits = int(digits->value());
-  o.fileName = QFileInfo(path_).fileName().toStdString();
+  o.fileName = QFileInfo(cur_->path).fileName().toStdString();
   if (!latin) o.fontFile = cjkFont_.toStdString();
   std::string err;
   snapshot();
-  if (!doc_->addHeaderFooter(o, &err)) QMessageBox::warning(this, dlg.windowTitle(), QString::fromStdString(err));
+  if (!cur_->doc->addHeaderFooter(o, &err)) QMessageBox::warning(this, dlg.windowTitle(), QString::fromStdString(err));
   afterStructureChange();
 }
 
 // ---------------------------------------------------------------- structure
 void MainWindow::autotagDoc() {
-  const bool tagged = doc_->isTagged();
+  const bool tagged = cur_->doc->isTagged();
   FormDialog dlg(this, tr("Autotag (Tagged PDF)"));
   dlg.addNote(tr("Adds a structure tree (headings, paragraphs, figures) so screen readers and "
                  "reflow can follow the reading order."));
@@ -241,7 +241,7 @@ void MainWindow::autotagDoc() {
   o.lang = lang->text().trimmed().toStdString();
   o.headingRatio = float(ratio->value());
   o.retag = retag->isChecked();
-  o.title = QFileInfo(path_).completeBaseName().toStdString();
+  o.title = QFileInfo(cur_->path).completeBaseName().toStdString();
   AutotagReport rep;
   if (!runTransform(dlg.windowTitle(), [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
         return autotag(in, pw, o, out, &rep, e);
@@ -253,12 +253,12 @@ void MainWindow::autotagDoc() {
 }
 
 void MainWindow::autoBookmarks() {
-  auto items = detectHeadings(*doc_);
+  auto items = detectHeadings(*cur_->doc);
   if (items.empty()) {
     QMessageBox::information(this, tr("Auto Bookmarks"), tr("No headings were found (all text has the same size)."));
     return;
   }
-  if (!doc_->outline().empty() &&
+  if (!cur_->doc->outline().empty() &&
       QMessageBox::question(this, tr("Auto Bookmarks"), tr("Replace the existing bookmarks?")) != QMessageBox::Yes)
     return;
   if (runTransform(tr("Auto Bookmarks"), [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
@@ -268,7 +268,7 @@ void MainWindow::autoBookmarks() {
 }
 
 void MainWindow::writeBookmarks() {
-  if (!doc_) return;
+  if (!cur_) return;
   const auto edits = sidebar_->takeBookmarkEdits();
   if (edits.empty()) return;
   // In place, one undo step for all pending edits: the other bookmarks keep their actions
@@ -372,7 +372,7 @@ void MainWindow::searchRedact() {
                                     QLineEdit::Normal, searchEdit_->text(), &ok);
   if (!ok || q.isEmpty()) return;
   QApplication::setOverrideCursor(Qt::WaitCursor);
-  auto hits = doc_->search(q.toStdString());
+  auto hits = cur_->doc->search(q.toStdString());
   QApplication::restoreOverrideCursor();
   if (hits.empty()) {
     QMessageBox::information(this, tr("Search & Redact"), tr("No matches."));
@@ -392,7 +392,7 @@ void MainWindow::compareDoc() {
   std::vector<TextDiffLine> diff;
   QApplication::setOverrideCursor(Qt::WaitCursor);
   try {
-    diff = compareText(*doc_, *other);
+    diff = compareText(*cur_->doc, *other);
   } catch (const std::exception& e) {  // e.g. bad_alloc on very large documents
     QApplication::restoreOverrideCursor();
     QMessageBox::warning(this, tr("Compare Text"),
@@ -430,11 +430,11 @@ void MainWindow::compareDoc() {
 
 // ---------------------------------------------------------------- forms
 void MainWindow::exportXfdf() {
-  QString path = QFileDialog::getSaveFileName(this, tr("Export Form Data"), QFileInfo(path_).completeBaseName() + ".xfdf",
+  QString path = QFileDialog::getSaveFileName(this, tr("Export Form Data"), QFileInfo(cur_->path).completeBaseName() + ".xfdf",
                                               tr("XFDF files (*.xfdf)"));
   if (path.isEmpty()) return;
   QFile f(path);
-  std::string xml = doc_->exportFormXfdf(QFileInfo(path_).fileName().toStdString());
+  std::string xml = cur_->doc->exportFormXfdf(QFileInfo(cur_->path).fileName().toStdString());
   if (!f.open(QIODevice::WriteOnly) || f.write(xml.data(), qint64(xml.size())) != qint64(xml.size()))
     QMessageBox::warning(this, tr("Export Form Data"), f.errorString());
   else
@@ -442,12 +442,12 @@ void MainWindow::exportXfdf() {
 }
 
 void MainWindow::importXfdf() {
-  QString path = QFileDialog::getOpenFileName(this, tr("Import Form Data"), QFileInfo(path_).absolutePath(),
+  QString path = QFileDialog::getOpenFileName(this, tr("Import Form Data"), QFileInfo(cur_->path).absolutePath(),
                                               tr("XFDF files (*.xfdf);;All files (*)"));
   QFile f(path);
   if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) return;
   snapshot();
-  int n = doc_->importFormXfdf(f.readAll().toStdString());
+  int n = cur_->doc->importFormXfdf(f.readAll().toStdString());
   afterStructureChange();
   if (n < 0) QMessageBox::warning(this, tr("Import Form Data"), tr("The file is not valid XFDF."));
   else statusBar()->showMessage(tr("Filled %n field(s)", nullptr, n), 5000);
@@ -456,7 +456,7 @@ void MainWindow::importXfdf() {
 void MainWindow::resetForm() {
   if (QMessageBox::question(this, tr("Reset Form"), tr("Clear all form fields?")) != QMessageBox::Yes) return;
   snapshot();
-  int n = doc_->resetForm();
+  int n = cur_->doc->resetForm();
   afterStructureChange();
   statusBar()->showMessage(tr("Cleared %n field(s)", nullptr, n), 5000);
 }
@@ -498,7 +498,7 @@ void MainWindow::rectDrawn(PageView::Tool tool, int page, RectF r) {
   }
   bool ok;
   QString name = QInputDialog::getText(this, tr("Add Form Field"), tr("Field name:"), QLineEdit::Normal,
-                                       QString("Field%1").arg(doc_->formFields().size() + 1), &ok);
+                                       QString("Field%1").arg(cur_->doc->formFields().size() + 1), &ok);
   if (!ok || name.trimmed().isEmpty()) return;
   spec.name = name.trimmed().toStdString();
   runTransform(tr("Add Form Field"), [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
