@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.2.0 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.3.0 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -53,9 +53,10 @@ endif()
 
 # ---------------------------------------------------------------- core
 add_library(easypdf_core STATIC src/core/document.cpp src/core/image.cpp
-  src/core/features.cpp src/core/structure.cpp)
+  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
-target_link_libraries(easypdf_core PUBLIC pdfium)
+target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
+target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
 if(EASYPDF_WITH_QPDF)
   target_compile_definitions(easypdf_core PRIVATE EASYPDF_WITH_QPDF=1 POINTERHOLDER_TRANSITION=4)
   target_link_libraries(easypdf_core PRIVATE ${EASYPDF_QPDF_TARGET})

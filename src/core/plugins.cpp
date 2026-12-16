@@ -1,0 +1,220 @@
+// Lazy plugin loader. No plugin code runs until a feature asks for it.
+#include "easypdf/plugins.h"
+
+#include <cstdlib>
+#include <map>
+#include <memory>
+
+#include "../plugin/easypdf_plugin.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+#endif
+
+namespace easypdf {
+namespace {
+
+#ifdef _WIN32
+std::wstring widen(const std::string& s) {
+  if (s.empty()) return {};
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+  std::wstring w(n, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+  return w;
+}
+std::string narrow(const wchar_t* w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+  std::string s(n > 0 ? n - 1 : 0, '\0');
+  if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+  return s;
+}
+const char kSep = ';';
+const char* kPrefix = "easypdf-";
+const char* kSuffix = ".dll";
+#else
+const char kSep = ':';
+const char* kPrefix = "libeasypdf-";
+#if defined(__APPLE__)
+const char* kSuffix = ".dylib";
+#else
+const char* kSuffix = ".so";
+#endif
+#endif
+
+bool fileExists(const std::string& p) {
+#ifdef _WIN32
+  DWORD a = GetFileAttributesW(widen(p).c_str());
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+  struct stat st;
+  return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+std::vector<std::string> listDir(const std::string& dir) {
+  std::vector<std::string> out;
+#ifdef _WIN32
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(widen(dir + "\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return out;
+  do {
+    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') out.push_back(narrow(fd.cFileName));
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+#else
+  if (DIR* d = opendir(dir.c_str())) {
+    while (dirent* e = readdir(d))
+      if (e->d_name[0] != '.') out.push_back(e->d_name);
+    closedir(d);
+  }
+#endif
+  return out;
+}
+
+std::string libraryPath(const std::string& dir, const std::string& id) {
+  return dir + "/" + id + "/" + kPrefix + id + kSuffix;
+}
+
+struct Loaded {
+  void* handle = nullptr;
+  const EpPlugin* plugin = nullptr;
+  std::string dir;
+  EpHost host{};
+};
+std::map<std::string, std::unique_ptr<Loaded>>& registry() {
+  static std::map<std::string, std::unique_ptr<Loaded>> r;
+  return r;
+}
+
+}  // namespace
+
+std::string executableDir() {
+  std::string p;
+#ifdef _WIN32
+  wchar_t buf[32768];
+  DWORD n = GetModuleFileNameW(nullptr, buf, 32768);
+  if (n == 0 || n >= 32768) return ".";
+  p = narrow(buf);
+  for (char& c : p)
+    if (c == '\\') c = '/';
+#elif defined(__APPLE__)
+  char buf[4096];
+  uint32_t n = sizeof buf;
+  if (_NSGetExecutablePath(buf, &n) != 0) return ".";
+  p = buf;
+#else
+  char buf[4096];
+  ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+  if (n <= 0) return ".";
+  buf[n] = 0;
+  p = buf;
+#endif
+  size_t slash = p.find_last_of('/');
+  return slash == std::string::npos ? "." : p.substr(0, slash);
+}
+
+std::vector<std::string> pluginSearchDirs() {
+  std::vector<std::string> dirs;
+  if (const char* env = std::getenv("EASYPDF_PLUGIN_PATH")) {
+    std::string s = env;
+    size_t start = 0;
+    while (start <= s.size()) {
+      size_t end = s.find(kSep, start);
+      if (end == std::string::npos) end = s.size();
+      if (end > start) dirs.push_back(s.substr(start, end - start));
+      start = end + 1;
+    }
+  }
+  const std::string exe = executableDir();
+  dirs.push_back(exe + "/plugins");
+#if defined(__APPLE__)
+  dirs.push_back(exe + "/../PlugIns");
+#elif !defined(_WIN32)
+  dirs.push_back(exe + "/../lib/easypdf/plugins");
+#endif
+  return dirs;
+}
+
+std::vector<std::string> availablePluginIds() {
+  std::vector<std::string> ids;
+  for (const std::string& dir : pluginSearchDirs())
+    for (const std::string& id : listDir(dir))
+      if (fileExists(libraryPath(dir, id))) {
+        bool dup = false;
+        for (const auto& x : ids) dup = dup || x == id;
+        if (!dup) ids.push_back(id);
+      }
+  return ids;
+}
+
+bool pluginAvailable(const std::string& id) {
+  for (const std::string& dir : pluginSearchDirs())
+    if (fileExists(libraryPath(dir, id))) return true;
+  return false;
+}
+
+const EpPlugin* loadPlugin(const std::string& id, std::string* error) {
+  auto& reg = registry();
+  auto it = reg.find(id);
+  if (it != reg.end()) return it->second->plugin;
+  std::string lastError = "plugin \"" + id + "\" is not installed";
+  for (const std::string& dir : pluginSearchDirs()) {
+    const std::string lib = libraryPath(dir, id);
+    if (!fileExists(lib)) continue;
+    auto l = std::make_unique<Loaded>();
+    l->dir = dir + "/" + id;
+#ifdef _WIN32
+    // Let the plugin's own DLLs (beside it) resolve without touching PATH.
+    HMODULE h = LoadLibraryExW(widen(lib).c_str(), nullptr,
+                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!h) {
+      lastError = "cannot load " + lib + " (error " + std::to_string(GetLastError()) + ")";
+      continue;
+    }
+    auto entry = (EpEntryFn)(void*)GetProcAddress(h, EP_ENTRY_NAME);
+    l->handle = h;
+#else
+    void* h = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!h) {
+      const char* e = dlerror();
+      lastError = std::string("cannot load ") + lib + ": " + (e ? e : "?");
+      continue;
+    }
+    auto entry = (EpEntryFn)dlsym(h, EP_ENTRY_NAME);
+    l->handle = h;
+#endif
+    if (!entry) {
+      lastError = lib + " is not an EasyPdf plugin";
+      continue;
+    }
+    l->host.abi = EP_ABI_VERSION;
+    l->host.appVersion = EASYPDF_VERSION;
+    l->host.pluginDir = l->dir.c_str();
+    const EpPlugin* p = entry(&l->host);
+    if (!p || p->abi != EP_ABI_VERSION) {
+      lastError = lib + " was built for another plugin version";
+      continue;
+    }
+    l->plugin = p;
+    reg[id] = std::move(l);
+    return p;
+  }
+  if (error) *error = lastError;
+  return nullptr;
+}
+
+EpHost* pluginHost(const std::string& id) {
+  auto it = registry().find(id);
+  return it == registry().end() ? nullptr : &it->second->host;
+}
+
+}  // namespace easypdf
