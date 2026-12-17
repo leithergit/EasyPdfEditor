@@ -4,6 +4,7 @@
 #include <fpdf_formfill.h>
 
 #include "easypdf/annotprops.h"
+#include "fileio.h"
 
 #include <cctype>
 #include <chrono>
@@ -2112,9 +2113,9 @@ TEST(stamp_templates) {
   RectF r = readProps(*d, 0, 0).rect;
   CHECK(std::abs((r.left + r.right) / 2 - 300) < 1 && r.width() > 40);
   // The file is plain key=value text.
-  std::vector<uint8_t> raw;
-  std::ifstream f(ds + "/" + uname + ".stamp", std::ios::binary);
-  std::string text((std::istreambuf_iterator<char>(f)), {});
+  std::vector<uint8_t> raw;  // fileio: a UTF-8 path (std::ifstream uses the ANSI code page on Windows)
+  CHECK(fileio::readAll(ds + "/" + uname + ".stamp", &raw));
+  std::string text(raw.begin(), raw.end());
   CHECK(has(text, "text=Hello World\n") && has(text, "ring=HELLO\n") && !has(text, "rect="));
   CHECK(removeStampTemplate(ds, uname));
   CHECK(!loadStampTemplate(ds, uname, &back));
