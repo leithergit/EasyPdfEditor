@@ -148,6 +148,12 @@ QString DocumentTab::name() const {
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   // window icon comes from QApplication (see main.cpp)
+  // 0.5: an untouched document is reopened once PDFium has parsed this much of it (memory).
+  if (!Document::parseBudget()) {
+    bool ok = false;
+    const int mb = qEnvironmentVariableIntValue("EASYPDF_PARSE_BUDGET_MB", &ok);
+    Document::setParseBudget(uint64_t(ok ? std::max(0, mb) : 256) << 20);
+  }
   setAcceptDrops(true);
   QSettings s;
   cjkFont_ = s.value("cjkFont").toString();
@@ -816,7 +822,13 @@ void MainWindow::openFiles(const QStringList& paths) {
 void MainWindow::snapshot(DocumentTab* t) {
   if (!t) t = cur_;
   if (!t) return;
-  t->history.push(t->doc->saveToMemory());
+  // 0.5: an untouched document is still its file, so its bytes are the snapshot: a copy is
+  // much faster than a rewrite, which would parse (and keep) every object of a big file.
+  std::vector<uint8_t> bytes;
+  if (t->doc->canReload()) bytes = t->doc->sourceBytes();
+  if (bytes.empty()) bytes = t->doc->saveToMemory();
+  t->doc->markEdited();  // from now on its PDFium state is not its file's: never reloaded
+  t->history.push(std::move(bytes));
   if (t == cur_) updateActions();
 }
 

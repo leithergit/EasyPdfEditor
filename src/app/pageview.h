@@ -106,6 +106,10 @@ class PageView : public QAbstractScrollArea {
   bool facingPages() const { return facing_; }
   // BGRA page image -> QImage (deep copy); `invert` = night mode (brightness inverted, hue kept).
   static QImage toQImage(const easypdf::Image& img, bool invert = false);
+  static void invertBrightness(QImage* image);  // night mode, in place
+  // A rendered page or thumbnail (opaque) without a copy: the QImage keeps img's pixels. RGB32,
+  // so QPixmap::fromImage takes it as it is (ARGB32 would be converted, pixel by pixel).
+  static QImage toPageImage(easypdf::Image&& img, bool invert = false);
   // True when the built-in Helvetica can show `s` (Latin-1 only); otherwise a CJK font is needed.
   static bool isLatin(const QString& s);
 
@@ -118,13 +122,19 @@ class PageView : public QAbstractScrollArea {
 
   void invalidatePage(int page);
   void invalidateAll();
-  // Rendered pages held (at most 24 while shown; a hidden view keeps only the pages it showed,
+  // Rendered pages held (at most 24 and 64 MB while shown, more only if that many are on
+  // screen; a hidden view keeps only the pages it showed,
   // so tabs in the background cost about one screenful each).
   int cachedPages() const { return int(cache_.size()); }
+  qint64 cachedBytes() const;  // pixels held by those pages
   // Parsed pages (PDFium) are dropped after a paint once more than this many are loaded,
   // keeping the visible ones +-2 and those holding a selection, form focus or search hit.
   static constexpr int kMaxLoadedPages = 32;
   void trimLoadedPages();
+  // 0.5: Document::reloadIfOverBudget, then easypdf::releaseFreeMemory() once nothing has been
+  // reloaded for a second (at once, the next pages of a scan would fault in fresh memory).
+  static bool reloadIfOverBudget(easypdf::Document* doc);
+  static void scheduleMemoryRelease();
 
  signals:
   void currentPageChanged(int page);
@@ -175,6 +185,7 @@ class PageView : public QAbstractScrollArea {
   QSize contentSize_;
   int maxPageH_ = 0;  // tallest page rect in layout_
   bool trimQueued_ = false;
+  bool reloadQueued_ = false;  // Document::reloadIfOverBudget after this paint
   QHash<int, QPixmap> cache_;
   QList<int> cacheOrder_;
   int lastReportedPage_ = -1;

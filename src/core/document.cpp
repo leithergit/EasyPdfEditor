@@ -17,6 +17,7 @@
 #include <fpdfview.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <cerrno>
@@ -28,6 +29,11 @@
 #include <set>
 #include <stdexcept>
 
+#if defined(__GLIBC__)
+#include <malloc.h>  // malloc_trim
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
+#endif
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -415,6 +421,10 @@ struct Document::FileSource : FPDF_FILEACCESS {
   const std::vector<uint8_t>* mem = nullptr;  // set by detachFromFile()
   mutable Block blocks[kBlocks];
   mutable unsigned clock = 0;
+  uint64_t delivered = 0;  // bytes handed to PDFium since the document was (re)opened
+#ifndef _WIN32
+  int64_t mtimeNs = 0;  // at open: see unchanged()
+#endif
 
   ~FileSource() { closeFile(); }
   bool isOpen() const {
@@ -442,8 +452,30 @@ struct Document::FileSource : FPDF_FILEACCESS {
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return closeFile(), false;
     size = uint64_t(st.st_size);
+    mtimeNs = mtimeOf(st);
 #endif
     return true;
+  }
+#ifndef _WIN32
+  static int64_t mtimeOf(const struct stat& st) {
+#ifdef __APPLE__
+    return int64_t(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+#else
+    return int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+#endif
+  }
+#endif
+  // 0.5: the bytes PDFium reads are still the ones it opened. On Windows a streamed file
+  // cannot be changed while open (see openFile); elsewhere another program may rewrite it in
+  // place (a file replaced by rename keeps our old one open, unchanged).
+  bool unchanged() const {
+#ifdef _WIN32
+    return true;
+#else
+    struct stat st;
+    return mem || (fd >= 0 && fstat(fd, &st) == 0 && uint64_t(st.st_size) == size &&
+                   mtimeOf(st) == mtimeNs);
+#endif
   }
   void closeFile() {
     for (Block& b : blocks) b = Block();
@@ -524,7 +556,9 @@ struct Document::FileSource : FPDF_FILEACCESS {
 #endif
   }
   static int getBlock(void* param, unsigned long pos, unsigned char* buf, unsigned long n) {
-    return static_cast<const FileSource*>(param)->readAt(pos, buf, n) ? 1 : 0;
+    auto* fs = static_cast<FileSource*>(param);
+    fs->delivered += n;
+    return fs->readAt(pos, buf, n) ? 1 : 0;
   }
 };
 
@@ -554,7 +588,13 @@ void unregisterStreamed(Document* d) {
 uint64_t streamMinBytes() {
   const char* e = std::getenv("EASYPDF_STREAM_MIN_MB");
   if (e && *e) return uint64_t(std::strtoull(e, nullptr, 10)) << 20;
-  return uint64_t(32) << 20;
+#ifdef _WIN32
+  return uint64_t(32) << 20;  // streaming shuts out writers there: only where it pays off
+#else
+  // 0.5: every file. Measured on 15-25 MB files: opens 2-30x faster (no whole-file read),
+  // uses the file's size less memory, page and thumbnail scans as fast (warm and cold cache).
+  return 0;
+#endif
 }
 }  // namespace
 
@@ -741,6 +781,80 @@ void Document::closePages() {
   pages_.clear();
 }
 
+// ---------------------------------------------------------------------------
+// Memory (0.5): reopen an untouched document to free what PDFium parsed
+// ---------------------------------------------------------------------------
+namespace {
+std::atomic<uint64_t> g_parseBudget{0};
+}
+
+void releaseFreeMemory() {
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#elif defined(_WIN32)
+  HeapCompact(GetProcessHeap(), 0);
+#elif defined(__APPLE__)
+  malloc_zone_pressure_relief(nullptr, 0);
+#endif
+}
+
+void Document::setParseBudget(uint64_t bytes) { g_parseBudget = bytes; }
+uint64_t Document::parseBudget() { return g_parseBudget; }
+
+uint64_t Document::parsedBytes() const { return src_ ? src_->delivered : 0; }
+
+bool Document::canReload() const {
+  return doc_ && (src_ ? src_->unchanged() : !data_.empty()) && !modified_ && !edited_ &&
+         !formUsed_;
+}
+
+bool Document::overParseBudget() const {
+  const uint64_t b = g_parseBudget;
+  return b && parsedBytes() > b && canReload();
+}
+
+bool Document::reloadIfOverBudget() { return overParseBudget() && reload(); }
+
+bool Document::reload(std::string* error) {
+  if (!canReload()) {
+    if (error) *error = "the document has changes";
+    return false;
+  }
+  // Open the new copy first: if that fails (a file truncated by another program) the old
+  // document goes on as it was. The FPDF_FILEACCESS is copied by PDFium; both read src_.
+  const char* pw = password_.empty() ? nullptr : password_.c_str();
+  const uint64_t before = parsedBytes();
+  if (src_) src_->delivered = 0;
+  FPDF_DOCUMENT nd = src_ ? FPDF_LoadCustomDocument(src_.get(), pw)
+                          : FPDF_LoadMemDocument64(data_.data(), data_.size(), pw);
+  if (!nd) {
+    if (src_) src_->delivered += before;
+    if (error) *error = lastErrorString();
+    return false;
+  }
+  destroyForm();  // closes every page and text page first
+  FPDF_CloseDocument(doc_);
+  doc_ = nd;
+  initForm();
+  ++reloads_;
+  // No releaseFreeMemory() here: during a scan the next pages reuse the freed blocks; handing
+  // them back at once made a comment scan of a 545 MB file 25% slower (fresh pages fault in).
+  return true;
+}
+
+std::vector<const void*> Document::outlineChildHandles(const void* parent) const {
+  std::vector<const void*> out;
+  if (!doc_) return out;
+  auto* par = static_cast<FPDF_BOOKMARK>(const_cast<void*>(parent));
+  std::set<FPDF_BOOKMARK> seen;  // same loop guard as outlineChildren: same count
+  for (FPDF_BOOKMARK bm = FPDFBookmark_GetFirstChild(doc_, par); bm;
+       bm = FPDFBookmark_GetNextSibling(doc_, bm)) {
+    if (!seen.insert(bm).second || bm == par) break;
+    out.push_back(bm);
+  }
+  return out;
+}
+
 namespace {
 struct BufferWriter : FPDF_FILEWRITE {
   std::vector<uint8_t>* out;
@@ -781,6 +895,7 @@ bool Document::save(const std::string& path, bool incremental, std::string* erro
     if (error) *error = "cannot write file: " + path;
     return false;
   }
+  if (modified_) edited_ = true;  // saved elsewhere: this document still differs from its source
   modified_ = false;
   return true;
 }
@@ -906,18 +1021,24 @@ Image Document::renderPage(int index, float scale, bool annotations, bool forms)
   SizeF s = pageSize(index);
   int w = std::max(1, static_cast<int>(std::lround(s.width * scale)));
   int h = std::max(1, static_cast<int>(std::lround(s.height * scale)));
-  FPDF_BITMAP bmp = FPDFBitmap_Create(w, h, 1);
-  if (!bmp) return img;
+  // PDFium draws straight into the image's pixels (no copy of a page-sized buffer). The page
+  // is filled white first, so every pixel stays opaque.
+  if (size_t(w) > (size_t(1) << 29) / size_t(h)) return img;  // over 2 GB: PDFium refuses too
+  try {
+    img.pixels.resize(size_t(w) * size_t(h) * 4);
+  } catch (const std::bad_alloc&) {
+    return img;
+  }
+  FPDF_BITMAP bmp = FPDFBitmap_CreateEx(w, h, FPDFBitmap_BGRA, img.pixels.data(), w * 4);
+  if (!bmp) return Image();
   FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
   int flags = annotations ? FPDF_ANNOT : 0;
   FPDF_RenderPageBitmap(bmp, p, 0, 0, w, h, 0, flags);
   if (forms && annotations && form_) FPDF_FFLDraw(form_, bmp, p, 0, 0, w, h, 0, flags);
+  FPDFBitmap_Destroy(bmp);  // does not free the external buffer
   img.width = w;
   img.height = h;
-  img.stride = FPDFBitmap_GetStride(bmp);
-  const auto* buf = static_cast<const uint8_t*>(FPDFBitmap_GetBuffer(bmp));
-  img.pixels.assign(buf, buf + static_cast<size_t>(img.stride) * h);
-  FPDFBitmap_Destroy(bmp);
+  img.stride = w * 4;
   return img;
 }
 
@@ -1031,6 +1152,7 @@ std::vector<SearchHit> Document::search(const std::string& utf8, bool matchCase,
     }
     if (sh) FPDFText_FindClose(sh);
     if (!loaded) releasePage(i);
+    reloadIfOverBudget();  // 0.5: an untouched document frees what the search parsed so far
   }
   return hits;
 }
@@ -1683,18 +1805,22 @@ bool Document::setFormFieldValue(const std::string& name, const std::string& val
 }
 
 bool Document::formMouseDown(int index, PointF p) {
+  formUsed_ = formUsed_ || form_;  // a field may now have focus (and soon typed text)
   return form_ && FORM_OnLButtonDown(form_, page(index), 0, p.x, p.y);
 }
 bool Document::formMouseUp(int index, PointF p) {
+  formUsed_ = formUsed_ || form_;
   return form_ && FORM_OnLButtonUp(form_, page(index), 0, p.x, p.y);
 }
 bool Document::formMouseMove(int index, PointF p) {
   return form_ && FORM_OnMouseMove(form_, page(index), 0, p.x, p.y);
 }
 bool Document::formChar(int index, uint32_t cp) {
+  formUsed_ = formUsed_ || form_;
   return form_ && FORM_OnChar(form_, page(index), static_cast<int>(cp), 0);
 }
 bool Document::formKeyDown(int index, int key, int mods) {
+  formUsed_ = formUsed_ || form_;
   return form_ && FORM_OnKeyDown(form_, page(index), key, mods);
 }
 bool Document::formHasFieldAt(int index, PointF p) {
