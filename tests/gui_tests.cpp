@@ -3052,6 +3052,36 @@ TEST(gui_review_zoom_box_follows_fit) {
   s.tab()->dirty = false;
 }
 
+// An editing burst does not carry over to another tab whose selection has the same page and
+// index: the first edit there is an undo step of that tab.
+TEST(gui_review_panel_burst_per_tab) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* va = showDoc(w, writeDoc(dir, "rev_burst_a", 1));
+  if (!va) return;
+  CHECK(va->addStamp(0, {300, 400}, "A"));
+  DocumentTab* ta = w.currentTab();
+  w.openFile(writeDoc(dir, "rev_burst_b", 1));
+  DocumentTab* tb = w.currentTab();
+  PageView* vb = tb->view;
+  CHECK(tb != ta && vb->addStamp(0, {300, 400}, "B"));
+  vb->selectAnnotation(0, 0);  // kept while tab A is shown
+  w.setCurrentIndex(w.currentIndex() == 0 ? 1 : 0);
+  CHECK(w.currentTab() == ta);
+  va->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  if (!panel) return;
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  rotation->setValue(10);
+  w.setCurrentIndex(w.currentIndex() == 0 ? 1 : 0);
+  CHECK(w.currentTab() == tb && panel->mode() == PropertyPanel::Mode::Annotation);
+  const size_t steps = tb->history.undoSteps();
+  rotation->setValue(20);
+  CHECK(tb->history.undoSteps() == steps + 1);
+  ta->dirty = tb->dirty = false;
+}
+
 // Screenshots of the merged 0.5 window for the docs: EASYPDF_REVIEW_SHOTS=<folder>, and
 // EASYPDF_SHOT_QM=<easypdf_zh_CN.qm> for the Chinese UI. Does nothing without the folder.
 TEST(gui_review_screenshots) {

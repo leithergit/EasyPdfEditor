@@ -675,6 +675,7 @@ void MainWindow::tabChanged(int index) {
   }
   updateTitle();
   updateActions();
+  if (panel_) panel_->endBurst();  // an edit in this tab is its own undo step
   updatePanel();  // the new tab's selection (kept per view)
   if (t) view_->setFocus();
 }
