@@ -545,6 +545,28 @@ TEST(stream_release_before_rewrite_in_place) {
   CHECK(Document::openMemory(d->saveToMemory())->pageCount() == 2);
 }
 
+#ifdef _WIN32
+// A file another program has open for writing opens as fopen() would open it; it cannot be
+// streamed (writers cannot be shut out), so it is read into memory.
+TEST(stream_open_while_another_program_writes) {
+  CHECK(makeTextDoc(2)->save("t_busy.pdf"));
+  HANDLE w = CreateFileW(L"t_busy.pdf", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  CHECK(w != INVALID_HANDLE_VALUE);
+  auto m = Document::open("t_busy.pdf");
+  CHECK(m && m->pageCount() == 2);
+  setStreamMinMb("0");
+  auto s = Document::open("t_busy.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(s && !s->isStreamed() && s->pageCount() == 2);
+  CloseHandle(w);
+  setStreamMinMb("0");
+  auto t = Document::open("t_busy.pdf");  // no writer now: streamed
+  setStreamMinMb(nullptr);
+  CHECK(t && t->isStreamed());
+}
+#endif
+
 #if EASYPDF_WITH_QPDF_TEST
 TEST(stream_encrypted) {
   auto d = makeTextDoc(2);

@@ -23,7 +23,9 @@
 #include <iterator>
 #include <limits>
 #include <mutex>
+#include <new>
 #include <set>
+#include <stdexcept>
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -419,16 +421,20 @@ struct Document::FileSource : FPDF_FILEACCESS {
     return fd >= 0;
 #endif
   }
-  bool openFile(const std::string& path) {
+  // `keep`: the file stays open to be streamed. On Windows others may then read it, not
+  // change, rename or delete it (as in Acrobat; EasyPdf itself detaches first, see
+  // Document::releaseFile), and the open fails while another program has it open for writing.
+  // Otherwise the file is shared like fopen() shares it.
+  bool openFile(const std::string& path, bool keep) {
 #ifdef _WIN32
-    // Others may read the file while it is open, not change, rename or delete it (as in
-    // Acrobat); EasyPdf itself detaches first (Document::releaseFile).
-    h = CreateFileW(fileio::widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    const DWORD share = keep ? FILE_SHARE_READ : FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    h = CreateFileW(fileio::widen(path).c_str(), GENERIC_READ, share, nullptr,
                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     LARGE_INTEGER n;
     if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &n)) return closeFile(), false;
     size = uint64_t(n.QuadPart);
 #else
+    (void)keep;
     fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return closeFile(), false;
@@ -520,12 +526,25 @@ struct Document::FileSource : FPDF_FILEACCESS {
 };
 
 namespace {
-// Documents that keep their file open, for Document::releaseFile().
-std::mutex g_streamedMutex;
+// Documents that keep their file open, for Document::releaseFile(). Recursive: releaseFile
+// detaches under the lock (so no document dies or detaches meanwhile), detaching unregisters.
+std::recursive_mutex g_streamedMutex;
 std::vector<Document*> g_streamed;
 
+// A whole file in memory; empty (not an exception) when there is no room for it.
+bool allocBytes(uint64_t n, std::vector<uint8_t>* out) {
+  try {
+    out->resize(size_t(n));
+    return true;
+  } catch (const std::bad_alloc&) {
+    return false;
+  } catch (const std::length_error&) {
+    return false;
+  }
+}
+
 void unregisterStreamed(Document* d) {
-  std::lock_guard<std::mutex> lock(g_streamedMutex);
+  std::lock_guard<std::recursive_mutex> lock(g_streamedMutex);
   g_streamed.erase(std::remove(g_streamed.begin(), g_streamed.end(), d), g_streamed.end());
 }
 
@@ -551,9 +570,10 @@ bool Document::streamsFrom(const std::string& path) const {
 }
 
 bool Document::detachFromFile() {
+  std::lock_guard<std::recursive_mutex> lock(g_streamedMutex);
   if (!isStreamed()) return true;
-  std::vector<uint8_t> all(size_t(src_->size));
-  if (!src_->readAt(0, all.data(), all.size())) return false;
+  std::vector<uint8_t> all;
+  if (!allocBytes(src_->size, &all) || !src_->readAt(0, all.data(), all.size())) return false;
   data_ = std::move(all);
   src_->mem = &data_;
   src_->closeFile();
@@ -566,19 +586,17 @@ void Document::releaseFile(const std::string& path, bool inPlace) {
   if (!inPlace) return;  // rename() leaves an open file's old contents readable
 #endif
   (void)inPlace;
+  std::lock_guard<std::recursive_mutex> lock(g_streamedMutex);
   std::vector<Document*> hit;
-  {
-    std::lock_guard<std::mutex> lock(g_streamedMutex);
-    for (Document* d : g_streamed)
-      if (d->src_->sameFile(path)) hit.push_back(d);
-  }
+  for (Document* d : g_streamed)
+    if (d->src_->sameFile(path)) hit.push_back(d);
   for (Document* d : hit) d->detachFromFile();
 }
 
 std::vector<uint8_t> Document::sourceBytes() const {
   if (!isStreamed()) return data_;
-  std::vector<uint8_t> all(size_t(src_->size));
-  if (!src_->readAt(0, all.data(), all.size())) all.clear();
+  std::vector<uint8_t> all;
+  if (!allocBytes(src_->size, &all) || !src_->readAt(0, all.data(), all.size())) all.clear();
   return all;
 }
 
@@ -587,14 +605,30 @@ std::unique_ptr<Document> Document::open(const std::string& path, const std::str
   initLibrary();
   if (needsPassword) *needsPassword = false;
   auto src = std::make_unique<FileSource>();
-  if (!src->openFile(path)) {
+  if (!src->openFile(path, false)) {
     if (error) *error = "cannot read file: " + path;
     return nullptr;
   }
-  // FPDF_FILEACCESS holds the length in an unsigned long (32 bits on Windows).
-  if (src->size < streamMinBytes() || src->size > std::numeric_limits<unsigned long>::max()) {
-    std::vector<uint8_t> data(size_t(src->size));  // exact size: no growing, no copies
-    if (!src->readAt(0, data.data(), data.size())) {
+#ifdef _WIN32
+  // PDFium's file offsets are 32-bit signed on Windows (FX_FILESIZE): say so instead of
+  // reading gigabytes it cannot parse.
+  if (src->size > uint64_t(std::numeric_limits<int32_t>::max())) {
+    if (error) *error = "file too large (over 2 GB): " + path;
+    return nullptr;
+  }
+#endif
+  // FPDF_FILEACCESS holds the length in an unsigned long.
+  bool stream = src->size >= streamMinBytes() && src->size <= std::numeric_limits<unsigned long>::max();
+#ifdef _WIN32
+  if (stream) {  // keep it open, shutting out writers; while one has it open, read it all
+    auto kept = std::make_unique<FileSource>();
+    if (kept->openFile(path, true) && kept->size == src->size) src = std::move(kept);
+    else stream = false;
+  }
+#endif
+  if (!stream) {
+    std::vector<uint8_t> data;  // exact size: no growing, no copies
+    if (!allocBytes(src->size, &data) || !src->readAt(0, data.data(), data.size())) {
       if (error) *error = "cannot read file: " + path;
       return nullptr;
     }
@@ -619,7 +653,7 @@ std::unique_ptr<Document> Document::open(const std::string& path, const std::str
   d->encrypted_ = FPDF_GetSecurityHandlerRevision(d->doc_) >= 0;
   d->password_ = password;
   {
-    std::lock_guard<std::mutex> lock(g_streamedMutex);
+    std::lock_guard<std::recursive_mutex> lock(g_streamedMutex);
     g_streamed.push_back(d.get());
   }
   d->initForm();
