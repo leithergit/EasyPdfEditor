@@ -1,0 +1,3290 @@
+// Drives the real PageView widget with synthetic mouse and keyboard input and
+// checks what lands in the PDF. Runs headless (QT_QPA_PLATFORM=offscreen).
+#include <QAction>
+#include <QClipboard>
+#include <QComboBox>
+#include <QContextMenuEvent>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QPlainTextEdit>
+#include <QSpinBox>
+#include <QLineEdit>
+#include <QMenu>
+#include <QListWidget>
+#include <QToolButton>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QDialog>
+#include <QDir>
+#include <QFileDialog>
+#include <QFile>
+#include <QImage>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QPointer>
+#include <QProcess>
+#include <QScrollBar>
+#include <QSettings>
+#include <QSpinBox>
+#include <QStandardPaths>
+#include <QTabBar>
+#include <atomic>
+#include <memory>
+#include <thread>
+#include <QElapsedTimer>
+#include <QSignalSpy>
+#include <QTest>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QTranslator>
+#include <map>
+
+#include "../src/app/convertdialogs.h"
+#include "../src/app/dialogs.h"
+#include "../src/app/doctabs.h"
+#include "../src/app/toolspanel.h"
+#include "easypdf/convert.h"
+#include "easypdf/ocr.h"
+#include "easypdf/xfa.h"
+#include "../src/app/instance.h"
+#include "../src/app/mainwindow.h"
+#include "../src/app/pageview.h"
+#include "../src/app/ruler.h"
+#include <QSplitter>
+#include "../src/app/splitview.h"
+#include "../src/app/theme.h"
+#include "../src/app/propertypanel.h"
+#include "easypdf/annotprops.h"
+#include "../src/app/sidebar.h"
+#include "easypdf/signature.h"
+#include "easypdf/structure.h"
+#include "test_support.h"
+
+#ifdef Q_OS_LINUX
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cstddef>
+#include <cstring>
+#endif
+
+namespace {
+
+QApplication* g_app = nullptr;
+
+struct Fixture {
+  std::unique_ptr<Document> doc;
+  PageView view;
+  Fixture(std::unique_ptr<Document> d) : doc(std::move(d)) {
+    view.resize(900, 1100);
+    view.show();
+    view.setDocument(doc.get());
+    view.setZoom(1.0f);
+    QTest::qWait(50);
+  }
+  QWidget* vp() { return view.viewport(); }
+  QPoint at(int page, float x, float y) { return view.toViewport(page, PointF{x, y}).toPoint(); }
+  void drag(int page, PointF a, PointF b, int steps = 8) {
+    QPoint pa = at(page, a.x, a.y), pb = at(page, b.x, b.y);
+    QTest::mousePress(vp(), Qt::LeftButton, {}, pa);
+    for (int i = 1; i <= steps; ++i) {
+      QPoint p = pa + (pb - pa) * i / steps;
+      QMouseEvent mv(QEvent::MouseMove, p, vp()->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+      QApplication::sendEvent(vp(), &mv);
+    }
+    QTest::mouseRelease(vp(), Qt::LeftButton, {}, pb);
+  }
+  void click(int page, float x, float y) {
+    QPoint p = at(page, x, y);
+    QTest::mousePress(vp(), Qt::LeftButton, {}, p);
+    QTest::mouseRelease(vp(), Qt::LeftButton, {}, p);
+  }
+};
+
+// Answers the next modal QInputDialogs with the given values, in order.
+void answerDialogs(QStringList answers) {
+  auto* t = new QTimer;
+  // The dialog last answered can still be the modal widget for a moment
+  // after accept() (seen under Wine), so never answer the same one twice.
+  auto last = std::make_shared<QPointer<QInputDialog>>();
+  QObject::connect(t, &QTimer::timeout, [t, answers, last]() mutable {
+    // activeModalWidget() is not always set (e.g. offscreen platform under
+    // Wine), so fall back to any visible input dialog.
+    auto* d = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+    if (!d)
+      for (QWidget* w : QApplication::topLevelWidgets())
+        if (auto* id = qobject_cast<QInputDialog*>(w); id && id->isVisible()) d = id;
+    if (!d || d == last->data()) return;
+    *last = d;
+    QString a = answers.takeFirst();
+    if (d->inputMode() == QInputDialog::IntInput)
+      d->setIntValue(a.toInt());
+    else
+      d->setTextValue(a);
+    d->accept();
+    if (answers.isEmpty()) t->deleteLater();
+  });
+  t->start(20);
+}
+
+// Presses `button` on the next message boxes, one press per box; *count says how many were
+// answered. Stops after `times` boxes.
+void answerMessageBoxes(QMessageBox::StandardButton button, int times = 1,
+                        std::shared_ptr<int> count = std::make_shared<int>(0)) {
+  auto* t = new QTimer;
+  auto last = std::make_shared<QPointer<QMessageBox>>();
+  QObject::connect(t, &QTimer::timeout, [t, button, times, count, last] {
+    QMessageBox* box = nullptr;
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* b = qobject_cast<QMessageBox*>(w); b && b->isVisible()) box = b;
+    if (!box || box == last->data() || !box->button(button)) return;
+    *last = box;
+    ++*count;
+    if (*count >= times) {  // stop now: deleteLater waits for the outer event loop
+      t->stop();
+      t->deleteLater();
+    }
+    box->button(button)->click();
+  });
+  t->start(20);
+}
+
+// Answers the next file dialog with `path`.
+void answerFileDialog(const QString& path) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, path] {
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* d = qobject_cast<QFileDialog*>(w)) {
+        t->stop();
+        t->deleteLater();
+        d->setDirectory(QFileInfo(path).absolutePath());
+        if (auto* name = d->findChild<QLineEdit*>("fileNameEdit")) name->setText(QFileInfo(path).fileName());
+        static_cast<QDialog*>(d)->accept();  // protected in QFileDialog, public in QDialog
+        return;
+      }
+  });
+  t->start(20);
+}
+
+// Real files for the window to open: "<dir>/<name>.pdf" with `pages` text pages each.
+QString writeDoc(const QDir& dir, const QString& name, int pages = 2) {
+  const QString path = dir.filePath(name + ".pdf");
+  auto d = makeTextDoc(pages);
+  d->save(path.toStdString(), false);
+  return path;
+}
+
+QAction* findAction(QWidget& w, const QString& text) {
+  for (QAction* a : w.findChildren<QAction*>())
+    if (a->text() == text) return a;
+  return nullptr;
+}
+
+QString tabsDir() {
+  QDir d(QDir::temp().filePath("easypdf_gui_tabs"));
+  d.mkpath(".");
+  return d.path();
+}
+
+}  // namespace
+
+TEST(gui_highlight_text_drag) {
+  Fixture f(makeTextDoc(1));
+  f.view.setTool(PageView::Tool::Highlight);
+  QSignalSpy before(&f.view, &PageView::aboutToModify), after(&f.view, &PageView::modified);
+  auto hits = f.doc->search("quick");
+  CHECK(hits.size() == 1);
+  RectF r = hits[0].rects[0];
+  // Drag from the left of "quick" to the right of "brown".
+  auto brown = f.doc->search("brown");
+  RectF rb = brown[0].rects[0];
+  f.drag(0, {r.left + 1, (r.top + r.bottom) / 2}, {rb.right - 1, (rb.top + rb.bottom) / 2});
+  auto an = f.doc->annotations(0);
+  CHECK(an.size() == 1);
+  CHECK(!an.empty() && an[0].type == AnnotType::Highlight);
+  CHECK(before.count() == 1);
+  CHECK(after.count() == 1);
+}
+
+TEST(gui_select_and_copy_text) {
+  Fixture f(makeTextDoc(1));
+  f.view.setTool(PageView::Tool::Select);
+  auto hits = f.doc->search("Hello");
+  RectF r = hits[0].rects[0];
+  auto w = f.doc->search("World");
+  RectF rw = w[0].rects[0];
+  f.drag(0, {r.left + 0.5f, (r.top + r.bottom) / 2}, {rw.right - 0.5f, (rw.top + rw.bottom) / 2});
+  CHECK(f.view.hasSelection());
+  QString sel = f.view.selectedText();
+  CHECK(sel.contains("Hello"));
+  CHECK(sel.contains("World"));
+  CHECK(f.doc->annotations(0).empty());
+}
+
+TEST(gui_ink_rect_ellipse_eraser) {
+  Fixture f(makeTextDoc(1));
+  f.view.setTool(PageView::Tool::Ink);
+  f.drag(0, {100, 400}, {300, 300}, 20);
+  f.view.setTool(PageView::Tool::Rect);
+  f.drag(0, {100, 250}, {250, 150});
+  f.view.setTool(PageView::Tool::Ellipse);
+  f.drag(0, {350, 250}, {500, 150});
+  auto an = f.doc->annotations(0);
+  CHECK(an.size() == 3);
+  if (an.size() == 3) {
+    CHECK(an[0].type == AnnotType::Ink);
+    CHECK(an[1].type == AnnotType::Square);
+    CHECK(an[2].type == AnnotType::Circle);
+    CHECK(std::abs(an[1].rect.left - 100) < 4 && std::abs(an[1].rect.right - 250) < 4);
+  }
+  // Eraser: click on the rectangle's border removes it.
+  f.view.setTool(PageView::Tool::Eraser);
+  f.click(0, 100, 200);
+  an = f.doc->annotations(0);
+  CHECK(an.size() == 2);
+  // Select tool: click the ellipse, press Delete.
+  f.view.setTool(PageView::Tool::Select);
+  f.click(0, 425, 250);
+  CHECK(f.view.hasSelectedAnnotation());
+  QTest::keyClick(f.vp(), Qt::Key_Delete);
+  CHECK(f.doc->annotations(0).size() == 1);
+}
+
+TEST(gui_add_text_and_note_via_dialogs) {
+  Fixture f(makeTextDoc(1));
+  int objs = f.doc->pageObjectCount(0);
+  f.view.setTool(PageView::Tool::Text);
+  answerDialogs({"Added from GUI", "18"});
+  f.click(0, 100, 500);
+  CHECK(f.doc->pageObjectCount(0) == objs + 1);
+  CHECK(QString::fromStdString(f.doc->pageText(0)).contains("Added from GUI"));
+  // A note asks nothing (0.5): it is placed, selected, and its text is typed in the panel.
+  f.view.setTool(PageView::Tool::Note);
+  QSignalSpy placed(&f.view, &PageView::annotationSelected);
+  f.click(0, 500, 700);
+  auto an = f.doc->annotations(0);
+  CHECK(an.size() == 1);
+  CHECK(!an.empty() && an[0].type == AnnotType::Text && an[0].contents.empty());
+  CHECK(!an.empty() && f.view.selectedAnnotIndex() == an[0].index && f.view.selectedAnnotPage() == 0);
+  CHECK(placed.count() == 1 && placed.count() && placed.last()[2].toBool());
+  CHECK(!QApplication::activeModalWidget());
+}
+
+TEST(gui_place_image) {
+  Fixture f(makeTextDoc(1));
+  QImage img(40, 20, QImage::Format_RGB32);
+  img.fill(Qt::blue);
+  QString path = QDir::temp().filePath("easypdf_gui_sig.png");
+  CHECK(img.save(path));
+  int objs = f.doc->pageObjectCount(0);
+  f.view.setTool(PageView::Tool::Image);
+  f.view.setPendingImage(path);
+  f.drag(0, {300, 300}, {400, 250});
+  CHECK(f.doc->pageObjectCount(0) == objs + 1);
+  // The placed image is blue in the rendered page.
+  Image page = f.doc->renderPage(0, 1.0f);
+  const uint8_t* p = page.pixels.data() + size_t(792 - 290) * page.stride + 350 * 4;
+  CHECK(p[0] > 200 && p[1] < 60 && p[2] < 60);  // BGRA
+}
+
+TEST(gui_form_typing) {
+  Fixture f(makeFormDoc());
+  f.view.setTool(PageView::Tool::Select);
+  f.click(0, 150, 710);  // text field "name"
+  QTest::keyClicks(f.vp(), "Alice 123");
+  f.click(0, 107, 657);  // checkbox "agree"
+  f.click(0, 400, 400);  // click elsewhere to commit
+  std::string name, agree;
+  for (auto& fi : f.doc->formFields()) {
+    if (fi.name == "name") name = fi.value;
+    if (fi.name == "agree") agree = fi.value;
+  }
+  CHECK(name == "Alice 123");
+  CHECK(agree != "Off" && !agree.empty());
+}
+
+TEST(gui_squiggly_line_arrow) {
+  Fixture f(makeTextDoc(1));
+  f.view.setTool(PageView::Tool::Squiggly);
+  RectF q = f.doc->search("quick")[0].rects[0];
+  RectF b = f.doc->search("brown")[0].rects[0];
+  f.drag(0, {q.left + 1, (q.top + q.bottom) / 2}, {b.right - 1, (b.top + b.bottom) / 2});
+  auto an = f.doc->annotations(0);
+  CHECK(an.size() == 1 && an[0].type == AnnotType::Squiggly);
+  f.view.setTool(PageView::Tool::Line);
+  f.drag(0, {100, 400}, {300, 400});
+  f.view.setTool(PageView::Tool::Arrow);
+  f.drag(0, {100, 300}, {300, 200});
+  f.click(0, 400, 300);  // a click draws nothing
+  an = f.doc->annotations(0);
+  CHECK(an.size() == 3);
+  if (an.size() == 3) {
+    CHECK(an[1].rect.normalized().left < 102 && an[1].rect.normalized().right > 298);
+    CHECK(an[2].rect.normalized().top > 298 && an[2].rect.normalized().bottom < 202);
+  }
+}
+
+TEST(gui_measure_changes_nothing) {
+  Fixture f(makeTextDoc(1));
+  QSignalSpy mod(&f.view, &PageView::modified), msg(&f.view, &PageView::statusMessage);
+  f.view.setTool(PageView::Tool::Measure);
+  f.drag(0, {100, 400}, {400, 400});
+  CHECK(std::abs(f.view.lastMeasurement() - 300) < 2);
+  CHECK(mod.count() == 0);
+  CHECK(f.doc->annotations(0).empty());
+  CHECK(msg.count() == 1 && msg.last().at(0).toString().contains("mm"));
+  QString l = PageView::measureLabel(72);
+  CHECK(l.contains("72.0 pt") && l.contains("25.4 mm") && l.contains("1.00 in"));
+}
+
+TEST(gui_crop_drag_and_apply) {
+  Fixture f(makeTextDoc(2));
+  RectF got{};
+  int calls = 0;
+  QObject::connect(&f.view, &PageView::rectDrawn, [&](PageView::Tool t, int page, RectF r) {
+    CHECK(t == PageView::Tool::Crop && page == 0);
+    got = r;
+    ++calls;
+  });
+  f.view.setTool(PageView::Tool::Crop);
+  f.drag(0, {100, 700}, {500, 300});
+  CHECK(calls == 1);
+  CHECK(std::abs(got.left - 100) < 2 && std::abs(got.top - 700) < 2);
+  CHECK(std::abs(got.right - 500) < 2 && std::abs(got.bottom - 300) < 2);
+  CHECK(f.view.cropPages(0, got, false));
+  CHECK(std::abs(f.doc->pageSize(0).width - 400) < 3);
+  CHECK(std::abs(f.doc->pageSize(1).width - 612) < 1);
+  CHECK(f.view.cropPages(0, got, true));
+  CHECK(std::abs(f.doc->pageSize(1).height - 400) < 3);
+  // The view lays out the new size.
+  CHECK(std::abs(f.view.pageRectInViewport(0).width() - 400) < 4);
+}
+
+TEST(gui_redact_marks_and_apply) {
+  Fixture f(makeTextDoc(1));
+  f.view.setTool(PageView::Tool::Redact);
+  f.drag(0, {60, 668}, {580, 640});
+  CHECK(f.view.redactionCount() == 1);
+  CHECK(f.doc->search("quick").size() == 1);  // marks change nothing yet
+  QSignalSpy before(&f.view, &PageView::aboutToModify);
+  int n = f.view.applyRedactions();
+  CHECK(n >= 1);
+  CHECK(before.count() == 1);
+  CHECK(f.view.redactionCount() == 0);
+  CHECK(f.doc->search("quick").empty());
+  CHECK(f.doc->search("Hello").size() == 1);
+  f.view.addRedactMark(0, {0, 10, 10, 0});
+  f.view.clearRedactions();
+  CHECK(f.view.redactionCount() == 0 && f.view.applyRedactions() == 0);
+}
+
+TEST(gui_edit_object_move_delete_text) {
+  Fixture f(makeTextDoc(1));
+  f.view.setTool(PageView::Tool::EditObject);
+  const int objs = f.doc->pageObjectCount(0);
+  RectF h = f.doc->search("Hello")[0].rects[0];
+  float cx = h.left + 2, cy = (h.top + h.bottom) / 2;
+  f.click(0, cx, cy);
+  CHECK(f.view.hasSelectedObject());
+  RectF b0 = f.view.selectedObjectBounds();
+  CHECK(b0.left <= cx && b0.right >= cx);
+  f.drag(0, {cx, cy}, {cx + 50, cy - 100});
+  RectF b1 = f.view.selectedObjectBounds();
+  CHECK(std::abs(b1.left - b0.left - 50) < 2 && std::abs(b1.top - b0.top + 100) < 2);
+  CHECK(f.doc->search("Hello")[0].rects[0].left > h.left + 45);
+  QTest::keyClick(f.vp(), Qt::Key_Delete);
+  CHECK(f.doc->pageObjectCount(0) == objs - 1);
+  CHECK(f.doc->search("Hello").empty() && !f.view.hasSelectedObject());
+  // Edit the text of the other line.
+  RectF q = f.doc->search("quick")[0].rects[0];
+  CHECK(f.view.selectObjectAt(0, {q.left, (q.top + q.bottom) / 2}));
+  CHECK(f.view.setSelectedObjectText("The lazy dog"));
+  CHECK(f.doc->search("quick").empty() && f.doc->search("lazy dog").size() == 1);
+}
+
+TEST(gui_textbox_stamp_link_formfield) {
+  Fixture f(makeTextDoc(1));
+  CHECK(f.view.addTextBox(0, {100, 500, 300, 450}, "Boxed text"));
+  CHECK(f.view.addStamp(0, {400, 300}, "APPROVED"));
+  CHECK(f.view.addLink(0, {72, 720, 300, 690}, "https://example.com"));
+  CHECK(!f.view.addLink(0, {72, 720, 300, 690}, "  "));
+  int link = 0, stamps = 0;
+  for (const auto& a : f.doc->annotations(0)) {
+    link += a.type == AnnotType::Link;
+    stamps += a.type == AnnotType::Stamp;
+  }
+  CHECK(link == 1 && stamps == 2);  // the text box is a stamp that draws its text
+  // FormField tool: a click emits a default-sized field rectangle.
+  RectF got{};
+  QObject::connect(&f.view, &PageView::rectDrawn, [&](PageView::Tool t, int, RectF r) {
+    if (t == PageView::Tool::FormField) got = r;
+  });
+  f.view.setTool(PageView::Tool::FormField);
+  f.click(0, 100, 400);
+  CHECK(std::abs(got.left - 100) < 2 && std::abs(got.top - 400) < 2 && std::abs(got.width() - 150) < 2);
+  if (hasStructureSupport()) {
+    FieldSpec spec;
+    spec.name = "email";
+    spec.rect = got;
+    auto d = applyTransform(*f.doc, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+      return addFormField(in, pw, spec, out, e);
+    });
+    CHECK(d && d->formFields().size() == 1 && d->formFields()[0].name == "email");
+  }
+}
+
+TEST(gui_night_mode_inverts_pages) {
+  Image white;
+  white.width = white.height = 2;
+  white.stride = 8;
+  white.pixels.assign(16, 255);
+  QImage inv = PageView::toQImage(white, true);
+  CHECK(inv.pixel(0, 0) == qRgb(0, 0, 0));
+  CHECK(PageView::toQImage(white, false).pixel(1, 1) == qRgb(255, 255, 255));
+  Fixture f(makeTextDoc(1));
+  QPoint p = f.at(0, 300, 200);  // blank part of the page
+  CHECK(qGray(f.vp()->grab().toImage().pixel(p)) > 200);
+  f.view.setNightMode(true);
+  CHECK(qGray(f.vp()->grab().toImage().pixel(p)) < 60);
+  f.view.setNightMode(false);
+  CHECK(qGray(f.vp()->grab().toImage().pixel(p)) > 200);
+}
+
+TEST(gui_facing_pages_layout) {
+  Fixture f(makeTextDoc(3));
+  QRect a = f.view.pageRectInViewport(0), b = f.view.pageRectInViewport(1);
+  CHECK(b.top() > a.bottom());
+  f.view.setFacingPages(true);
+  a = f.view.pageRectInViewport(0);
+  b = f.view.pageRectInViewport(1);
+  QRect c = f.view.pageRectInViewport(2);
+  CHECK(a.top() == b.top() && a.right() < b.left());
+  CHECK(c.top() > a.bottom() && c.left() == a.left());
+  f.view.setFacingPages(false);
+  CHECK(f.view.pageRectInViewport(1).top() > f.view.pageRectInViewport(0).bottom());
+}
+
+TEST(gui_sidebar_bookmark_editing) {
+  auto doc = makeTextDoc(3);
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  QSignalSpy edited(&sb, &Sidebar::outlineEdited);
+  sb.addBookmark("Intro", 0);
+  sb.addBookmark("Details", 2);
+  auto items = sb.outlineItems();
+  CHECK(items.size() == 2 && items[1].title == "Details" && items[1].page == 2);
+  sb.renameBookmark(sb.bookmarkTree()->topLevelItem(0), "Start");
+  sb.deleteBookmark(sb.bookmarkTree()->topLevelItem(1));
+  items = sb.outlineItems();
+  CHECK(edited.count() == 4);
+  // The window applies these in place (one per edit, paths from the top level).
+  auto edits = sb.takeBookmarkEdits();
+  CHECK(edits.size() == 4);
+  if (edits.size() == 4) {
+    CHECK(edits[0].op == OutlineEdit::Op::Insert && edits[0].path == std::vector<int>{0} &&
+          edits[0].title == "Intro" && edits[0].page == 0);
+    CHECK(edits[1].op == OutlineEdit::Op::Insert && edits[1].path == std::vector<int>{1} && edits[1].page == 2);
+    CHECK(edits[2].op == OutlineEdit::Op::Rename && edits[2].path == std::vector<int>{0} &&
+          edits[2].title == "Start");
+    CHECK(edits[3].op == OutlineEdit::Op::Remove && edits[3].path == std::vector<int>{1});
+  }
+  CHECK(sb.takeBookmarkEdits().empty());
+  const auto applied = edits;
+  // A child bookmark records its full path.
+  QTreeWidgetItem* child = new QTreeWidgetItem(sb.bookmarkTree()->topLevelItem(0), {"Child"});
+  sb.addBookmark("Second child", 1, child);
+  edits = sb.takeBookmarkEdits();
+  CHECK(edits.size() == 1 && edits[0].path == (std::vector<int>{0, 1}));
+  delete sb.bookmarkTree()->topLevelItem(0)->takeChild(1);
+  delete child;
+  CHECK(items.size() == 1 && items[0].title == "Start" && items[0].page == 0);
+  if (hasStructureSupport()) {  // the same chain MainWindow::writeBookmarks runs
+    auto d = applyTransform(*doc, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+      Bytes cur = in, next;
+      for (const auto& ed : applied) {
+        if (!editOutline(cur, pw, ed, &next, e)) return false;
+        cur.swap(next);
+      }
+      *out = std::move(cur);
+      return true;
+    });
+    CHECK(d && d->outline().size() == 1 && d->outline()[0].title == "Start" &&
+          d->outline()[0].page == 0);
+    if (d) {
+      sb.setDocument(d.get());
+      CHECK(sb.outlineItems().size() == 1);
+      sb.setDocument(nullptr);
+    }
+  }
+  sb.setDocument(nullptr);
+}
+
+// Find bar: after the document is replaced (undo, transforms) the same query searches again.
+TEST(gui_search_state_reset_with_document) {
+  auto a = makeTextDoc(2);
+  TextSearch s;
+  CHECK(s.step(*a, "quick", true, 1) == 1);  // starts on the current page
+  CHECK(s.step(*a, "quick", true, 1) == 0);  // then cycles
+  CHECK(s.step(*a, "quick", false, 1) == 1);
+  auto b = makeTextDoc(3);
+  s.reset();  // what MainWindow::setDocument does
+  CHECK(s.step(*b, "quick", true, 0) == 0 && s.hits.size() == 3);
+  CHECK(s.step(*b, "no such words", true, 0) == -1);
+}
+
+// Attachments: a duplicate name changes nothing (no undo step, no "modified").
+TEST(gui_sidebar_attachment_duplicate_name) {
+  auto doc = makeTextDoc(1);
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  QSignalSpy before(&sb, &Sidebar::aboutToModify), after(&sb, &Sidebar::modified);
+  CHECK(sb.addAttachment("notes.txt", "hello"));
+  CHECK(before.count() == 1 && after.count() == 1);
+  CHECK(!sb.addAttachment("notes.txt", "again"));
+  CHECK(!sb.addAttachment(QString(), "x"));
+  CHECK(before.count() == 1 && after.count() == 1 && doc->attachments().size() == 1);
+  CHECK(sb.freeAttachmentName("notes.txt") == "notes (2).txt");
+  CHECK(sb.freeAttachmentName("other.txt") == "other.txt");
+  CHECK(sb.addAttachment(sb.freeAttachmentName("notes.txt"), "again"));
+  CHECK(sb.freeAttachmentName("notes.txt") == "notes (3).txt");
+  CHECK(sb.freeAttachmentName("README") == "README");
+  CHECK(doc->attachments().size() == 2 && before.count() == 2 && after.count() == 2);
+  sb.setDocument(nullptr);
+}
+
+// "Save attachment as" over the PDF the document streams from: the document keeps reading
+// its pages (the file is replaced, not rewritten under it).
+TEST(gui_sidebar_save_attachment_over_open_pdf) {
+  const QString path = QDir(tabsDir()).filePath("att_self.pdf");
+  {
+    auto src = makeTextDoc(20);  // over 4 KB: read past the block cache below
+    CHECK(src->addAttachment("notes.txt", {'H', 'e', 'l', 'l', 'o'}));
+    CHECK(src->save(path.toStdString()));
+  }
+  QByteArray original;
+  {
+    QFile f(path);
+    CHECK(f.open(QIODevice::ReadOnly));
+    original = f.readAll();
+  }
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  auto doc = Document::open(path.toStdString());
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  CHECK(doc && doc->isStreamed() && doc->attachments().size() == 1);
+  if (!doc) return;
+  doc->closePages();
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  QListWidget* files = nullptr;
+  for (auto* l : sb.findChildren<QListWidget*>())
+    if (l->count() == 1 && l->item(0)->text().contains("notes.txt")) files = l;
+  QToolButton* save = nullptr;
+  for (auto* b : sb.findChildren<QToolButton*>())
+    if (b->toolTip() == "Save attachment as...") save = b;
+  CHECK(files && save);
+  if (!files || !save) return;
+  files->setCurrentRow(0);
+  // The file dialog gets the PDF's own name; its "replace?" question gets Yes.
+  QTimer answer;
+  bool named = false;
+  QObject::connect(&answer, &QTimer::timeout, [&] {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      if (auto* b = qobject_cast<QMessageBox*>(w); b && b->isVisible() && b->button(QMessageBox::Yes))
+        return b->button(QMessageBox::Yes)->click();
+      if (auto* d = qobject_cast<QFileDialog*>(w); d && d->isVisible() && !named) {
+        named = true;
+        d->setDirectory(QFileInfo(path).absolutePath());
+        if (auto* name = d->findChild<QLineEdit*>("fileNameEdit")) name->setText(QFileInfo(path).fileName());
+        // Queued: accept() asks "replace?" in a nested loop, which this timer must answer.
+        QMetaObject::invokeMethod(d, [d] { static_cast<QDialog*>(d)->accept(); }, Qt::QueuedConnection);
+        return;
+      }
+    }
+  });
+  answer.start(20);
+  save->click();
+  answer.stop();
+  QFile f(path);
+  CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == "Hello");
+  CHECK(doc->pageCount() == 20 && doc->pageText(2).find("Hello World page 3") != std::string::npos);
+  // Every byte of the file it was opened from is still there (an incremental save needs them).
+  const std::vector<uint8_t> src = doc->sourceBytes();
+  CHECK(QByteArray(reinterpret_cast<const char*>(src.data()), qsizetype(src.size())) == original);
+  sb.setDocument(nullptr);
+}
+
+// Search & Redact cancelled: exactly the marks of that search go, earlier marks stay.
+TEST(gui_search_redact_cancel_keeps_other_marks) {
+  Fixture f(makeTextDoc(2));
+  auto hits = f.doc->search("quick");
+  CHECK(hits.size() == 2);
+  f.view.addRedactMark(0, {60, 668, 580, 640});
+  f.view.addRedactMark(0, hits[0].rects[0]);  // the user also marked one of the words
+  f.view.addRedactMarks(hits);
+  CHECK(f.view.redactionCount() == 2 + 2);
+  f.view.removeRedactMarks(hits);
+  CHECK(f.view.redactionCount() == 2);
+  f.view.removeRedactMarks(hits);  // the user's own mark of that word goes only now
+  CHECK(f.view.redactionCount() == 1);
+  f.view.clearRedactions();
+}
+
+// Removing form fields keeps their filled-in values: the pages are flattened first.
+TEST(gui_sanitize_flattens_form_fields_first) {
+  auto doc = makeFormDoc();
+  CHECK(doc->setFormFieldValue("name", "Alice 123"));
+  CHECK(doc->addNote(0, {400, 400}, "a comment"));
+  Bytes in = doc->saveToMemory(), flat, flatNoComments;
+  std::string err;
+  CHECK(flattenFormPages(in, {}, false, &flat, &err));
+  auto f = Document::openMemory(flat);
+  CHECK(f && f->formFields().empty() && f->annotations(0).empty());
+  CHECK(f && QString::fromStdString(f->pageText(0)).contains("Alice 123"));
+  CHECK(flattenFormPages(in, {}, true, &flatNoComments, &err));
+  auto g = Document::openMemory(flatNoComments);
+  CHECK(g && g->annotations(0).empty() && QString::fromStdString(g->pageText(0)).contains("Alice 123"));
+  // A page without fields is left alone.
+  auto plain = makeTextDoc(1);
+  CHECK(plain->addNote(0, {400, 400}, "keep me"));
+  Bytes pin = plain->saveToMemory(), pout;
+  CHECK(flattenFormPages(pin, {}, true, &pout, &err));
+  auto p = Document::openMemory(pout);
+  CHECK(p && p->annotations(0).size() == 1);
+  if (hasStructureSupport()) {
+    SanitizeOptions o;
+    o.formFields = true;
+    Bytes out;
+    CHECK(sanitize(flat, {}, o, &out, nullptr, &err));
+    auto s = Document::openMemory(out);
+    CHECK(s && s->formFields().empty() && QString::fromStdString(s->pageText(0)).contains("Alice 123"));
+    CHECK(sanitize(in, {}, o, &out, nullptr, &err));  // without flattening the value is lost
+    auto lost = Document::openMemory(out);
+    CHECK(lost && !QString::fromStdString(lost->pageText(0)).contains("Alice 123"));
+  }
+}
+
+// Tags panel: loads when shown; an untagged document needs no walk over its pages.
+TEST(gui_sidebar_tags_panel) {
+  auto doc = makeTextDoc(2);
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  auto* tags = qobject_cast<QTreeWidget*>(sb.widget(3));
+  CHECK(tags);
+  if (!tags) return;
+  sb.setCurrentWidget(tags);
+  CHECK(!doc->isTagged() && tags->topLevelItemCount() == 1 && tags->topLevelItem(0)->childCount() == 0);
+  if (hasStructureSupport()) {
+    auto d = applyTransform(*doc, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+      return autotag(in, pw, AutotagOptions{}, out, nullptr, e);
+    });
+    CHECK(d && d->isTagged());
+    if (d) {
+      sb.setDocument(d.get());  // panel is showing: refreshed at once
+      CHECK(tags->topLevelItemCount() >= 1 && tags->topLevelItem(0)->text(0).startsWith("Document"));
+      sb.setDocument(nullptr);
+    }
+  }
+  sb.setDocument(nullptr);
+}
+
+// Bookmarks load one level at a time: children appear when their parent is expanded, and
+// outlineItems() reads the whole tree first.
+TEST(gui_sidebar_lazy_bookmarks) {
+  if (!hasStructureSupport()) return;
+  auto base = makeTextDoc(3);
+  auto withOutline = [&](const std::vector<OutlineItem>& items) {
+    return applyTransform(*base, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+      return writeOutline(in, pw, items, out, e);
+    });
+  };
+  OutlineItem grandchild{"Section 1.1.1", 2, -1, {}};
+  OutlineItem first{"Chapter 1", 0, -1, {{"Section 1.1", 1, -1, {grandchild}}, {"Section 1.2", 2, -1, {}}}};
+  std::vector<OutlineItem> many{first};
+  for (int i = 2; i <= 40; ++i) many.push_back({"Chapter " + std::to_string(i), i % 3, -1, {}});
+  auto d = withOutline(many);
+  CHECK(d);
+  if (!d) return;
+  Sidebar sb;
+  sb.setDocument(d.get());
+  QTreeWidget* tree = sb.bookmarkTree();
+  CHECK(tree->topLevelItemCount() == 40);  // a long top level is not opened by itself
+  QTreeWidgetItem* ch1 = tree->topLevelItem(0);
+  CHECK(ch1->childCount() == 0 && ch1->childIndicatorPolicy() == QTreeWidgetItem::ShowIndicator);
+  CHECK(tree->topLevelItem(1)->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator);
+  ch1->setExpanded(true);
+  CHECK(ch1->childCount() == 2 && ch1->child(1)->text(0) == "Section 1.2");
+  CHECK(ch1->child(0)->childCount() == 0);  // the third level waits for its own expansion
+  ch1->setExpanded(false);
+  ch1->setExpanded(true);
+  CHECK(ch1->childCount() == 2);  // read once
+  // Editing a loaded level records the document's path.
+  sb.renameBookmark(ch1->child(1), "Part 1.2");
+  auto edits = sb.takeBookmarkEdits();
+  CHECK(edits.size() == 1 && edits[0].path == (std::vector<int>{0, 1}));
+  auto items = sb.outlineItems();  // everything, unexpanded levels included
+  CHECK(items.size() == 40 && items[0].children.size() == 2 &&
+        items[0].children[0].children.size() == 1 &&
+        items[0].children[0].children[0].title == "Section 1.1.1" &&
+        items[0].children[0].children[0].page == 2 && items[0].children[1].title == "Part 1.2");
+  // A short top level opens its first level, as before.
+  auto s = withOutline({first, {"Chapter 2", 1, -1, {}}});
+  CHECK(s);
+  if (s) {
+    sb.setDocument(s.get());
+    tree = sb.bookmarkTree();
+    CHECK(tree->topLevelItemCount() == 2 && tree->topLevelItem(0)->isExpanded() &&
+          tree->topLevelItem(0)->childCount() == 2 && tree->topLevelItem(0)->child(0)->childCount() == 0);
+  }
+  sb.setDocument(nullptr);
+}
+
+// Comments: listed when the tab shows, in page order; one page is updated after an edit, and
+// pages the scan loaded are released again.
+TEST(gui_sidebar_comments_on_demand) {
+  auto doc = makeTextDoc(4);
+  CHECK(doc->addNote(2, {300, 300}, "third page"));
+  CHECK(doc->addNote(0, {300, 300}, "first page"));
+  doc->closePages();
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  auto* list = qobject_cast<QTreeWidget*>(sb.widget(2));
+  CHECK(list && list->topLevelItemCount() == 0 && sb.commentsPending());
+  if (!list) return;
+  auto pagesShown = [&] {
+    QStringList p;
+    for (int i = 0; i < list->topLevelItemCount(); ++i) p << list->topLevelItem(i)->text(0);
+    return p.join(',');
+  };
+  sb.setCurrentWidget(list);
+  CHECK(QTest::qWaitFor([&] { return !sb.commentsPending(); }, 5000));
+  CHECK(pagesShown() == "1,3" && list->topLevelItem(1)->text(2) == "third page");
+  CHECK(doc->loadedPageCount() == 0);  // the scan kept nothing loaded
+  CHECK(doc->addNote(1, {300, 300}, "second page"));
+  sb.refreshComments(1);  // what the window does after an edit on page 2
+  CHECK(pagesShown() == "1,2,3" && list->topLevelItem(1)->text(2) == "second page");
+  // Hidden: only noted, brought up to date when shown again.
+  sb.setCurrentIndex(0);
+  CHECK(doc->addNote(3, {300, 300}, "last page"));
+  CHECK(doc->addNote(0, {200, 200}, "another"));
+  sb.refreshComments(3);
+  sb.refreshComments(0);
+  CHECK(pagesShown() == "1,2,3" && sb.commentsPending());
+  sb.setCurrentWidget(list);
+  CHECK(!sb.commentsPending() && pagesShown() == "1,1,2,3,4");
+  sb.setDocument(nullptr);
+}
+
+// Thumbnails: only rows near the view are rendered, at most 200 are kept, and none while the
+// Pages tab is hidden. Far rows share one placeholder icon.
+TEST(gui_sidebar_thumbnails_near_view) {
+  auto doc = makeTextDoc(260);
+  doc->closePages();
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  sb.resize(220, 600);
+  sb.setCurrentIndex(1);  // Bookmarks: thumbnails wait
+  sb.show();
+  QTest::qWait(150);
+  CHECK(sb.renderedThumbnailCount() == 0);
+  auto* list = qobject_cast<QListWidget*>(sb.widget(0));
+  CHECK(list && list->count() == 260);
+  if (!list) return;
+  auto settle = [&] {  // the debounce, then until no more rows get rendered
+    QTest::qWait(50);
+    for (int n = -1; n != sb.renderedThumbnailCount();) {
+      n = sb.renderedThumbnailCount();
+      QTest::qWait(30);
+    }
+  };
+  sb.setCurrentIndex(0);
+  settle();
+  const int near = sb.renderedThumbnailCount();
+  CHECK(near > 0 && near < 30);
+  CHECK(doc->loadedPageCount() == 0);  // rendered pages were released
+  const qint64 placeholder = list->item(200)->icon().cacheKey();
+  CHECK(list->item(150)->icon().cacheKey() == placeholder && list->item(0)->icon().cacheKey() != placeholder);
+  sb.setCurrentPage(230);
+  settle();
+  CHECK(list->item(230)->icon().cacheKey() != placeholder);
+  for (int p = 0; p < 260; p += 16) {  // scroll through everything
+    sb.setCurrentPage(p);
+    settle();
+  }
+  CHECK(sb.renderedThumbnailCount() <= 200 && sb.renderedThumbnailCount() > near);
+  CHECK(list->item(0)->icon().cacheKey() == list->item(1)->icon().cacheKey());  // dropped again
+  sb.setNightMode(true);  // re-rendered near the view
+  const qint64 before = list->item(256)->icon().cacheKey();
+  settle();
+  CHECK(list->item(256)->icon().cacheKey() != before);
+  sb.setDocument(nullptr);
+}
+
+// ---------------------------------------------------------------- tabs (MainWindow)
+// Three documents, one tab each; switching shows each one's own view, sidebar and title.
+TEST(gui_tabs_open_three_and_switch) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "tab_a", 1), b = writeDoc(dir, "tab_b", 2), c = writeDoc(dir, "tab_c", 3);
+  MainWindow w;
+  w.resize(1000, 800);
+  w.show();
+  CHECK(w.tabCount() == 0 && !w.currentDoc() && w.windowTitle() == "EasyPdf Editor");
+  auto* bar = w.findChild<QTabBar*>("docTabs");
+  CHECK(bar && !bar->isVisible());  // no tab bar without documents
+  w.openFiles({a});
+  CHECK(w.tabCount() == 1 && bar && !bar->isVisible());  // nor with one
+  w.openFiles({b, c});
+  QTest::qWait(50);
+  CHECK(w.tabCount() == 3 && w.currentIndex() == 2 && bar && bar->isVisible());
+  CHECK(w.currentDoc() && w.currentDoc()->pageCount() == 3);
+  CHECK(w.windowTitle().startsWith("tab_c.pdf"));
+  CHECK(bar && bar->tabText(0) == "tab_a.pdf" && bar->tabToolTip(1) == QDir::toNativeSeparators(b));
+  w.setCurrentIndex(0);
+  QTest::qWait(50);
+  CHECK(w.currentTab() == w.tabAt(0) && w.currentDoc()->pageCount() == 1);
+  CHECK(w.tabAt(0)->view->isVisible() && !w.tabAt(2)->view->isVisible());
+  CHECK(w.windowTitle().startsWith("tab_a.pdf"));
+  // Each tab keeps its own view; a hidden one keeps only the pages it showed.
+  CHECK(w.tabAt(0)->view != w.tabAt(1)->view && w.tabAt(1)->view != w.tabAt(2)->view);
+  CHECK(w.tabAt(2)->view->cachedPages() <= 2);
+  // Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDown / Ctrl+PgUp. Shortcuts need an active window;
+  // where the platform gives none (offscreen under Wine) the action with that shortcut runs.
+  w.activateWindow();
+  const bool active = QTest::qWaitForWindowActive(&w, 500);
+  auto press = [&](Qt::Key key, Qt::KeyboardModifiers mods) {
+    if (active) {
+      QTest::keyClick(&w, key, mods);
+      return;
+    }
+    const QKeySequence seq(QKeyCombination(mods, key));
+    for (QAction* a : w.findChildren<QAction*>())
+      if (a->isEnabled() && a->shortcuts().contains(seq)) return a->trigger();
+  };
+  press(Qt::Key_Tab, Qt::ControlModifier);
+  CHECK(w.currentIndex() == 1);
+  press(Qt::Key_PageDown, Qt::ControlModifier);
+  CHECK(w.currentIndex() == 2);
+  press(Qt::Key_PageDown, Qt::ControlModifier);  // wraps around
+  CHECK(w.currentIndex() == 0);
+  press(Qt::Key_Backtab, Qt::ControlModifier | Qt::ShiftModifier);
+  CHECK(w.currentIndex() == 2);
+  press(Qt::Key_PageUp, Qt::ControlModifier);
+  CHECK(w.currentIndex() == 1 && w.currentDoc()->pageCount() == 2);
+  // Tabs can be reordered; the mapping follows.
+  if (bar) bar->moveTab(0, 2);
+  CHECK(w.tabAt(2)->path == a && w.currentTab()->path == b);
+  // A middle click closes a tab (unmodified: no question).
+  if (bar) QTest::mouseClick(bar, Qt::MiddleButton, {}, bar->tabRect(2).center());
+  CHECK(w.tabCount() == 2 && w.currentTab()->path == b);
+}
+
+// Opening a file that is already open shows its tab instead of a second copy.
+TEST(gui_tabs_reopen_switches_to_tab) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "re_a"), b = writeDoc(dir, "re_b");
+  MainWindow w;
+  w.show();
+  w.openFiles({a, b});
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 1);
+  CHECK(w.openFile(dir.path() + "/./re_a.pdf"));  // another spelling of the same file
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 0);
+  w.openFiles({b, a, b});
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 1);
+}
+
+// An edit in one tab: its own undo history and modified mark; the other tab is untouched.
+TEST(gui_tabs_undo_isolation_and_action_state) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "un_a"), b = writeDoc(dir, "un_b");
+  MainWindow w;
+  w.show();
+  QAction* undo = findAction(w, "&Undo");
+  QAction* save = findAction(w, "&Save");
+  QAction* next = findAction(w, "Show &Next Tab");
+  CHECK(undo && save && next);
+  if (!undo || !save || !next) return;
+  CHECK(!save->isEnabled() && !undo->isEnabled() && !next->isEnabled());  // empty window
+  w.openFiles({a});
+  CHECK(save->isEnabled() && !undo->isEnabled() && !next->isEnabled());
+  w.openFiles({b});
+  CHECK(next->isEnabled());
+  w.setCurrentIndex(0);
+  DocumentTab* ta = w.tabAt(0);
+  DocumentTab* tb = w.tabAt(1);
+  CHECK(ta->view->addStamp(0, {300, 400}, "APPROVED"));
+  CHECK(ta->dirty && ta->history.canUndo() && ta->doc->annotations(0).size() == 1);
+  CHECK(!tb->dirty && !tb->history.canUndo());
+  CHECK(undo->isEnabled());
+  auto* bar = w.findChild<QTabBar*>("docTabs");
+  CHECK(bar && bar->tabText(0).startsWith(QString::fromUtf8("\u2022 ")) && bar->tabText(1) == "un_b.pdf");
+  CHECK(w.windowTitle().startsWith("un_a.pdf *"));
+  w.setCurrentIndex(1);
+  CHECK(!undo->isEnabled() && w.windowTitle() == "un_b.pdf - EasyPdf Editor");
+  undo->trigger();  // disabled: nothing happens
+  CHECK(ta->doc->annotations(0).size() == 1 && tb->doc->annotations(0).empty());
+  // Edit b too, then undo in a: only a's stamp goes.
+  CHECK(tb->view->addStamp(0, {200, 300}, "DRAFT"));
+  w.setCurrentIndex(0);
+  CHECK(undo->isEnabled());
+  undo->trigger();
+  CHECK(w.currentDoc()->annotations(0).empty() && !w.currentTab()->history.canUndo());
+  CHECK(tb->doc->annotations(0).size() == 1 && tb->history.canUndo());
+  // Closing the last tab leaves the empty window with every document action off.
+  w.setCurrentIndex(1);
+  answerMessageBoxes(QMessageBox::Discard, 2);
+  CHECK(w.closeTab(1) && w.closeTab(0));
+  CHECK(w.tabCount() == 0 && !w.currentDoc() && !save->isEnabled() && !undo->isEnabled());
+  CHECK(w.windowTitle() == "EasyPdf Editor");
+  w.openFiles({b});  // the window still works afterwards
+  CHECK(w.tabCount() == 1 && w.currentDoc() && w.currentDoc()->annotations(0).empty());
+}
+
+// Closing a modified tab asks first: Cancel keeps it, Don't Save drops the edit, Save writes it.
+TEST(gui_tabs_close_modified_asks) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "cl_a"), b = writeDoc(dir, "cl_b");
+  MainWindow w;
+  w.show();
+  w.openFiles({a, b});
+  CHECK(w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED"));
+  CHECK(w.tabAt(1)->view->addStamp(0, {300, 400}, "DRAFT"));
+  auto asked = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Cancel, 1, asked);
+  CHECK(!w.closeTab(0));
+  CHECK(*asked == 1 && w.tabCount() == 2 && w.currentIndex() == 0);  // shown while asking
+  answerMessageBoxes(QMessageBox::Discard);
+  CHECK(w.closeTab(0));
+  CHECK(w.tabCount() == 1 && w.currentTab()->path == b);
+  answerMessageBoxes(QMessageBox::Save);
+  CHECK(w.closeTab(0));
+  CHECK(w.tabCount() == 0);
+  auto da = Document::open(a.toStdString()), db = Document::open(b.toStdString());
+  CHECK(da && da->annotations(0).empty());       // not saved
+  CHECK(db && db->annotations(0).size() == 1);   // saved
+}
+
+// Closing a tab while a form field has focus: closing the document's pages repaints the field,
+// which must not reach the tab's view (deleted first).
+TEST(gui_tabs_close_with_focused_field) {
+  QDir dir(tabsDir());
+  const QString form = dir.filePath("cl_form.pdf");
+  CHECK(makeFormDoc()->save(form.toStdString()));
+  const QString other = writeDoc(dir, "cl_other");
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFiles({other, form});
+  QTest::qWait(50);
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 1);
+  PageView* v = w.currentTab()->view;
+  const QPoint p = v->toViewport(0, PointF{150, 710}).toPoint();  // text field "name"
+  QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);
+  QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+  int repaints = 0;
+  w.currentDoc()->onFormInvalidate = [&](int) { ++repaints; };
+  w.currentDoc()->releasePage(0);  // as the page cache does: the field loses focus
+  CHECK(repaints > 0);
+  w.currentDoc()->onFormInvalidate = [v](int page) { v->invalidatePage(page); };
+  QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);  // focus it again
+  QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+  w.currentTab()->dirty = false;  // nothing typed: no question
+  CHECK(w.closeTab(1));
+  CHECK(w.tabCount() == 1 && w.currentTab()->path == other);
+}
+
+// Closing the window asks once for all modified documents.
+TEST(gui_tabs_close_window_asks_once) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "cw_a"), b = writeDoc(dir, "cw_b"), c = writeDoc(dir, "cw_c");
+  auto w = std::make_unique<MainWindow>();
+  w->show();
+  w->openFiles({a, b, c});
+  CHECK(w->tabAt(0)->view->addStamp(0, {300, 400}, "ONE"));
+  CHECK(w->tabAt(2)->view->addStamp(0, {300, 400}, "TWO"));
+  auto asked = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Cancel, 1, asked);
+  QCloseEvent cancelled;
+  QApplication::sendEvent(w.get(), &cancelled);
+  CHECK(!cancelled.isAccepted() && *asked == 1);
+  QTest::qWait(100);  // a second question would be answered (and counted) here
+  CHECK(*asked == 1 && w->tabCount() == 3);
+  answerMessageBoxes(QMessageBox::Save, 1, asked);
+  QCloseEvent saved;
+  QApplication::sendEvent(w.get(), &saved);
+  CHECK(saved.isAccepted() && *asked == 2);
+  auto da = Document::open(a.toStdString()), dc = Document::open(c.toStdString());
+  CHECK(da && da->annotations(0).size() == 1 && dc && dc->annotations(0).size() == 1);
+}
+
+// Another launch hands its files over; only absolute paths of existing files get through.
+TEST(gui_instance_forwards_files) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "in_a");
+  const QString key = QString("EasyPdfTest%1").arg(QCoreApplication::applicationPid());
+  CHECK(!instance::forwardOrListen({}, key));  // the first one listens
+  QStringList got;
+  int calls = 0;
+  instance::setReceiver([&](const QStringList& f) {
+    got += f;
+    ++calls;
+  });
+  auto sendFromAnotherThread = [&](const QStringList& files) {
+    std::atomic<int> result{-1};
+    std::thread th([&] { result = instance::forwardOrListen(files, key) ? 1 : 0; });
+    for (int i = 0; i < 500 && result < 0; ++i) QTest::qWait(10);
+    th.join();
+    QTest::qWait(30);  // delivery is queued
+    return result == 1;
+  };
+  CHECK(sendFromAnotherThread({a, "relative.pdf", dir.filePath("missing.pdf"), dir.path()}));
+  CHECK(calls == 1 && got == QStringList{QFileInfo(a).absoluteFilePath()});
+  CHECK(sendFromAnotherThread({"relative.pdf"}));  // taken, but nothing to open
+  CHECK(calls == 1);
+  // The window opens what it receives, once.
+  MainWindow w;
+  w.show();
+  instance::setReceiver([&w](const QStringList& f) { w.openFiles(f); });
+  CHECK(sendFromAnotherThread({a}));
+  CHECK(sendFromAnotherThread({a}));
+  CHECK(w.tabCount() == 1 && w.currentTab() && w.currentTab()->path == QFileInfo(a).absoluteFilePath());
+  instance::setReceiver(nullptr);
+}
+
+#ifdef Q_OS_LINUX
+// Another local user bound our abstract socket name first: no path goes to it, its "1" does
+// not make this launch quit. Needs root (to run the squatter as another uid).
+TEST(gui_instance_ignores_other_users_socket) {
+  if (geteuid() != 0) {
+    std::printf("  skip: needs root to run a listener as another user\n");
+    return;
+  }
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "in_squat");
+  const QString key = QString("EasyPdfSquat%1").arg(QCoreApplication::applicationPid());
+  const QByteArray name = (key + ".Instance." + QString::number(getuid())).toUtf8();
+  int report[2], ready[2];
+  CHECK(pipe(report) == 0 && pipe(ready) == 0);
+  const pid_t pid = fork();
+  if (pid == 0) {  // raw system calls only
+    char got = 0;
+    if (setgid(65534) == 0 && setuid(65534) == 0) {
+      sockaddr_un sa{};
+      sa.sun_family = AF_UNIX;
+      memcpy(sa.sun_path + 1, name.constData(), size_t(name.size()));
+      const int l = socket(AF_UNIX, SOCK_STREAM, 0);
+      if (bind(l, reinterpret_cast<sockaddr*>(&sa), socklen_t(offsetof(sockaddr_un, sun_path) + 1 + name.size())) == 0 &&
+          listen(l, 4) == 0) {
+        (void)!write(ready[1], "r", 1);
+        pollfd p{l, POLLIN, 0};
+        if (poll(&p, 1, 5000) > 0) {
+          const int c = accept(l, nullptr, nullptr);
+          pollfd q{c, POLLIN, 0};
+          char buf[64];
+          got = poll(&q, 1, 1000) > 0 && read(c, buf, sizeof buf) > 0 ? 'd' : 'n';  // data / none
+          (void)!send(c, "1", 1, MSG_NOSIGNAL);  // the old client waited for this "taken"
+        }
+      }
+    }
+    (void)!write(report[1], &got, 1);
+    _exit(0);
+  }
+  close(report[1]);
+  close(ready[1]);
+  char r = 0;
+  CHECK(read(ready[0], &r, 1) == 1);
+  QElapsedTimer t;
+  t.start();
+  CHECK(!instance::forwardOrListen({a}, key));  // not taken: this launch opens the file itself
+  CHECK(t.elapsed() < 1000);
+  char got = 0;
+  CHECK(read(report[0], &got, 1) == 1 && got == 'n');  // it saw our connection, but no data
+  waitpid(pid, nullptr, 0);
+  close(report[0]);
+  close(ready[0]);
+}
+#endif
+
+// Memory with five documents: hidden tabs keep about one screenful of rendered pages.
+TEST(gui_tabs_memory_five_docs) {
+  QDir dir(tabsDir());
+  QStringList files;
+  for (int i = 0; i < 5; ++i) files << writeDoc(dir, QString("mem_%1").arg(i), 30);
+  auto rssKb = [] {
+    QFile f("/proc/self/statm");
+    if (!f.open(QIODevice::ReadOnly)) return -1L;
+    return f.readAll().split(' ').value(1).toLong() * 4;
+  };
+  MainWindow w;
+  w.resize(1200, 900);
+  w.show();
+  QTest::qWait(50);
+  const long before = rssKb();
+  w.openFiles(files);
+  for (int i = 0; i < w.tabCount(); ++i) {  // read through each document a bit
+    w.setCurrentIndex(i);
+    for (int p = 0; p < 30; p += 2) {
+      w.currentTab()->view->goToPage(p);
+      QTest::qWait(5);
+    }
+  }
+  QTest::qWait(50);
+  int hidden = 0;
+  for (int i = 0; i < w.tabCount(); ++i)
+    if (i != w.currentIndex()) hidden += w.tabAt(i)->view->cachedPages();
+  const int shown = w.currentTab()->view->cachedPages();
+  std::printf("  5 tabs: rendered pages kept: current %d, hidden %d; RSS %ld KB -> %ld KB\n", shown, hidden,
+              before, rssKb());
+  CHECK(shown > 4 || shown == 0);  // the current tab keeps its cache (0: nothing painted, Wine)
+  CHECK(hidden <= 2 * 4);           // the others about a screenful each
+}
+
+// The plugin features are in the menus, need an open document (except converting to PDF), and
+// none of them loads a plugin until it is used.
+// A missing plugin's message names the archive to unpack and where.
+TEST(gui_plugin_missing_text) {
+  const QString t = pluginMissingText("The OCR plugin is not installed.", "ocr");
+  CHECK(t.startsWith("The OCR plugin is not installed.") && t.contains("EasyPdfEditor-") &&
+        t.contains("-plugin-ocr-") && t.contains(QDir::toNativeSeparators(QCoreApplication::applicationDirPath())) &&
+        t.contains("plugins"));
+}
+
+TEST(gui_plugin_menu_actions) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "pl_a");
+  MainWindow w;
+  const char* docOnly[] = {"Sign &Digitally...", "Show Si&gnatures...", "Recognise Te&xt (OCR)...",
+                           "Show Recognised Text (OC&R)...", "Export to O&ffice (Word, Excel, PowerPoint)...",
+                           "Export XFA &Data...", "Import XFA D&ata...", "&Lay Out XFA Form..."};
+  for (const char* t : docOnly) {
+    QAction* x = findAction(w, t);
+    CHECK(x && !x->isEnabled());
+  }
+  QAction* conv = findAction(w, "Con&vert Office File to PDF...");
+  CHECK(conv && conv->isEnabled());
+  w.openFiles({a});
+  for (const char* t : docOnly) {
+    QAction* x = findAction(w, t);
+    CHECK(x && x->isEnabled());
+  }
+}
+
+// Saving a signed file appends an incremental update: the signed bytes stay as they were,
+// so the signature still checks (as changed after signing, not as broken).
+TEST(gui_save_keeps_signatures) {
+  if (!signPluginAvailable()) return;  // the sign plugin is optional
+  QDir dir(tabsDir());
+  const QString plain = writeDoc(dir, "sig_plain"), path = dir.filePath("sig_signed.pdf");
+  QFile in(plain);
+  CHECK(in.open(QIODevice::ReadOnly));
+  const QByteArray raw = in.readAll();
+  SignOptions o;
+  o.pfxPath = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12";
+  o.password = "test123";
+  std::vector<uint8_t> sig;
+  std::string err;
+  CHECK(signPdf(std::vector<uint8_t>(raw.begin(), raw.end()), o, &sig, &err));
+  QFile out(path);
+  CHECK(out.open(QIODevice::WriteOnly) && out.write(reinterpret_cast<const char*>(sig.data()), qint64(sig.size())) == qint64(sig.size()));
+  out.close();
+  MainWindow w;
+  w.openFiles({path});
+  CHECK(w.tabCount() == 1 && w.tabAt(0)->doc->signatureCount() == 1);
+  CHECK(w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED"));
+  QAction* save = findAction(w, "&Save");
+  CHECK(save);
+  if (!save) return;
+  save->trigger();
+  QFile back(path);
+  CHECK(back.open(QIODevice::ReadOnly));
+  const QByteArray now = back.readAll();
+  CHECK(now.size() > qint64(sig.size()) && now.left(qint64(sig.size())) == QByteArray(reinterpret_cast<const char*>(sig.data()), qint64(sig.size())));
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(now.begin(), now.end()), &sigs));
+  CHECK(sigs.size() == 1 && sigs[0].status != SignatureStatus::Invalid);
+  CHECK(!w.tabAt(0)->dirty);
+}
+
+TEST(gui_xfa_notice) {
+  auto plain = makeTextDoc(1);
+  CHECK(xfaNotice(*plain).isEmpty());
+  // A dynamic XFA form (NeedsRendering + XDP stream, no AcroForm fields).
+  const std::string xdp =
+      "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">"
+      "<subform name=\"form1\"><field name=\"Name\"/></subform></template></xdp:xdp>";
+  const std::string pdf = buildPdf({"<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R/NeedsRendering true>>",
+                                    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                                    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>",
+                                    "<</Fields[]/XFA 5 0 R>>",
+                                    "<</Length " + std::to_string(xdp.size()) + ">>stream\n" + xdp + "\nendstream"});
+  auto d = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(d);
+  if (d) CHECK(xfaNotice(*d).contains("dynamic XFA"));
+}
+
+// A long streamed document: scrolling through it keeps only a few pages parsed (the visible
+// ones and the one with the current search hit); saving over the open file works.
+TEST(gui_streamed_page_cache_bounded) {
+  QDir dir(tabsDir());
+  const QString path = writeDoc(dir, "long_streamed", 150);
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFiles({path});
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  Document* doc = w.currentDoc();
+  CHECK(doc && doc->isStreamed());
+  if (!doc) return;
+  PageView* view = w.currentTab()->view;
+  std::vector<SearchHit> hits;  // "page 3" on the third page (not "page 30" or "page 130")
+  for (const SearchHit& h : doc->search("Hello World page 3"))
+    if (h.page == 2) hits.push_back(h);
+  CHECK(hits.size() == 1);
+  view->setSearchHits(hits, 0);
+  view->viewport()->repaint();
+  QApplication::processEvents();  // the first trim: opening (the comments list) parsed every page
+  int most = 0;
+  for (int p = 0; p < doc->pageCount(); p += 2) {
+    view->goToPage(p);
+    view->viewport()->repaint();
+    QApplication::processEvents();
+    most = std::max(most, doc->loadedPageCount());
+  }
+  QTest::qWait(20);
+  std::printf("  150 pages scrolled: at most %d parsed, %d now\n", most, doc->loadedPageCount());
+  CHECK(most <= PageView::kMaxLoadedPages + 4);
+  CHECK(doc->isPageLoaded(2));                     // the current search hit
+  CHECK(doc->isPageLoaded(view->currentPage()));  // what is shown
+  // Edit and save over the file the document is streamed from.
+  const int page = view->currentPage();
+  CHECK(view->addStamp(page, {300, 400}, "APPROVED"));
+  QAction* save = findAction(w, "&Save");
+  CHECK(save);
+  if (!save) return;
+  save->trigger();
+  CHECK(!w.tabAt(0)->dirty);
+  view->viewport()->repaint();
+  CHECK(doc->pageText(0).find("Hello World page 1") != std::string::npos);
+  auto back = Document::open(path.toStdString());
+  CHECK(back && back->pageCount() == 150 && back->annotations(page).size() == 1);
+}
+
+// ---------------------------------------------------------------- memory (0.5)
+// The sidebar's bookmark tree keeps working after the document is reopened (Document::reload):
+// read levels get their new handles, unread levels open with the right children.
+TEST(gui_reload_keeps_bookmark_tree) {
+  if (!hasStructureSupport()) return;
+  auto base = makeTextDoc(3);
+  OutlineItem deep{"Section 1.1.1", 2, -1, {}};
+  std::vector<OutlineItem> many{
+      {"Chapter 1", 0, -1, {{"Section 1.1", 1, -1, {deep}}, {"Section 1.2", 2, -1, {}}}}};
+  for (int i = 2; i <= 40; ++i)
+    many.push_back({"Chapter " + std::to_string(i), i % 3, -1, {{"Part " + std::to_string(i), 1, -1, {}}}});
+  auto made = applyTransform(*base, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+    return writeOutline(in, pw, many, out, e);
+  });
+  CHECK(made);
+  if (!made) return;
+  const QString path = QDir(tabsDir()).filePath("reload_outline.pdf");
+  CHECK(made->save(path.toStdString()));
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  auto doc = Document::open(path.toStdString());
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  CHECK(doc && doc->isStreamed());
+  if (!doc) return;
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  QTreeWidget* tree = sb.bookmarkTree();
+  CHECK(tree->topLevelItemCount() == 40);
+  QTreeWidgetItem* ch1 = tree->topLevelItem(0);
+  ch1->setExpanded(true);  // reads level 2 of chapter 1 only
+  CHECK(ch1->childCount() == 2);
+  CHECK(doc->reload() && doc->reloadCount() == 1);
+  ch1->child(0)->setExpanded(true);  // a handle read before the reload
+  CHECK(ch1->child(0)->childCount() == 1 && ch1->child(0)->child(0)->text(0) == "Section 1.1.1");
+  QTreeWidgetItem* ch7 = tree->topLevelItem(6);
+  ch7->setExpanded(true);
+  CHECK(ch7->childCount() == 1 && ch7->child(0)->text(0) == "Part 7");
+  CHECK(doc->reload());
+  auto items = sb.outlineItems();  // every level, after a second reload
+  CHECK(items.size() == 40 && items[0].children[0].children.size() == 1 &&
+        items[39].children.size() == 1 && items[39].children[0].title == "Part 40");
+  // An edit in the tree: the document is not reloaded any more (the tree would not match it).
+  sb.renameBookmark(ch7->child(0), "Part seven");
+  CHECK(!doc->canReload());
+  sb.setDocument(nullptr);
+}
+
+// With a parse budget, a window reopens an untouched document while it lists the comments of
+// every page (and while scrolling); the list is complete, the view still shows its page.
+// After an edit nothing is reopened.
+TEST(gui_reload_on_parse_budget) {
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("budget.pdf");
+  {
+    auto d = makeTextDoc(60);
+    for (int p = 0; p < 60; p += 6) CHECK(d->addNote(p, {300, 300}, "note " + std::to_string(p + 1)));
+    CHECK(d->save(path.toStdString()));
+  }
+  const uint64_t budget = Document::parseBudget();
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFiles({path});
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  Document* doc = w.currentDoc();
+  CHECK(doc && doc->isStreamed() && doc->canReload());
+  if (!doc) return;
+  PageView* view = w.currentTab()->view;
+  QTest::qWait(30);  // let the first layout (tools pane, fit width) settle before jumping
+  view->goToPage(20);
+  QTest::qWait(30);
+  CHECK(view->currentPage() == 20);
+  Document::setParseBudget(1);  // every check reloads
+  auto* side = w.findChild<Sidebar*>();
+  auto* list = qobject_cast<QTreeWidget*>(side->widget(2));
+  side->setCurrentWidget(list);
+  CHECK(QTest::qWaitFor([&] { return !side->commentsPending(); }, 5000));
+  CHECK(list->topLevelItemCount() == 10 && list->topLevelItem(9)->text(2) == "note 55");
+  CHECK(doc->reloadCount() > 0);
+  CHECK(view->currentPage() == 20);
+  view->viewport()->repaint();
+  CHECK(doc->pageText(20).find("Hello World page 21") != std::string::npos);
+  const int afterList = doc->reloadCount();
+  for (int p = 21; p < 40; ++p) {
+    view->goToPage(p);
+    view->viewport()->repaint();
+    QApplication::processEvents();
+  }
+  CHECK(doc->reloadCount() > afterList);  // the paint's check
+  // An edit (undo snapshot first): never reopened again, the edit stays.
+  CHECK(view->addStamp(30, {300, 400}, "APPROVED"));
+  CHECK(!doc->canReload());
+  const int n = doc->reloadCount();
+  for (int p = 0; p < 60; p += 3) {
+    view->goToPage(p);
+    view->viewport()->repaint();
+    QApplication::processEvents();
+  }
+  CHECK(doc->reloadCount() == n && doc->annotations(30).size() == 2);  // its note and the stamp
+  // The first snapshot was the file itself (a copy, not a rewrite): undo gives it back as is.
+  QFile file(path);
+  CHECK(file.open(QIODevice::ReadOnly));
+  const QByteArray original = file.readAll();
+  QAction* undo = findAction(w, "&Undo");
+  CHECK(undo && undo->isEnabled());
+  if (undo) undo->trigger();
+  Document* back = w.currentDoc();
+  CHECK(back && back->annotations(30).size() == 1);
+  const std::vector<uint8_t> bytes = back ? back->sourceBytes() : std::vector<uint8_t>();
+  CHECK(QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())) ==
+        original);
+  Document::setParseBudget(budget);
+}
+
+// Rendered pages are bounded by bytes as well as by count; the pages on screen always stay.
+TEST(gui_page_cache_bytes_bounded) {
+  Fixture f(makeTextDoc(30));
+  f.view.setZoom(3.0f);  // about 17 MB a page
+  qint64 most = 0;
+  for (int p = 0; p < 30; ++p) {
+    f.view.goToPage(p);
+    f.view.viewport()->repaint();
+    most = std::max(most, f.view.cachedBytes());
+  }
+  const qint64 page = qint64(612 * 3) * (792 * 3) * 4;
+  std::printf("  zoom 300%%: at most %.1f MB of rendered pages (%d pages)\n", most / 1048576.0,
+              f.view.cachedPages());
+  CHECK(most <= (qint64(64) << 20) + 2 * page && f.view.cachedPages() >= 1);
+  CHECK(f.view.cachedPages() < 24);
+  // Scrolling back to the page before: still cached (recent), shown without rendering again.
+  f.view.goToPage(28);
+  f.view.viewport()->repaint();
+  CHECK(f.view.cachedPages() >= 2);
+}
+
+// ---------------------------------------------------------------- context menu
+namespace {
+// The menu entry with this text, also inside submenus; nullptr when missing.
+QAction* menuAction(QMenu* m, const QString& text) {
+  for (QAction* a : m->actions()) {
+    if (a->text() == text) return a;
+    if (a->menu())
+      if (QAction* s = menuAction(a->menu(), text)) return s;
+  }
+  return nullptr;
+}
+bool allEnabled(QMenu* m, const QStringList& texts) {
+  bool ok = true;
+  for (const QString& t : texts) {
+    QAction* a = menuAction(m, t);
+    if (!a || !a->isEnabled()) {
+      std::cerr << "  missing or disabled menu entry: " << t.toStdString() << "\n";
+      ok = false;
+    }
+  }
+  return ok;
+}
+int entries(QMenu* m) {  // top level, separators not counted
+  int n = 0;
+  for (QAction* a : m->actions()) n += !a->isSeparator();
+  return n;
+}
+// A window showing `path`; returns its view.
+PageView* showDoc(MainWindow& w, const QString& path) {
+  w.resize(1000, 900);
+  w.show();
+  w.openFile(path);
+  QTest::qWait(50);
+  return w.currentTab() ? w.currentTab()->view : nullptr;
+}
+QPoint centre(PageView* v, int page, const RectF& r) {
+  return v->toViewport(page, r).center().toPoint();
+}
+void dragSelect(PageView* v, int page, const RectF& a, const RectF& b) {
+  QWidget* vp = v->viewport();
+  QPoint pa = v->toViewport(page, PointF{a.left + 0.5f, (a.top + a.bottom) / 2}).toPoint();
+  QPoint pb = v->toViewport(page, PointF{b.right - 0.5f, (b.top + b.bottom) / 2}).toPoint();
+  QTest::mousePress(vp, Qt::LeftButton, {}, pa);
+  for (int i = 1; i <= 6; ++i) {
+    QPoint p = pa + (pb - pa) * i / 6;
+    QMouseEvent mv(QEvent::MouseMove, p, vp->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(vp, &mv);
+  }
+  QTest::mouseRelease(vp, Qt::LeftButton, {}, pb);
+}
+}  // namespace
+
+// Selected text: copy, the four markups, note, redaction mark, search and bookmark.
+TEST(gui_context_menu_selection) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "ctx_sel", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  const RectF hello = d->search("Hello")[0].rects[0], world = d->search("World")[0].rects[0];
+  auto select = [&] { dragSelect(v, 0, hello, world); };
+  select();
+  CHECK(v->hasSelection() && v->selectedText().contains("Hello World"));
+  std::unique_ptr<QMenu> m(w.contextMenu(centre(v, 0, hello)));
+  CHECK(allEnabled(m.get(), {"&Copy Text", "Highlight", "Underline", "Strikeout", "Squiggly Underline",
+                             "Highlight with Note...", "Mark for Redaction", "Add Bookmark"}));
+  CHECK(entries(m.get()) <= 12);
+  QAction* search = nullptr;
+  for (QAction* a : m->actions())
+    if (a->text().startsWith("Search for")) search = a;
+  CHECK(search && search->text().contains("Hello World"));
+  CHECK(v->hasSelection());  // building the menu keeps the selection
+  menuAction(m.get(), "Highlight")->trigger();
+  m.reset();
+  auto an = w.currentDoc()->annotations(0);
+  CHECK(an.size() == 1 && an[0].type == AnnotType::Highlight);
+  CHECK(!an.empty() && an[0].rect.left <= hello.left + 1 && an[0].rect.right >= world.right - 1);
+  CHECK(w.currentTab()->dirty && w.currentTab()->history.canUndo() && !v->hasSelection());
+  // Search for the selection: the find field gets it and the hits show.
+  select();
+  m.reset(w.contextMenu(centre(v, 0, hello)));
+  for (QAction* a : m->actions())
+    if (a->text().startsWith("Search for")) a->trigger();
+  m.reset();
+  CHECK(w.currentTab()->search.query.contains("Hello World") && w.currentTab()->search.hits.size() == 1);
+  QLineEdit* find = nullptr;
+  for (QLineEdit* e : w.findChildren<QLineEdit*>())
+    if (e->placeholderText() == "Find in document") find = e;
+  CHECK(find && find->text().contains("Hello World"));
+  // Mark for redaction: one mark per selected line, nothing removed yet.
+  select();
+  m.reset(w.contextMenu(centre(v, 0, hello)));
+  menuAction(m.get(), "Mark for Redaction")->trigger();
+  m.reset();
+  CHECK(v->redactionCount() >= 1 && QString::fromStdString(w.currentDoc()->pageText(0)).contains("Hello"));
+  v->clearRedactions();
+  // Add Bookmark: titled with the selected text, applied to the document (queued).
+  if (hasStructureSupport()) {
+    select();
+    m.reset(w.contextMenu(centre(v, 0, hello)));
+    menuAction(m.get(), "Add Bookmark")->trigger();
+    m.reset();
+    QTest::qWait(50);
+    auto ol = w.currentDoc()->outline();
+    CHECK(ol.size() == 1 && QString::fromStdString(ol[0].title).startsWith("Hello World") && ol[0].page == 0);
+  }
+  w.currentTab()->dirty = false;
+}
+
+// An annotation: edit, copy its comment, delete. A link: copy its address, delete.
+TEST(gui_context_menu_annotation_and_link) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "ctx_annot", 1));
+  CHECK(v);
+  if (!v) return;
+  CHECK(v->addStamp(0, {300, 400}, "APPROVED"));
+  CHECK(v->addLink(0, {100, 300, 250, 280}, "https://example.com/hello"));
+  w.currentDoc()->addNote(0, {450, 500}, "Hello World");
+  auto count = [&](AnnotType t) {
+    int n = 0;
+    for (const auto& a : w.currentDoc()->annotations(0)) n += a.type == t;
+    return n;
+  };
+  std::unique_ptr<QMenu> m(w.contextMenu(v->toViewport(0, PointF{300, 400}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Edit Comment...", "Delete Annotation"}));
+  CHECK(v->hasSelectedAnnotation());
+  menuAction(m.get(), "Delete Annotation")->trigger();
+  m.reset();
+  CHECK(count(AnnotType::Stamp) == 0 && count(AnnotType::Text) == 1 && w.currentTab()->dirty);
+  // The note's comment goes to the clipboard.
+  RectF note;
+  for (const auto& a : w.currentDoc()->annotations(0))
+    if (a.type == AnnotType::Text) note = a.rect;
+  m.reset(w.contextMenu(centre(v, 0, note)));
+  CHECK(allEnabled(m.get(), {"Edit Comment...", "Copy Comment", "Delete Annotation"}));
+  QApplication::clipboard()->clear();
+  menuAction(m.get(), "Copy Comment")->trigger();
+  CHECK(QApplication::clipboard()->text() == "Hello World");
+  // Edit Comment asks for the new text.
+  answerDialogs({"Hello again"});
+  menuAction(m.get(), "Edit Comment...")->trigger();
+  m.reset();
+  bool edited = false;
+  for (const auto& a : w.currentDoc()->annotations(0)) edited |= a.contents == "Hello again";
+  CHECK(edited);
+  // The link.
+  m.reset(w.contextMenu(v->toViewport(0, PointF{175, 290}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Open Link", "Copy Link Address", "Delete Link"}));
+  menuAction(m.get(), "Copy Link Address")->trigger();
+  CHECK(QApplication::clipboard()->text() == "https://example.com/hello");
+  menuAction(m.get(), "Delete Link")->trigger();
+  m.reset();
+  CHECK(count(AnnotType::Link) == 0 && count(AnnotType::Text) == 1);
+  CHECK(w.currentDoc()->linkAt(0, {175, 290}) == -1);
+  // Only web and mail addresses open: a file or script address is shown, not opened.
+  for (const char* uri : {"file:///C:/Windows/notepad.exe", "javascript:app.alert(1)", "notepad.exe"}) {
+    CHECK(v->addLink(0, {100, 300, 250, 280}, uri));
+    m.reset(w.contextMenu(v->toViewport(0, PointF{175, 290}).toPoint()));
+    QAction* open = menuAction(m.get(), "Open Link");
+    CHECK(open && !open->isEnabled() && allEnabled(m.get(), {"Copy Link Address", "Delete Link"}));
+    menuAction(m.get(), "Delete Link")->trigger();
+    m.reset();
+  }
+  CHECK(v->addLink(0, {100, 300, 250, 280}, "mailto:someone@example.com"));
+  m.reset(w.contextMenu(v->toViewport(0, PointF{175, 290}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Open Link"}));
+  m.reset();
+  w.currentTab()->dirty = false;
+}
+
+// An image: copy, save as PNG, delete; Edit Object switches to that tool on the image.
+TEST(gui_context_menu_image) {
+  QDir dir(tabsDir());
+  QImage qi(40, 20, QImage::Format_RGB32);
+  qi.fill(Qt::blue);
+  const QString png = dir.filePath("ctx_blue.png");
+  CHECK(qi.save(png));
+  auto doc = makeTextDoc(1);
+  doc->addImage(0, {300, 300, 400, 250}, Image::fromFile(png.toStdString()));
+  const QString path = dir.filePath("ctx_image.pdf");
+  CHECK(doc->save(path.toStdString()));
+  MainWindow w;
+  PageView* v = showDoc(w, path);
+  CHECK(v);
+  if (!v) return;
+  const int objs = w.currentDoc()->pageObjectCount(0);
+  const QPoint at = v->toViewport(0, PointF{350, 275}).toPoint();
+  std::unique_ptr<QMenu> m(w.contextMenu(at));
+  CHECK(allEnabled(m.get(), {"Copy Image", "Save Image As...", "Edit Object", "Delete"}));
+  QApplication::clipboard()->clear();
+  menuAction(m.get(), "Copy Image")->trigger();
+  QImage got = QApplication::clipboard()->image();
+  CHECK(got.width() >= 40 && got.height() >= 20);
+  if (!got.isNull()) {
+    QRgb c = got.pixel(got.width() / 2, got.height() / 2);
+    CHECK(qBlue(c) > 200 && qRed(c) < 60 && qGreen(c) < 60);
+  }
+  const QString out = dir.filePath("ctx_saved.png");
+  QFile::remove(out);
+  answerFileDialog(out);
+  menuAction(m.get(), "Save Image As...")->trigger();
+  CHECK(QImage(out).width() >= 40);
+  menuAction(m.get(), "Delete")->trigger();
+  m.reset();
+  CHECK(w.currentDoc()->pageObjectCount(0) == objs - 1);
+  // Text under the pointer is no object with the Select tool: the page menu shows.
+  const RectF hello = w.currentDoc()->search("Hello")[0].rects[0];
+  m.reset(w.contextMenu(centre(v, 0, hello)));
+  CHECK(menuAction(m.get(), "Add Note Here...") && !menuAction(m.get(), "Delete"));
+  w.currentTab()->dirty = false;
+}
+
+// A page: add items at the point, bookmark, page actions on the clicked page, view and tools.
+TEST(gui_context_menu_page_and_gray_area) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "ctx_page", 2));
+  CHECK(v);
+  if (!v) return;
+  std::unique_ptr<QMenu> m(w.contextMenu(v->toViewport(0, PointF{450, 200}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Add Note Here...", "Add Text Box Here...", "Add Stamp Here...", "Add Bookmark...",
+                             "Rotate &Left", "Rotate &Right", "Insert &Blank Page", "&Delete Pages",
+                             "E&xtract Pages...", "Zoom &In", "Zoom &Out", "Fit &Width", "Fit &Page",
+                             "Select / Fill Forms", "Hand", "Propert&ies..."}));
+  CHECK(entries(m.get()) <= 12);
+  CHECK(!menuAction(m.get(), "Highlight") && !menuAction(m.get(), "Delete Annotation"));
+  menuAction(m.get(), "Add Note Here...")->trigger();  // no dialog: selected for the panel
+  m.reset();
+  auto an = w.currentDoc()->annotations(0);
+  CHECK(an.size() == 1 && an[0].type == AnnotType::Text && v->selectedAnnotIndex() == an[0].index);
+  if (!an.empty()) {  // the note's icon starts at the clicked point
+    const RectF r = an[0].rect.normalized();
+    CHECK(std::abs(r.left - 450) < 4 && std::abs(r.top - 200) < 4);
+  }
+  // Page actions work on the page that was clicked, not the one in view.
+  CHECK(v->currentPage() == 0);
+  m.reset(w.contextMenu(v->toViewport(1, PointF{300, 100}).toPoint()));
+  QAction* rotate = menuAction(m.get(), "Rotate &Right");
+  CHECK(rotate && menuAction(m.get(), "Page 2"));
+  if (rotate) rotate->trigger();
+  CHECK(w.currentDoc()->pageRotation(1) == 1 && w.currentDoc()->pageRotation(0) == 0);
+  m.reset();
+  // Gray area: view items only.
+  m.reset(w.contextMenu(QPoint(3, 3)));
+  CHECK(allEnabled(m.get(), {"Zoom &In", "Zoom &Out", "Fit &Width", "Fit &Page", "&Actual Size", "&Two Pages",
+                             "&Night Mode"}));
+  CHECK(!menuAction(m.get(), "Add Note Here...") && !menuAction(m.get(), "Rotate &Right"));
+  const float z = v->zoom();
+  menuAction(m.get(), "Zoom &In")->trigger();
+  CHECK(v->zoom() > z);
+  m.reset();
+  w.currentTab()->dirty = false;
+  // The empty window: open a file, night mode.
+  MainWindow empty;
+  m.reset(empty.contextMenu(QPoint(10, 10)));
+  CHECK(allEnabled(m.get(), {"&Open...", "&Night Mode"}) && entries(m.get()) == 2);
+  m.reset();  // before its window, which would delete it too
+}
+
+// A right click never draws, selects or ends a drag; the keyboard opens the menu at the selection.
+TEST(gui_context_menu_right_click_and_keyboard) {
+  Fixture f(makeTextDoc(1));
+  QSignalSpy menus(&f.view, &PageView::contextMenuRequested);
+  f.view.setTool(PageView::Tool::Ink);
+  QPoint a = f.at(0, 100, 400), b = f.at(0, 300, 300);
+  QTest::mousePress(f.vp(), Qt::RightButton, {}, a);
+  QMouseEvent mv(QEvent::MouseMove, b, f.vp()->mapToGlobal(b), Qt::NoButton, Qt::RightButton, {});
+  QApplication::sendEvent(f.vp(), &mv);
+  QTest::mouseRelease(f.vp(), Qt::RightButton, {}, b);
+  CHECK(f.doc->annotations(0).empty());
+  // A right click during a pen stroke leaves the stroke alone.
+  QTest::mousePress(f.vp(), Qt::LeftButton, {}, a);
+  QMouseEvent m1(QEvent::MouseMove, (a + b) / 2, f.vp()->mapToGlobal((a + b) / 2), Qt::NoButton, Qt::LeftButton, {});
+  QApplication::sendEvent(f.vp(), &m1);
+  QTest::mousePress(f.vp(), Qt::RightButton, Qt::NoModifier, f.at(0, 500, 100));
+  QTest::mouseRelease(f.vp(), Qt::RightButton, Qt::NoModifier, f.at(0, 500, 100));
+  QMouseEvent m2(QEvent::MouseMove, b, f.vp()->mapToGlobal(b), Qt::NoButton, Qt::LeftButton, {});
+  QApplication::sendEvent(f.vp(), &m2);
+  QTest::mouseRelease(f.vp(), Qt::LeftButton, {}, b);
+  auto an = f.doc->annotations(0);
+  CHECK(an.size() == 1 && !an.empty() && an[0].type == AnnotType::Ink &&
+        std::abs(an[0].rect.normalized().left - 100) < 6);
+  CHECK(menus.isEmpty());
+  // The mouse's context menu event (sent by the platform on press or release) reaches the window.
+  QContextMenuEvent mouse(QContextMenuEvent::Mouse, b, f.vp()->mapToGlobal(b));
+  QApplication::sendEvent(f.vp(), &mouse);
+  CHECK(menus.count() == 1 && menus[0][0].toPoint() == b && f.doc->annotations(0).size() == 1);
+  // Select tool: a right click on the selection keeps it.
+  f.view.setTool(PageView::Tool::Select);
+  const RectF hello = f.doc->search("Hello")[0].rects[0], world = f.doc->search("World")[0].rects[0];
+  dragSelect(&f.view, 0, hello, world);
+  CHECK(f.view.hasSelection());
+  QTest::mouseClick(f.vp(), Qt::RightButton, {}, centre(&f.view, 0, hello));
+  CHECK(f.view.hasSelection() && f.view.selectedText().contains("Hello World"));
+  // Menu key / Shift+F10: at the selection.
+  menus.clear();
+  QContextMenuEvent key(QContextMenuEvent::Keyboard, QPoint(0, 0), f.view.mapToGlobal(QPoint(0, 0)));
+  QApplication::sendEvent(&f.view, &key);
+  CHECK(menus.count() == 1);
+  if (menus.count() == 1) {
+    const QPoint p = menus[0][0].toPoint();
+    CHECK(f.view.pageAt(p) == 0 && f.view.toViewport(0, hello.united(world)).adjusted(-1, -1, 1, 1).contains(p));
+  }
+  // Without a selection: the middle of the view.
+  f.view.clearSelection();
+  menus.clear();
+  QApplication::sendEvent(&f.view, &key);
+  CHECK(menus.count() == 1 && menus[0][0].toPoint() == f.vp()->rect().center());
+  QTest::keyClick(&f.view, Qt::Key_F10, Qt::ShiftModifier);
+  CHECK(menus.count() == 2);
+}
+
+// ---------------------------------------------------------------- split view and rulers
+namespace {
+// A window showing `path` (fit width), and the view of its tab.
+struct SplitWin {
+  MainWindow w;
+  explicit SplitWin(const QString& path, QSize size = {1100, 900}) {
+    w.resize(size);
+    w.show();
+    w.openFile(path);
+    QTest::qWait(30);
+  }
+  DocumentTab* tab() { return w.currentTab(); }
+  QSplitter* split() { return tab() ? split::of(tab()->view) : nullptr; }
+  bool trigger(const QString& text) {
+    QAction* a = findAction(w, text);
+    if (!a || !a->isEnabled()) return false;
+    a->trigger();
+    QTest::qWait(10);
+    return true;
+  }
+  int pageBox() {
+    for (QSpinBox* b : w.findChildren<QSpinBox*>())
+      if (b->toolTip() == "Page") return b->value();
+    return -1;
+  }
+};
+PageView* pane(QSplitter* s, int i) { return static_cast<PageView*>(s->widget(i)); }
+void pressIn(PageView* v, QPoint p = {5, 5}) {  // a click in the gray margin: activates the pane
+  QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);
+  QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+}
+std::vector<int> visiblePages(PageView* v) {
+  std::vector<int> out;
+  for (int i = 0; i < v->document()->pageCount(); ++i)
+    if (v->pageRectInViewport(i).intersects(v->viewport()->rect())) out.push_back(i);
+  return out;
+}
+// A long PDF from scripts/make-big-pdf.py (falls back to text pages without Python).
+QString bigPdf(int pages) {
+  const QString out = QDir::temp().filePath(QString("easypdf_split_%1.pdf").arg(pages));
+  if (QFileInfo::exists(out)) return out;
+  const QString script = QString(EASYPDF_SIGN_TEST_DATA) + "/../../../scripts/make-big-pdf.py";
+  QProcess::execute("python3", {"-I", script, out, "--pages", QString::number(pages), "--kb", "2",
+                                "--every", "10", "--kids", "1"});
+  if (!QFileInfo::exists(out)) makeTextDoc(pages)->save(out.toStdString(), false);
+  return out;
+}
+}  // namespace
+
+TEST(gui_split_orientations_and_independent_panes) {
+  SplitWin s(writeDoc(QDir(tabsDir()), "split_six", 6));
+  CHECK(s.tab() && !s.split() && !s.tab()->view->peer());
+  QAction* un = findAction(s.w, "Re&move Split");
+  CHECK(un && !un->isEnabled());
+  CHECK(s.trigger("Split &Vertically"));  // side by side
+  QSplitter* sv = s.split();
+  CHECK(sv && sv->orientation() == Qt::Horizontal && sv->count() == 2);
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  CHECK(a == s.tab()->view && b->peer() == a && a->peer() == b && split::host(a) == sv);
+  CHECK(a->isVisible() && b->isVisible() && b->document() == a->document());
+  CHECK(std::abs(a->width() - b->width()) <= 2 && a->height() == b->height());
+  CHECK(un->isEnabled());
+  CHECK(s.trigger("Split &Horizontally"));  // the same split turned: one above the other
+  CHECK(s.split() == sv && sv->orientation() == Qt::Vertical && sv->count() == 2);
+  CHECK(std::abs(a->height() - b->height()) <= 2 && a->width() == b->width());
+  // Each pane keeps its own page and zoom; the pane last clicked drives the page box.
+  a->goToPage(0);
+  b->goToPage(4);
+  b->setZoom(2.0f);
+  QApplication::processEvents();
+  CHECK(a->currentPage() == 0 && b->currentPage() == 4);
+  CHECK(std::abs(b->zoom() - 2.0f) < 0.01f && std::abs(a->zoom() - 2.0f) > 0.05f);
+  pressIn(b);
+  QApplication::processEvents();
+  CHECK(s.tab()->view == b && s.pageBox() == 5);  // the tab's view is its active pane
+  // Tools follow the active pane.
+  QAction* hand = findAction(s.w, "Hand");
+  CHECK(hand);
+  if (hand) hand->trigger();
+  CHECK(b->tool() == PageView::Tool::Hand);
+  pressIn(a);
+  QApplication::processEvents();
+  CHECK(s.tab()->view == a && a->tool() == PageView::Tool::Hand && s.pageBox() == 1);
+  QSpinBox* box = nullptr;  // the page box moves the active pane only
+  for (QSpinBox* sb : s.w.findChildren<QSpinBox*>())
+    if (sb->toolTip() == "Page") box = sb;
+  if (box) box->setValue(3);
+  CHECK(a->currentPage() == 2 && b->currentPage() == 4);
+}
+
+TEST(gui_split_edit_shows_in_both_and_undo) {
+  SplitWin s(writeDoc(QDir(tabsDir()), "split_edit", 2));
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  a->goToPage(0);
+  b->goToPage(0);
+  a->viewport()->repaint();
+  b->viewport()->repaint();
+  const QImage before = a->viewport()->grab().toImage();
+  pressIn(b);
+  CHECK(b->addStamp(0, {300, 500}, "APPROVED"));  // edited in the right pane
+  QApplication::processEvents();
+  a->viewport()->repaint();
+  const QImage after = a->viewport()->grab().toImage();
+  CHECK(before != after);  // ... shows in the left one
+  CHECK(s.tab()->dirty && s.tab()->history.canUndo());
+  Document* old = s.w.currentDoc();
+  CHECK(s.trigger("&Undo"));  // a new document: both panes move to it
+  Document* now = s.w.currentDoc();
+  CHECK(now && now != old && a->document() == now && b->document() == now);
+  CHECK(now && now->annotations(0).empty());
+  a->viewport()->repaint();
+  CHECK(a->viewport()->grab().toImage() == before);  // and both kept their position
+  CHECK(s.trigger("&Redo"));
+  CHECK(s.w.currentDoc()->annotations(0).size() == 1 && b->document() == s.w.currentDoc());
+  // Form repaints reach both panes, whichever installed the callback.
+  CHECK(s.w.currentDoc()->onFormInvalidate != nullptr);
+  // A structure change (rotate) relays out both.
+  const QRect r0 = b->pageRectInViewport(0);
+  CHECK(s.trigger("Rotate &Left"));
+  CHECK(a->document() == s.w.currentDoc() && b->document() == s.w.currentDoc());
+  CHECK(b->pageRectInViewport(0).size() != r0.size());
+  // Save with a split.
+  QAction* save = findAction(s.w, "&Save");
+  if (save) save->trigger();
+  CHECK(!s.tab()->dirty);
+}
+
+// Undo replaces the document; the view stays on its page (it used to jump to the top).
+TEST(gui_undo_keeps_position) {
+  SplitWin s(writeDoc(QDir(tabsDir()), "undo_pos", 12));
+  PageView* v = s.tab()->view;
+  v->goToPage(7);
+  QApplication::processEvents();
+  const int y = v->verticalScrollBar()->value();
+  CHECK(v->currentPage() == 7 && v->addStamp(7, {300, 400}, "OK"));
+  CHECK(s.trigger("&Undo"));
+  CHECK(v->verticalScrollBar()->value() == y && v->currentPage() == 7);
+}
+
+TEST(gui_split_trim_keeps_both_panes_pages) {
+  SplitWin s(bigPdf(300), {1000, 700});
+  Document* doc = s.w.currentDoc();
+  CHECK(doc && doc->pageCount() == 300);
+  if (!doc || !s.trigger("Split &Horizontally")) return;
+  QSplitter* sv = s.split();
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  a->goToPage(120);
+  a->viewport()->repaint();
+  QApplication::processEvents();
+  const std::vector<int> shown = visiblePages(a);
+  CHECK(!shown.empty());
+  int most = 0;
+  bool kept = true;
+  for (int p = 0; p < 300; p += 3) {  // the other pane reads through the whole document
+    b->goToPage(p);
+    b->viewport()->repaint();
+    QApplication::processEvents();
+    most = std::max(most, doc->loadedPageCount());
+    for (int q : shown) kept &= doc->isPageLoaded(q);
+    for (int q : visiblePages(b)) kept &= doc->isPageLoaded(q);
+  }
+  std::printf("  300 pages, two panes: at most %d parsed\n", most);
+  CHECK(kept);
+  CHECK(most <= PageView::kMaxLoadedPages + 8);
+  // Trimming from the first pane keeps the second pane's pages as well.
+  a->trimLoadedPages();
+  for (int q : visiblePages(b)) CHECK(doc->isPageLoaded(q));
+}
+
+TEST(gui_split_remove_close_and_tabs) {
+  QDir dir(tabsDir());
+  const QString form = dir.filePath("split_form.pdf");
+  CHECK(makeFormDoc()->save(form.toStdString()));
+  const QString other = writeDoc(dir, "split_other", 3);
+  auto w = std::make_unique<MainWindow>();
+  w->resize(1000, 800);
+  w->show();
+  w->openFiles({other, form});
+  QTest::qWait(30);
+  CHECK(w->tabCount() == 2 && w->currentIndex() == 1);
+  findAction(*w, "Split &Vertically")->trigger();
+  QSplitter* sv = split::of(w->currentTab()->view);
+  CHECK(sv);
+  if (!sv) return;
+  PageView* b = pane(sv, 1);
+  // Focus the form field in the second pane.
+  const QPoint p = b->toViewport(0, PointF{150, 710}).toPoint();
+  QTest::mousePress(b->viewport(), Qt::LeftButton, {}, p);
+  QTest::mouseRelease(b->viewport(), Qt::LeftButton, {}, p);
+  CHECK(w->currentTab()->view == b);
+  // Switching tabs away and back shows the split with its active pane.
+  w->setCurrentIndex(0);
+  QTest::qWait(10);
+  CHECK(!sv->isVisible() && w->currentTab()->view->isVisible());
+  w->setCurrentIndex(1);
+  QTest::qWait(10);
+  CHECK(sv->isVisible() && w->currentTab()->view == b);
+  // Remove the split: the active pane (b) stays as the tab's view.
+  QPointer<PageView> gone = pane(sv, 0);
+  QPointer<QSplitter> gsv = sv;
+  findAction(*w, "Re&move Split")->trigger();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(!gone && !gsv);
+  CHECK(w->currentTab()->view == b && !b->peer() && b->isVisible());
+  CHECK(!findAction(*w, "Re&move Split")->isEnabled());
+  w->currentDoc()->onFormInvalidate(0);  // the remaining pane's callback
+  w->currentDoc()->releasePage(0);       // the field loses focus: repaint callback, no crash
+  // Close a tab while it is split (field focused in the second pane).
+  findAction(*w, "Split &Horizontally")->trigger();
+  sv = split::of(w->currentTab()->view);
+  CHECK(sv);
+  if (!sv) return;
+  PageView* c = pane(sv, 1);
+  const QPoint q = c->toViewport(0, PointF{150, 710}).toPoint();
+  QTest::mousePress(c->viewport(), Qt::LeftButton, {}, q);
+  QTest::mouseRelease(c->viewport(), Qt::LeftButton, {}, q);
+  w->currentTab()->dirty = false;
+  CHECK(w->closeTab(1));
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(w->tabCount() == 1 && w->currentTab()->path == other);
+  // The last tab with a split: its view becomes the empty window's view.
+  findAction(*w, "Split &Vertically")->trigger();
+  CHECK(split::of(w->currentTab()->view));
+  CHECK(w->closeTab(0));
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(w->tabCount() == 0 && w->findChildren<PageView*>().size() == 1);
+  // Reopen, split, and destroy the window with the split in place.
+  w->openFile(other);
+  findAction(*w, "Split &Vertically")->trigger();
+  CHECK(split::of(w->currentTab()->view));
+  w.reset();
+}
+
+TEST(gui_ruler_ticks) {
+  using ruler::Unit;
+  auto majors = [](const std::vector<ruler::Tick>& t) {
+    QStringList l;
+    for (const auto& k : t)
+      if (k.level == 0) l << k.label;
+    return l;
+  };
+  auto step = [](const std::vector<ruler::Tick>& t) {  // px between the first two majors
+    double a = -1;
+    for (const auto& k : t)
+      if (k.level == 0) {
+        if (a >= 0) return k.pos - a;
+        a = k.pos;
+      }
+    return -1.0;
+  };
+  auto pt = ruler::ticks(10, 500, 1.0, Unit::Points);
+  CHECK(majors(pt).mid(0, 3) == QStringList({"0", "50", "100"}));
+  CHECK(std::abs(step(pt) - 50) < 1e-6 && pt.front().pos >= 0 && pt.front().pos < 10.5);
+  for (const auto& k : pt)
+    if (k.level == 0) {
+      CHECK(std::abs(k.pos - 10) < 1e-6);  // the first major is the origin
+      break;
+    }
+  auto mm = ruler::ticks(10, 500, 1.0, Unit::Millimetres);
+  CHECK(majors(mm).mid(0, 3) == QStringList({"0", "20", "40"}));
+  CHECK(std::abs(step(mm) - 20 * 72 / 25.4) < 1e-6);
+  auto cm = ruler::ticks(10, 500, 1.0, Unit::Centimetres);
+  CHECK(majors(cm).mid(0, 3) == QStringList({"0", "2", "4"}));
+  auto in = ruler::ticks(0, 500, 1.0, Unit::Inches);
+  CHECK(majors(in).mid(0, 3) == QStringList({"0", "1", "2"}));
+  int eighths = 0;  // 1 in = 72 px: eighths, the half inch longer
+  for (const auto& k : in) eighths += k.pos > 0 && k.pos < 72;
+  CHECK(eighths == 7 && in[4].level == 1 && in[1].level == 2);
+  // Zoom: 4x makes 10 pt majors 40 px apart; fine inch fractions get decimals.
+  auto z4 = ruler::ticks(0, 400, 4.0, Unit::Points);
+  CHECK(majors(z4).mid(0, 3) == QStringList({"0", "10", "20"}) && std::abs(step(z4) - 40) < 1e-6);
+  auto zin = ruler::ticks(0, 400, 4.0, Unit::Inches);
+  CHECK(majors(zin).mid(0, 3) == QStringList({"0", "0.25", "0.5"}));
+  // Left of the page: negative positions; only what lies in [0, length].
+  auto neg = ruler::ticks(100, 300, 1.0, Unit::Points);
+  CHECK(majors(neg).mid(0, 3) == QStringList({"-100", "-50", "0"}));
+  for (const auto& k : neg) CHECK(k.pos >= -1e-6 && k.pos <= 300 + 1e-6);
+  CHECK(ruler::ticks(0, 0, 1, Unit::Points).empty() && ruler::ticks(0, 100, 0, Unit::Points).empty());
+  // Far zoomed in or out the tick count stays bounded by the length.
+  CHECK(ruler::ticks(-1e6, 2000, 0.1, Unit::Millimetres).size() < 500);
+  CHECK(ruler::ticks(0, 2000, 8.0, Unit::Inches).size() < 500);
+}
+
+TEST(gui_rulers_toggle_marker_zoom_and_units) {
+  QSettings().remove("rulers");
+  QSettings().remove("rulerUnit");
+  SplitWin s(writeDoc(QDir(tabsDir()), "rulers_doc", 3));
+  PageView* v = s.tab()->view;
+  CHECK(!ruler::of(v, Qt::Horizontal));  // off by default: nothing built
+  const QRect vp0 = v->viewport()->geometry();
+  CHECK(s.trigger("&Rulers"));
+  ruler::Ruler* top = ruler::of(v, Qt::Horizontal);
+  ruler::Ruler* left = ruler::of(v, Qt::Vertical);
+  CHECK(top && left && QSettings().value("rulers").toBool());
+  if (!top || !left) return;
+  const QRect vp = v->viewport()->geometry();
+  CHECK(vp.top() == vp0.top() + ruler::kThickness && vp.left() == vp0.left() + ruler::kThickness);
+  // The top strip also covers the corner square (the unit).
+  CHECK(top->geometry() == QRect(vp.left() - ruler::kThickness, vp.top() - ruler::kThickness,
+                                 vp.width() + ruler::kThickness, ruler::kThickness));
+  CHECK(left->geometry() == QRect(vp.left() - ruler::kThickness, vp.top(), ruler::kThickness, vp.height()));
+  CHECK(top->isVisible() && left->isVisible());
+  // The origin is the page's top-left corner; the cursor marker follows the mouse.
+  v->setZoom(1.0f);
+  v->goToPage(1);
+  QApplication::processEvents();
+  const QPoint m = v->pageRectInViewport(1).topLeft() + QPoint(144, 72);
+  QMouseEvent mv(QEvent::MouseMove, m, v->viewport()->mapToGlobal(m), Qt::NoButton, Qt::NoButton, {});
+  QApplication::sendEvent(v->viewport(), &mv);
+  CHECK(top->marker() == m.x() && left->marker() == m.y());
+  CHECK(top->originPage() == 1 && left->originPage() == 1);
+  CHECK(top->origin() == v->pageRectInViewport(1).left() && left->origin() == v->pageRectInViewport(1).top());
+  // 144 pt to the right of the origin is 2 in / 50.8 mm: the marker sits between those ticks.
+  ruler::setUnit(ruler::Unit::Inches);
+  bool atTwo = false;
+  for (const auto& t : top->currentTicks()) atTwo |= t.label == "2" && std::abs(t.pos - m.x()) < 1.5;
+  CHECK(atTwo);
+  QEvent leave(QEvent::Leave);
+  QApplication::sendEvent(v->viewport(), &leave);
+  CHECK(top->marker() == -1 && left->marker() == -1);
+  // Geometry follows zoom and scrolling.
+  auto spacing = [](ruler::Ruler* r) {
+    std::vector<double> at;
+    for (const auto& t : r->currentTicks()) if (t.label == "1" || t.label == "2") at.push_back(t.pos);
+    return at.size() == 2 ? at[1] - at[0] : -1.0;
+  };
+  CHECK(std::abs(spacing(top) - 72) < 0.01);
+  v->setZoom(2.0f);
+  QApplication::processEvents();
+  CHECK(std::abs(spacing(top) - 144) < 0.01 && std::abs(spacing(left) - 144) < 0.01);
+  v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum() / 2);
+  QApplication::processEvents();
+  CHECK(top->origin() == v->pageRectInViewport(top->originPage()).left());
+  // Unit change: labels and the Measure readout.
+  v->horizontalScrollBar()->setValue(0);
+  QApplication::processEvents();
+  QStringList inches;
+  for (const auto& t : top->currentTicks()) if (t.level == 0) inches << t.label;
+  ruler::setUnit(ruler::Unit::Centimetres);
+  QStringList labels;
+  for (const auto& t : top->currentTicks()) if (t.level == 0) labels << t.label;
+  CHECK(labels != inches && labels.contains("3") && !labels.contains("0.5"));
+  CHECK(std::abs(spacing(top) - 2 * 72 / 2.54) < 0.01);  // 1 cm majors at 200%
+  CHECK(PageView::measureLabel(72).startsWith("2.54 cm") && PageView::measureLabel(72).contains("72.0 pt"));
+  CHECK(QSettings().value("rulerUnit").toString() == "cm");
+  // The unit menu (View > Ruler Units) marks the current unit.
+  QAction* cmAct = findAction(s.w, "Centimetres");
+  QMenu* units = nullptr;
+  for (QMenu* mm : s.w.findChildren<QMenu*>()) if (mm->title() == "Ruler &Units") units = mm;
+  CHECK(units);
+  if (units) {
+    emit units->aboutToShow();
+    cmAct = findAction(s.w, "Centimetres");
+    QAction* inAct = findAction(s.w, "Inches");
+    CHECK(cmAct && cmAct->isChecked() && inAct && !inAct->isChecked());
+    if (inAct) inAct->trigger();
+    CHECK(ruler::unit() == ruler::Unit::Inches);
+  }
+  // A split gets rulers in each pane; turning them off removes every one.
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  CHECK(sv && ruler::of(pane(sv, 0), Qt::Horizontal) && ruler::of(pane(sv, 1), Qt::Horizontal));
+  CHECK(sv && ruler::of(pane(sv, 0), Qt::Horizontal) != ruler::of(pane(sv, 1), Qt::Horizontal));
+  CHECK(s.trigger("&Rulers"));
+  CHECK(sv && !ruler::of(pane(sv, 0), Qt::Horizontal) && !ruler::of(pane(sv, 1), Qt::Vertical));
+  CHECK(sv && pane(sv, 0)->viewport()->geometry().top() == vp0.top());
+  CHECK(!QSettings().value("rulers").toBool());
+  {  // Rulers on at start-up; the window closes with rulers and a split in place.
+    ruler::setEnabled(true);
+    auto w2 = std::make_unique<MainWindow>();
+    w2->show();
+    CHECK(ruler::of(w2->findChild<PageView*>(), Qt::Horizontal));  // the empty window's view
+    w2->openFile(s.tab()->path);
+    findAction(*w2, "Split &Vertically")->trigger();
+    QSplitter* sp = split::of(w2->currentTab()->view);
+    CHECK(sp && ruler::of(pane(sp, 0), Qt::Vertical) && ruler::of(pane(sp, 1), Qt::Vertical));
+    w2.reset();
+    ruler::setEnabled(false);
+  }
+  ruler::setUnit(ruler::Unit::Millimetres);
+  QSettings().remove("rulerUnit");
+}
+
+// EASYPDF_SPLIT_SHOT=<png>: a light-theme screenshot of a vertical split with rulers.
+TEST(gui_split_screenshot) {
+  const QString out = qEnvironmentVariable("EASYPDF_SPLIT_SHOT");
+  if (out.isEmpty()) return;
+  theme::apply(*g_app, false);
+  {
+    // A few pages of plain text, so the picture shows the rulers against real lines.
+    const QStringList para = {
+        "Split viewing shows two parts of one document at the same time.",
+        "Each pane scrolls and zooms on its own; an edit in one appears in both.",
+        "The rulers measure from the top-left corner of the page under the mouse,",
+        "in points, millimetres, centimetres or inches (right-click a ruler).",
+        "Nothing of this is built at start-up unless it is switched on."};
+    auto d = Document::createNew();
+    for (int i = 0; i < 8; ++i) {
+      d->insertBlankPage(i, 612, 792);
+      d->addText(i, {72, 712}, "Chapter " + std::to_string(i + 1), 26, {0, 0, 0, 255});
+      d->addText(i, {72, 684}, "EasyPdf Editor 0.5 - split view and rulers", 13, {110, 110, 115, 255});
+      for (int l = 0; l < 30; ++l)
+        d->addText(i, {72, float(640 - l * 18)}, para[(l + i) % para.size()].toStdString(), 11,
+                   {30, 30, 30, 255});
+    }
+    const QString path = QDir::temp().filePath("easypdf_split_shot.pdf");
+    d->save(path.toStdString(), false);
+    SplitWin s(path, {1280, 800});
+    s.trigger("&Rulers");
+    s.trigger("Split &Vertically");
+    QSplitter* sv = s.split();
+    if (!sv) return;
+    pane(sv, 1)->goToPage(3);
+    PageView* a = pane(sv, 0);
+    const QPoint m = a->pageRectInViewport(a->currentPage()).topLeft() + QPoint(200, 160);
+    QMouseEvent mv(QEvent::MouseMove, m, a->viewport()->mapToGlobal(m), Qt::NoButton, Qt::NoButton, {});
+    QApplication::sendEvent(a->viewport(), &mv);
+    QTest::qWait(100);
+    CHECK(s.w.grab().save(out));
+    s.trigger("&Rulers");
+  }
+  QSettings().remove("rulers");
+}
+
+// ---------------------------------------------------------------- document tab strip
+namespace {
+// Saves `img` as <EASYPDF_TEST_SHOTS>/<name>.png when that folder is given (for the docs).
+void saveShot(const QImage& img, const char* name) {
+  const QString dir = qEnvironmentVariable("EASYPDF_TEST_SHOTS");
+  if (!dir.isEmpty()) img.save(QDir(dir).filePath(QString::fromLatin1(name) + ".png"));
+}
+bool isRed(QRgb c) { return qRed(c) > 200 && qGreen(c) < 110 && qBlue(c) < 110; }
+}  // namespace
+
+// The strip paints with 1, 5 and 30 tabs; tabs shrink towards a minimum width, then scroll.
+TEST(gui_tabs_strip_paints_and_shrinks) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  w.resize(1000, 700);
+  w.show();
+  auto* bar = dynamic_cast<DocTabBar*>(w.findChild<QTabBar*>("docTabs"));
+  CHECK(bar != nullptr);
+  if (!bar) return;
+  QStringList files;
+  for (int i = 0; i < 30; ++i) files << writeDoc(dir, QString("strip_%1").arg(i, 2, 10, QChar('0')), 1);
+  w.openFiles(files.mid(0, 1));
+  CHECK(w.tabCount() == 1 && !bar->isVisible());  // one document: no strip
+  CHECK(!bar->grab().isNull());
+  w.openFiles(files.mid(1, 1));
+  QTest::qWait(30);
+  CHECK(bar->isVisible() && bar->tabRect(0).width() == DocTabBar::kMaxWidth);  // room: full width
+  w.openFiles(files.mid(2, 3));
+  QTest::qWait(30);
+  CHECK(w.tabCount() == 5);
+  const int w5 = bar->tabRect(0).width();
+  CHECK(w5 < DocTabBar::kMaxWidth && w5 > DocTabBar::kMinWidth);  // 5 x 232 px do not fit in 1000
+  QImage five = bar->grab().toImage();
+  CHECK(!five.isNull());
+  // The current tab is in the toolbar's colour, the strip around it darker.
+  const QRect cur = bar->tabRect(bar->currentIndex());
+  const QRgb inTab = five.pixel(cur.left() + 4, cur.bottom() - 2), strip = five.pixel(cur.left() + 4, 2);
+  CHECK(inTab == qRgb(0xf5, 0xf5, 0xf7) && strip == qRgb(0xdf, 0xdf, 0xe4));
+  // A separator between two tabs that are neither current nor hovered.
+  const QRect t0 = bar->tabRect(0);
+  CHECK(five.pixel(t0.right(), t0.center().y() + 3) != strip);
+  // Dragging a tab moves it (Qt draws the dragged tab with the bar's style).
+  const QString first = w.tabAt(0)->path;
+  const QPoint from = t0.center(), to = bar->tabRect(2).center() + QPoint(20, 0);
+  QTest::mousePress(bar, Qt::LeftButton, {}, from);
+  for (int i = 1; i <= 10; ++i) {
+    const QPoint p = from + (to - from) * i / 10;
+    QMouseEvent mv(QEvent::MouseMove, p, bar->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(bar, &mv);
+    if (i == 5) CHECK(!bar->grab().isNull());  // mid-drag
+  }
+  QTest::mouseRelease(bar, Qt::LeftButton, {}, to);
+  QTest::qWait(400);  // the drop animation
+  CHECK(w.tabAt(0)->path != first && (w.tabAt(1)->path == first || w.tabAt(2)->path == first));
+  w.openFiles(files.mid(5));
+  QTest::qWait(30);
+  CHECK(w.tabCount() == 30 && bar->tabRect(0).width() == DocTabBar::kMinWidth);
+  bool scrolls = false;
+  for (QToolButton* b : bar->findChildren<QToolButton*>()) scrolls |= b->isVisible();
+  CHECK(scrolls);  // past the minimum width the strip scrolls
+  CHECK(!bar->grab().isNull());
+  // Titles and tooltip paths stay as they were.
+  int last = -1;
+  for (int i = 0; i < bar->count(); ++i)
+    if (bar->tabText(i) == "strip_29.pdf") last = i;
+  CHECK(last >= 0 && bar->tabToolTip(last) == QDir::toNativeSeparators(files[29]));
+  for (int i = w.tabCount() - 1; i >= 0; --i) w.closeTab(i);
+  CHECK(w.tabCount() == 0 && !bar->isVisible());
+}
+
+// Under the mouse the close button is a red disc with a white cross; a middle click closes.
+TEST(gui_tabs_close_button_hover_red) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "hov_a"), b = writeDoc(dir, "hov_b"), c = writeDoc(dir, "hov_c");
+  MainWindow w;
+  w.resize(1000, 700);
+  w.show();
+  w.openFiles({a, b, c});
+  QTest::qWait(50);
+  auto* bar = dynamic_cast<DocTabBar*>(w.findChild<QTabBar*>("docTabs"));
+  CHECK(bar && bar->isVisible() && w.tabCount() == 3);
+  if (!bar) return;
+  QWidget* close = bar->tabButton(1, QTabBar::RightSide);
+  CHECK(close && close->isVisible());
+  if (!close) return;
+  const QPoint inDisc(close->width() / 2, 3);  // inside the disc, off the cross
+  CHECK(!bar->closeButtonHovered(1) && !isRed(close->grab().toImage().pixel(inDisc)));
+  QTest::mouseMove(bar, bar->tabRect(0).center());
+  QTest::qWait(20);
+  CHECK(bar->hoveredTab() == 0);
+  QTest::mouseMove(close, close->rect().center());
+  QTest::qWait(20);
+  CHECK(bar->closeButtonHovered(1));
+  const QImage img = close->grab().toImage();
+  CHECK(isRed(img.pixel(inDisc)));
+  const QRgb mid = img.pixel(close->width() / 2, close->height() / 2);  // the cross
+  CHECK(qRed(mid) > 230 && qGreen(mid) > 200 && qBlue(mid) > 200);
+  saveShot(bar->grab().toImage(), "tabs-hover");
+  QTest::mouseMove(bar, bar->tabRect(2).center());
+  QTest::qWait(20);
+  CHECK(!bar->closeButtonHovered(1) && bar->hoveredTab() == 2);
+  // Clicking the button closes that tab; a middle click on a tab closes it too.
+  QTest::mouseClick(close, Qt::LeftButton);
+  CHECK(w.tabCount() == 2 && w.tabAt(0)->path == a && w.tabAt(1)->path == c);
+  QTest::mouseClick(bar, Qt::MiddleButton, {}, bar->tabRect(0).center());
+  CHECK(w.tabCount() == 1 && w.tabAt(0)->path == c);
+}
+
+// ---------------------------------------------------------------- tools pane
+namespace {
+ToolsPanel* toolsPanel(MainWindow& w) { return w.findChild<ToolsPanel*>("toolsPanel"); }
+int toolRow(ToolsPanel* p, const QString& text) {
+  for (int i = 0; i < p->rowCount(); ++i)
+    if (p->rowText(i) == text) return i;
+  return -1;
+}
+void clickRow(ToolsPanel* p, int row) { QTest::mouseClick(p, Qt::LeftButton, {}, p->rowRect(row).center()); }
+}  // namespace
+
+// Shown at start; one row per tool the editor has, each with all of its actions.
+TEST(gui_tools_panel_rows) {
+  QSettings().setValue("toolsPanel", true);
+  MainWindow w;
+  w.show();
+  ToolsPanel* p = toolsPanel(w);
+  CHECK(p && p->isVisible() && p->openTool() == -1);
+  if (!p) return;
+  const bool office = officePluginAvailable(), ocr = ocrAvailable(), sign = signPluginAvailable(),
+             xfa = xfaPluginAvailable();
+  // label -> number of actions it offers
+  const std::vector<std::pair<QString, size_t>> expect = {
+      {"Export PDF", office ? 2 : 1}, {"Fill & Sign", 4}, {"Edit PDF", 9}, {"Create PDF", office ? 2 : 1},
+      {"Combine Files", 1}, {"Organize Pages", 11}, {"Add Comments", 12}, {"Scan & OCR", ocr ? 2 : 0},
+      {"Protect PDF", 3}, {"Redact PDF", 3}, {"Compress PDF", 1}, {"Prepare Form", xfa ? 7 : 4},
+      {"Add Stamp", 1}, {"Use Certificate", sign ? 2 : 0}, {"Measure Objects", 1}, {"Compare Files", 1},
+      {"Prepare for Accessibility", 2}};
+  size_t rows = 0;
+  for (const auto& [label, n] : expect) {
+    const int r = toolRow(p, label);
+    CHECK((r >= 0) == (n > 0));
+    if (r < 0) continue;
+    ++rows;
+    CHECK(p->tools()[r].actions.size() == n);
+    for (QAction* a : p->tools()[r].actions) CHECK(a != nullptr);
+    CHECK(!p->rowRect(r).isEmpty() || r * 36 > p->height() - 80);
+  }
+  CHECK(size_t(p->rowCount()) == rows);
+  for (const char* none : {"Print Production", "Use JavaScript", "Apply PDF Standards", "AI Assistant"})
+    CHECK(toolRow(p, none) < 0);
+  saveShot(w.grab().toImage(), "tools-start");
+}
+
+// A one-action row runs it (opening a file first when none is open); a group shows its
+// actions and runs the one clicked; the header goes back.
+TEST(gui_tools_panel_runs_actions) {
+  QSettings().setValue("toolsPanel", true);
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "tools_a", 2);
+  MainWindow w;
+  w.resize(1100, 800);
+  w.show();
+  ToolsPanel* p = toolsPanel(w);
+  CHECK(p != nullptr);
+  if (!p) return;
+  QAction* measure = findAction(w, "Measure");
+  CHECK(measure && !measure->isEnabled() && !measure->isChecked());
+  // No document: the row asks for a file, then runs the tool on it.
+  answerFileDialog(a);
+  clickRow(p, toolRow(p, "Measure Objects"));
+  CHECK(w.tabCount() == 1 && measure && measure->isChecked());
+  // A group: its list, then one of its actions.
+  const int org = toolRow(p, "Organize Pages");
+  clickRow(p, org);
+  CHECK(p->openTool() == org && p->rowCount() == 11 && p->rowText(1) == "Rotate Right");
+  saveShot(w.grab().toImage(), "tools-group");
+  CHECK(!w.currentTab()->dirty);
+  clickRow(p, 1);
+  CHECK(w.currentTab()->dirty && w.currentDoc()->pageRotation(0) == 1);
+  // The header goes back to all tools.
+  QTest::mouseClick(p, Qt::LeftButton, {}, p->headerButtonRect().center());
+  CHECK(p->openTool() == -1 && p->rowCount() > 10);
+  // The keyboard works the list too.
+  p->setFocus();
+  QTest::keyClick(p, Qt::Key_Return);  // the row last opened keeps the keyboard focus
+  CHECK(p->openTool() == org);
+  QTest::keyClick(p, Qt::Key_Escape);
+  CHECK(p->openTool() == -1);
+  QTest::keyClick(p, Qt::Key_Down);
+  QTest::keyClick(p, Qt::Key_Return);
+  CHECK(p->openTool() == org + 1);  // Add Comments
+  QTest::keyClick(p, Qt::Key_Left);
+  CHECK(p->openTool() == -1);
+}
+
+// "Collapse" hides the pane and the window remembers it; View > All Tools brings it back.
+TEST(gui_tools_panel_collapse_persists) {
+  QSettings().setValue("toolsPanel", true);
+  {
+    MainWindow w;
+    w.show();
+    ToolsPanel* p = toolsPanel(w);
+    QAction* toggle = findAction(w, "All &Tools");
+    CHECK(p && p->isVisible() && toggle && toggle->isChecked());
+    if (!p || !toggle) return;
+    QTest::mouseClick(p, Qt::LeftButton, {}, p->collapseRect().topLeft() + QPoint(14, p->collapseRect().height() / 2));
+    CHECK(!p->isVisible() && !toggle->isChecked() && !QSettings().value("toolsPanel").toBool());
+  }
+  {
+    MainWindow w;
+    w.show();
+    ToolsPanel* p = toolsPanel(w);
+    QAction* toggle = findAction(w, "All &Tools");
+    CHECK(p && !p->isVisible() && toggle && !toggle->isChecked());
+    if (!p || !toggle) return;
+    toggle->trigger();
+    CHECK(p->isVisible() && QSettings().value("toolsPanel").toBool());
+    // The header's collapse button hides it too.
+    QTest::mouseClick(p, Qt::LeftButton, {}, p->headerButtonRect().center());
+    CHECK(!p->isVisible() && !QSettings().value("toolsPanel").toBool());
+  }
+  QSettings().setValue("toolsPanel", true);  // as the other tests expect
+}
+
+// ---------------------------------------------------------------- Properties panel (0.5)
+namespace {
+// A fake annotation store for the panel's hooks: counts reads, writes and undo snapshots.
+struct FakeAnnots {
+  std::map<std::pair<int, int>, AnnotProps> props;
+  int sets = 0, snapshots = 0, changed = 0, defaults = 0;
+  AnnotProps last;
+  PropertyPanel::Hooks hooks() {
+    PropertyPanel::Hooks h;
+    h.get = [this](int pg, int i, AnnotProps* out) {
+      auto it = props.find({pg, i});
+      if (it == props.end()) return false;
+      *out = it->second;
+      return true;
+    };
+    h.set = [this](int pg, int i, const AnnotProps& p, QString*) {
+      ++sets;
+      last = p;
+      props[{pg, i}] = p;
+      return true;
+    };
+    h.snapshot = [this] { ++snapshots; };
+    h.changed = [this](int) { ++changed; };
+    h.defaultsChanged = [this](PageView::Tool, const AnnotProps&) { ++defaults; };
+    return h;
+  }
+};
+AnnotProps shapeProps(uint32_t fields) {
+  AnnotProps p;
+  p.type = AnnotType::Square;
+  p.fields = fields;
+  p.rect = {100, 500, 200, 400};
+  p.width = 2;
+  return p;
+}
+template <class W>
+W* field(PropertyPanel& p, const char* name) {
+  return p.findChild<W*>(QLatin1String(name));
+}
+void clearToolDefaults() { QSettings().remove("annotDefaults"); }
+}  // namespace
+
+// The panel shows exactly the rows AnnotProps.fields asks for.
+TEST(gui_panel_fields_per_kind) {
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  const std::pair<uint32_t, std::vector<const char*>> rows[] = {
+      {kFieldColor, {"color"}},       {kFieldFill, {"fill"}},
+      {kFieldOpacity, {"opacity"}},   {kFieldWidth, {"width"}},
+      {kFieldLineStyle, {"lineStyle"}}, {kFieldLineEnds, {"startEnd", "endEnd"}},
+      {kFieldText, {"text"}},         {kFieldFont, {"font", "fontSize"}},
+      {kFieldRotation, {"rotation", "dial"}}, {kFieldStamp, {"shape", "ringText", "subText", "templates"}}};
+  std::vector<uint32_t> combos = {0, ~0u & 0x3ff};
+  for (PageView::Tool t : {PageView::Tool::Highlight, PageView::Tool::Squiggly, PageView::Tool::Ink,
+                           PageView::Tool::Rect, PageView::Tool::Arrow, PageView::Tool::TextBox,
+                           PageView::Tool::Stamp, PageView::Tool::Note})
+    combos.push_back(PropertyPanel::toolFields(t));
+  for (uint32_t bits = 1; bits < 0x400; bits <<= 1) combos.push_back(bits);
+  for (uint32_t f : combos) {
+    fake.props[std::make_pair(0, 1)] = shapeProps(f);
+    panel.showAnnotation(0, 1);
+    CHECK(panel.mode() == (f ? PropertyPanel::Mode::Annotation : PropertyPanel::Mode::NotEditable));
+    for (const auto& [bit, names] : rows) {
+      CHECK(panel.fieldShown(bit) == bool(f & bit));
+      for (const char* n : names) {
+        QWidget* w = field<QWidget>(panel, n);
+        CHECK(w && w->isVisible() == bool(f & bit));
+      }
+    }
+  }
+  CHECK(fake.sets == 0 && fake.snapshots == 0);  // showing writes nothing
+  // Tools without defaults (Select, Hand, Link...) have none.
+  CHECK(PropertyPanel::toolFields(PageView::Tool::Select) == 0 &&
+        PropertyPanel::toolFields(PageView::Tool::Link) == 0);
+  CHECK(PropertyPanel::toolFields(PageView::Tool::Arrow) & kFieldLineEnds);
+  CHECK(PropertyPanel::toolFields(PageView::Tool::Stamp) & kFieldStamp);
+}
+
+// Each change calls setAnnotProps once; one undo snapshot per editing burst of one field.
+TEST(gui_panel_edits_and_undo_bursts) {
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  QSignalSpy applied(&panel, &PropertyPanel::applied);
+  fake.props[std::make_pair(2, 5)] = shapeProps(~0u & 0x3ff);
+  panel.showAnnotation(2, 5);
+  auto* width = field<QDoubleSpinBox>(panel, "width");
+  auto* opacity = field<QSpinBox>(panel, "opacity");
+  CHECK(width && opacity);
+  if (!width || !opacity) return;
+  width->setValue(3);
+  CHECK(fake.sets == 1 && fake.snapshots == 1 && fake.last.width == 3.f && fake.changed == 1);
+  width->setValue(4);  // same field, same burst: no second snapshot
+  CHECK(fake.sets == 2 && fake.snapshots == 1 && fake.props[std::make_pair(2, 5)].width == 4.f);
+  opacity->setValue(50);  // another field: a new undo step
+  CHECK(fake.sets == 3 && fake.snapshots == 2 && std::abs(fake.last.opacity - 0.5f) < 1e-3);
+  opacity->setValue(60);
+  CHECK(fake.sets == 4 && fake.snapshots == 2);
+  QTest::qWait(PropertyPanel::kBurstMs + 150);  // a pause ends the burst
+  opacity->setValue(70);
+  CHECK(fake.sets == 5 && fake.snapshots == 3);
+  // Typing: one write per key, one undo step for the word.
+  auto* text = field<QPlainTextEdit>(panel, "text");
+  CHECK(text);
+  if (text) {
+    text->setFocus();
+    text->selectAll();
+    QTest::keyClicks(text, "Hi!");
+    CHECK(fake.sets == 8 && fake.snapshots == 4 && fake.last.text == "Hi!");
+  }
+  // Line start and end are separate steps; the colour swatches write once per click.
+  auto* start = field<QComboBox>(panel, "startEnd");
+  auto* end = field<QComboBox>(panel, "endEnd");
+  CHECK(start && end);
+  if (start && end) {
+    start->setCurrentIndex(start->findData(int(LineEnd::Circle)));
+    end->setCurrentIndex(end->findData(int(LineEnd::ClosedArrow)));
+    CHECK(fake.sets == 10 && fake.snapshots == 6 && fake.last.startEnd == LineEnd::Circle &&
+          fake.last.endEnd == LineEnd::ClosedArrow);
+  }
+  QWidget* color = field<QWidget>(panel, "color");
+  QTest::mouseClick(color, Qt::LeftButton, {}, QPoint(4 * 20 + 10, 10));  // the blue swatch
+  CHECK(fake.sets == 11 && fake.last.color.b == 255 && fake.last.color.r == 0);
+  auto* rotation = field<QSpinBox>(panel, "rotation");
+  if (rotation) rotation->setValue(-30);
+  CHECK(fake.sets == 12 && fake.last.rotation == -30.f);
+  CHECK(applied.count() == fake.sets);
+  // Another annotation starts a new step even for the same field within the burst time.
+  fake.props[std::make_pair(2, 6)] = shapeProps(kFieldRotation);
+  panel.showAnnotation(2, 6);
+  const int snaps = fake.snapshots;
+  rotation->setValue(10);
+  CHECK(fake.snapshots == snaps + 1 && fake.last.rotation == 10.f);
+  // Not editable: rows hidden, edits go nowhere.
+  panel.showAnnotation(2, 99);
+  CHECK(panel.mode() == PropertyPanel::Mode::NotEditable && !panel.fieldShown(kFieldWidth));
+  const int sets = fake.sets;
+  width->setValue(9);
+  CHECK(fake.sets == sets);
+}
+
+// With a creation tool and nothing selected the panel edits the tool's saved defaults.
+TEST(gui_panel_tool_defaults_persist) {
+  clearToolDefaults();
+  PropertyPanel panel;
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  using T = PageView::Tool;
+  CHECK(PropertyPanel::toolDefaults(T::Arrow).endEnd != LineEnd::None);
+  CHECK(PropertyPanel::toolDefaults(T::Stamp).text == PropertyPanel::tr("APPROVED").toStdString());
+  panel.showToolDefaults(T::Rect);
+  CHECK(panel.mode() == PropertyPanel::Mode::Defaults && panel.fieldShown(kFieldFill) &&
+        !panel.fieldShown(kFieldText));
+  field<QDoubleSpinBox>(panel, "width")->setValue(6.5);
+  auto* style = field<QComboBox>(panel, "lineStyle");
+  style->setCurrentIndex(style->findData(int(LineStyle::Dashed)));
+  CHECK(fake.sets == 0 && fake.snapshots == 0 && fake.defaults == 2);  // no document change
+  AnnotProps d = PropertyPanel::toolDefaults(T::Rect);
+  CHECK(d.width == 6.5f && d.lineStyle == LineStyle::Dashed);
+  CHECK(PropertyPanel::toolDefaults(T::Ellipse).width == 2.f);  // per tool
+  // A stamp text equal to the built-in default is not stored, so it follows the language.
+  panel.showToolDefaults(T::Stamp);
+  field<QDoubleSpinBox>(panel, "fontSize")->setValue(30);
+  CHECK(!QSettings().contains("annotDefaults/Stamp/text") &&
+        PropertyPanel::toolDefaults(T::Stamp).fontSize == 30.f);
+  // mergeStyle copies only what both sides take.
+  AnnotProps to = shapeProps(kFieldColor | kFieldWidth), from;
+  from.color = {1, 2, 3, 255};
+  from.width = 9;
+  from.lineStyle = LineStyle::Dotted;
+  CHECK(PropertyPanel::mergeStyle(&to, from, ~0u));
+  CHECK(to.color.b == 3 && to.width == 9.f && to.lineStyle == LineStyle::Solid);
+  CHECK(!PropertyPanel::mergeStyle(&to, from, ~0u));  // nothing left to change
+  clearToolDefaults();
+}
+
+// Start-up stays lean: no panel until there is something to edit; the View menu toggles it.
+TEST(gui_panel_lazy_and_toggle) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  w.resize(1000, 900);
+  w.show();
+  QTest::qWait(30);
+  CHECK(!w.findChild<PropertyPanel*>() && !w.findChild<QDockWidget*>("properties"));
+  QAction* toggle = findAction(w, "P&roperties");
+  CHECK(toggle && !toggle->isChecked());
+  w.openFile(writeDoc(dir, "panel_lazy", 1));
+  QTest::qWait(30);
+  CHECK(!w.findChild<PropertyPanel*>());  // a document alone does not build it
+  findAction(w, "Rectangle")->trigger();
+  auto* panel = w.findChild<PropertyPanel*>();
+  auto* dock = w.findChild<QDockWidget*>("properties");
+  CHECK(panel && dock && dock->isVisible() && toggle->isChecked());
+  if (!panel) return;
+  CHECK(panel->mode() == PropertyPanel::Mode::Defaults && panel->targetTool() == PageView::Tool::Rect);
+  // The panel's width is the view's line width for the next rectangle.
+  field<QDoubleSpinBox>(*panel, "width")->setValue(5);
+  PageView* v = w.currentTab()->view;
+  CHECK(v->newProps(PageView::Tool::Rect).width == 5.f);
+  findAction(w, "Select / Fill Forms")->trigger();
+  CHECK(panel->mode() == PropertyPanel::Mode::None && dock->isVisible());
+  // Hidden by the user: it stays hidden when a tool is chosen.
+  toggle->trigger();
+  CHECK(!dock->isVisible() && !toggle->isChecked());
+  findAction(w, "Ellipse")->trigger();
+  CHECK(!dock->isVisible());
+  toggle->trigger();
+  CHECK(dock->isVisible() && panel->targetTool() == PageView::Tool::Ellipse);
+  clearToolDefaults();
+}
+
+// Select tool: a click selects an annotation (also over text); Esc and Delete; trimming and
+// tab switches keep the selection.
+TEST(gui_panel_click_selects_annotation) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "panel_select", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  CHECK(v->addStamp(0, {400, 300}, "APPROVED"));
+  const auto hello = d->search("Hello");
+  CHECK(!hello.empty() && d->addMarkup(0, AnnotType::Highlight, hello[0].rects, {255, 204, 0, 255}));
+  const auto list = d->annotations(0);
+  CHECK(list.size() == 2);
+  if (list.size() != 2) return;
+  QSignalSpy sel(v, &PageView::annotationSelected);
+  QWidget* vp = v->viewport();
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, list[0].rect));
+  CHECK(v->selectedAnnotPage() == 0 && v->selectedAnnotIndex() == list[0].index && sel.count() == 1);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->targetIndex() == list[0].index && w.findChild<QDockWidget*>("properties")->isVisible());
+  // Over text: a click selects the highlight, a drag still selects the text.
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, hello[0].rects[0]));
+  CHECK(v->selectedAnnotIndex() == list[1].index && !v->hasSelection());
+  QTest::keyClick(v, Qt::Key_Escape);
+  CHECK(!v->hasSelectedAnnotation() && panel && panel->mode() == PropertyPanel::Mode::None);
+  const RectF world = d->search("World")[0].rects[0];
+  dragSelect(v, 0, hello[0].rects[0], world);
+  CHECK(v->hasSelection() && !v->hasSelectedAnnotation());
+  // Kept as page + index: dropping parsed pages does not lose it.
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, list[0].rect));
+  CHECK(v->selectedAnnotIndex() == list[0].index);
+  d->releasePagesExcept({});
+  v->viewport()->repaint();
+  CHECK(v->selectedAnnotIndex() == list[0].index && v->selectedAnnotRect().width() > 10);
+  // Another tab and back: each view keeps its selection, and the panel follows.
+  w.openFile(writeDoc(dir, "panel_select2", 1));
+  CHECK(w.tabCount() == 2 && panel->mode() != PropertyPanel::Mode::Annotation);
+  w.setCurrentIndex(w.currentIndex() == 0 ? 1 : 0);
+  CHECK(w.currentTab()->view == v && v->selectedAnnotIndex() == list[0].index &&
+        panel->targetIndex() == list[0].index);
+  // A press on the selection without moving changes nothing; Delete removes it.
+  const int steps = int(w.currentTab()->history.undoSteps());
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, list[0].rect));
+  CHECK(int(w.currentTab()->history.undoSteps()) == steps);
+  QTest::keyClick(v, Qt::Key_Delete);
+  CHECK(d->annotations(0).size() == 1 && !v->hasSelectedAnnotation());
+  for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+}
+
+// Stamp, text box and note tools place at once (no dialog) and select the new object.
+TEST(gui_panel_place_without_dialogs) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "panel_place", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  using T = PageView::Tool;
+  const QPoint at = v->toViewport(0, PointF{300, 300}).toPoint();
+  for (T t : {T::Stamp, T::TextBox, T::Note}) {
+    const size_t before = d->annotations(0).size();
+    v->placeAt(t, 0, at, at);
+    const auto list = d->annotations(0);
+    CHECK(list.size() == before + 1 && !QApplication::activeModalWidget());
+    if (list.size() != before + 1) continue;
+    CHECK(v->selectedAnnotIndex() == list.back().index);
+    CHECK(list.back().type == (t == T::Note ? AnnotType::Text : AnnotType::Stamp));
+  }
+  // The stamp's text and colour come from the panel defaults.
+  const AnnotProps sd = PropertyPanel::toolDefaults(T::Stamp);
+  CHECK(sd.color.r == 255 && sd.color.g == 59);
+  w.currentTab()->dirty = false;
+}
+
+// Templates: save from the panel, apply to the target, delete (needs the core's templates).
+TEST(gui_panel_stamp_templates) {
+  QTemporaryDir tmp;
+  const std::string dir = tmp.path().toStdString();
+  AnnotProps probe;
+  probe.type = AnnotType::Stamp;
+  if (!saveStampTemplate(dir, "probe", probe) || !removeStampTemplate(dir, "probe")) {
+    std::cerr << "  (skipped: stamp templates need the 0.5 core)\n";
+    PropertyPanel panel;
+    panel.setTemplateDir(tmp.path());
+    FakeAnnots fake;
+    panel.setHooks(fake.hooks());
+    fake.props[std::make_pair(0, 0)] = shapeProps(kFieldStamp | kFieldColor);
+    panel.showAnnotation(0, 0);
+    auto* list = field<QComboBox>(panel, "templates");
+    CHECK(list && list->count() == 1 && !field<QToolButton>(panel, "deleteTemplate")->isEnabled());
+    return;
+  }
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  panel.setTemplateDir(tmp.path() + "/stamps");  // made on first save
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  a.text = "PAID";
+  a.color = {0, 122, 255, 255};
+  a.shape = StampShape::Circle;
+  a.ringText = "ACCOUNTS";
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  answerDialogs({"Blue paid"});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  auto* list = field<QComboBox>(panel, "templates");
+  CHECK(list->count() == 2 && list->findData("Blue paid") == 1);
+  CHECK(QFileInfo(tmp.path() + "/stamps").isDir());
+  // Another stamp takes the template's look but keeps its place.
+  AnnotProps b = a;
+  b.text = "DRAFT";
+  b.color = {255, 0, 0, 255};
+  b.shape = StampShape::Rect;
+  b.ringText.clear();
+  b.rect = {10, 60, 90, 20};
+  fake.props[std::make_pair(0, 1)] = b;
+  panel.showAnnotation(0, 1);
+  const int sets = fake.sets, snaps = fake.snapshots;
+  list->setCurrentIndex(1);
+  CHECK(fake.sets == sets + 1 && fake.snapshots == snaps + 1);
+  const AnnotProps got = fake.props[std::make_pair(0, 1)];
+  CHECK(got.text == "PAID" && got.color.b == 255 && got.shape == StampShape::Circle &&
+        got.ringText == "ACCOUNTS" && got.rect.left == 10.f);
+  // Delete asks first.
+  answerMessageBoxes(QMessageBox::Yes);
+  field<QToolButton>(panel, "deleteTemplate")->click();
+  CHECK(list->count() == 1 && stampTemplateNames(tmp.path().toStdString() + "/stamps").empty());
+}
+
+// End to end with the real core: edits reach the PDF, one undo step per burst, drag to move.
+// Skipped while Document::annotProps is the 0.5 stub.
+TEST(gui_panel_end_to_end_real_core) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "panel_e2e", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  findAction(w, "Stamp")->trigger();
+  const QPoint at = v->toViewport(0, PointF{300, 400}).toPoint();
+  QTest::mouseClick(v->viewport(), Qt::LeftButton, {}, at);
+  const int idx = v->selectedAnnotIndex();
+  AnnotProps p;
+  CHECK(idx >= 0);
+  if (idx < 0 || !d->annotProps(0, idx, &p)) {
+    std::cerr << "  (skipped: needs the 0.5 core's annotProps)\n";
+    w.currentTab()->dirty = false;
+    return;
+  }
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation && panel->targetIndex() == idx);
+  CHECK(p.text == PropertyPanel::toolDefaults(PageView::Tool::Stamp).text && p.shape == StampShape::RoundRect);
+  // Typing replaces the default text (the panel has the focus and the text selected).
+  const size_t steps = w.currentTab()->history.undoSteps();
+  auto* text = field<QPlainTextEdit>(*panel, "text");
+  QTest::keyClicks(text, "OK");
+  CHECK(d->annotProps(0, idx, &p) && p.text == "OK");
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  rotation->setValue(20);
+  rotation->setValue(25);
+  CHECK(d->annotProps(0, idx, &p) && std::abs(p.rotation - 25) < 0.5f);
+  CHECK(w.currentTab()->history.undoSteps() == steps + 2);  // text burst + rotation burst
+  findAction(w, "&Undo")->trigger();  // the rotation burst
+  CHECK(w.currentDoc()->annotProps(0, idx, &p) && std::abs(p.rotation) < 0.5f && p.text == "OK");
+  // Select tool: drag the stamp by its body.
+  findAction(w, "Select / Fill Forms")->trigger();
+  v = w.currentTab()->view;
+  d = w.currentDoc();
+  RectF r0;
+  for (const auto& a : d->annotations(0))
+    if (a.index == idx) r0 = a.rect.normalized();
+  QWidget* vp = v->viewport();
+  const QPoint c = centre(v, 0, r0);
+  QTest::mouseClick(vp, Qt::LeftButton, {}, c);
+  CHECK(v->selectedAnnotIndex() == idx);
+  QTest::mousePress(vp, Qt::LeftButton, {}, c);
+  for (int i = 1; i <= 5; ++i) {
+    const QPoint q = c + QPoint(10 * i, 0);
+    QMouseEvent mv(QEvent::MouseMove, q, vp->mapToGlobal(q), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(vp, &mv);
+  }
+  QTest::mouseRelease(vp, Qt::LeftButton, {}, c + QPoint(50, 0));
+  CHECK(d->annotProps(0, idx, &p) && p.rect.normalized().left > r0.left + 20 / v->zoom());
+  // A rectangle drawn after the panel set a dashed default comes out dashed.
+  findAction(w, "Rectangle")->trigger();
+  auto* style = field<QComboBox>(*panel, "lineStyle");
+  style->setCurrentIndex(style->findData(int(LineStyle::Dashed)));
+  const QPoint a1 = v->toViewport(0, PointF{100, 200}).toPoint(), a2 = v->toViewport(0, PointF{200, 120}).toPoint();
+  QTest::mousePress(vp, Qt::LeftButton, {}, a1);
+  QMouseEvent mv(QEvent::MouseMove, a2, vp->mapToGlobal(a2), Qt::NoButton, Qt::LeftButton, {});
+  QApplication::sendEvent(vp, &mv);
+  QTest::mouseRelease(vp, Qt::LeftButton, {}, a2);
+  const auto list = d->annotations(0);
+  CHECK(!list.empty() && list.back().type == AnnotType::Square &&
+        d->annotProps(0, list.back().index, &p) && p.lineStyle == LineStyle::Dashed);
+  w.currentTab()->dirty = false;
+  clearToolDefaults();
+}
+
+// ---------------------------------------------------------------- 0.5 review: interactions
+// Split view + panel: the panel follows the active pane; a pane that is left drops its
+// annotation selection, so it cannot later delete or edit by an index the other pane shifted.
+TEST(gui_review_split_selection_follows_active_pane) {
+  clearToolDefaults();
+  SplitWin s(writeDoc(QDir(tabsDir()), "rev_split_sel", 1));
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  Document* d = s.w.currentDoc();
+  pressIn(a);
+  for (float y : {650.f, 450.f, 250.f}) CHECK(a->addStamp(0, {300, y}, "OK"));
+  CHECK(d->annotations(0).size() == 3);
+  a->selectAnnotation(0, 1);
+  auto* panel = s.w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation && panel->targetIndex() == 1);
+  if (!panel) return;
+  pressIn(b);
+  CHECK(s.tab()->view == b && !a->hasSelectedAnnotation());
+  CHECK(panel->mode() != PropertyPanel::Mode::Annotation);
+  b->selectAnnotation(0, 0);
+  CHECK(panel->mode() == PropertyPanel::Mode::Annotation && panel->targetIndex() == 0);
+  QTest::keyClick(b, Qt::Key_Delete);
+  CHECK(d->annotations(0).size() == 2 && panel->mode() != PropertyPanel::Mode::Annotation);
+  pressIn(a);
+  QTest::keyClick(a, Qt::Key_Delete);  // nothing is selected there: nothing goes
+  CHECK(d->annotations(0).size() == 2);
+  s.tab()->dirty = false;
+}
+
+// An annotation removed behind the view's back (another pane, the sidebar): the selection is
+// dropped on the next repaint of its page and the panel stops writing to the old index.
+TEST(gui_review_selection_revalidated_after_index_shift) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "rev_shift", 1));
+  if (!v) return;
+  Document* d = w.currentDoc();
+  for (float y : {650.f, 450.f, 250.f}) CHECK(v->addStamp(0, {300, y}, "OK"));
+  v->selectAnnotation(0, 1);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->targetIndex() == 1);
+  if (!panel) return;
+  CHECK(d->removeAnnotation(0, 0));  // e.g. the comment list's Delete
+  v->invalidatePage(0);
+  CHECK(!v->hasSelectedAnnotation() && panel->mode() != PropertyPanel::Mode::Annotation);
+  w.currentTab()->dirty = false;
+}
+
+// Split view: a panel edit and a drag repaint both panes.
+TEST(gui_review_split_panel_edit_repaints_both) {
+  clearToolDefaults();
+  SplitWin s(writeDoc(QDir(tabsDir()), "rev_split_paint", 1));
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  pressIn(a);
+  CHECK(a->addStamp(0, {300, 600}, "OK"));
+  a->selectAnnotation(0, 0);
+  auto* panel = s.w.findChild<PropertyPanel*>();
+  if (!panel) return;
+  b->viewport()->repaint();
+  const QImage before = b->viewport()->grab().toImage();
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  CHECK(rotation && rotation->isVisible());
+  if (rotation) rotation->setValue(45);
+  b->viewport()->repaint();
+  const QImage after = b->viewport()->grab().toImage();
+  CHECK(before != after);
+  RectF r = a->selectedAnnotRect();
+  r.left += 40, r.right += 40;
+  CHECK(a->setSelectedAnnotationRect(r));
+  b->viewport()->repaint();
+  CHECK(b->viewport()->grab().toImage() != after);
+  s.tab()->dirty = false;
+}
+
+// Undo replaces the document: the selection and the panel's target go; the next panel edit
+// is an undo step of its own; an edit by other means inside a burst ends the burst.
+TEST(gui_review_undo_with_panel_open) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "rev_undo_panel", 1));
+  if (!v) return;
+  CHECK(v->addStamp(0, {300, 400}, "OK"));
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  if (!panel) return;
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  auto* width = field<QDoubleSpinBox>(*panel, "width");
+  if (!rotation || !width) return;
+  DocumentTab* t = w.currentTab();
+  const size_t s0 = t->history.undoSteps();
+  rotation->setValue(10);
+  CHECK(t->history.undoSteps() == s0 + 1);
+  findAction(w, "&Undo")->trigger();
+  CHECK(!v->hasSelectedAnnotation() && panel->mode() != PropertyPanel::Mode::Annotation);
+  rotation->setValue(20);  // goes nowhere now
+  AnnotProps p;
+  CHECK(w.currentDoc()->annotProps(0, 0, &p) && std::abs(p.rotation) < 0.5f);
+  v->selectAnnotation(0, 0);
+  const size_t s1 = t->history.undoSteps();
+  rotation->setValue(30);  // within the burst time of the edit before the undo
+  CHECK(t->history.undoSteps() == s1 + 1);
+  // A move between two width edits: three undo steps, not two.
+  const size_t s2 = t->history.undoSteps();
+  width->setValue(3);
+  RectF r = v->selectedAnnotRect();
+  r.left += 30, r.right += 30;
+  CHECK(v->setSelectedAnnotationRect(r));
+  width->setValue(4);
+  CHECK(t->history.undoSteps() == s2 + 3);
+  findAction(w, "&Undo")->trigger();  // only the second width edit
+  CHECK(w.currentDoc()->annotProps(0, 0, &p) && std::abs(p.width - 3) < 0.01f &&
+        std::abs(p.rect.normalized().left - r.left) < 1);
+  t->dirty = false;
+}
+
+// A streamed, untouched file: a panel edit stops reloads, and the first undo step is the
+// file itself.
+TEST(gui_review_panel_edit_stops_reload) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("rev_reload_panel.pdf");
+  {
+    auto d = makeTextDoc(2);
+    AnnotProps p = PropertyPanel::toolDefaults(PageView::Tool::Rect);
+    p.rect = {100, 500, 200, 400};
+    CHECK(d->addAnnot(0, p) >= 0);
+    CHECK(d->save(path.toStdString()));
+  }
+  QFile f(path);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray original = f.readAll();
+  f.close();
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  MainWindow w;
+  PageView* v = showDoc(w, path);
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  if (!v) return;
+  Document* d = w.currentDoc();
+  CHECK(d->isStreamed() && d->canReload());
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation);
+  if (!panel) return;
+  CHECK(d->canReload());  // showing is not an edit
+  CHECK(d->reload());     // indices stay: the panel still edits the same annotation
+  auto* width = field<QDoubleSpinBox>(*panel, "width");
+  width->setValue(5);
+  AnnotProps p;
+  CHECK(d->annotProps(0, 0, &p) && std::abs(p.width - 5) < 0.01f);
+  CHECK(!d->canReload() && !d->reload());
+  findAction(w, "&Undo")->trigger();
+  Document* back = w.currentDoc();
+  const std::vector<uint8_t> bytes = back ? back->sourceBytes() : std::vector<uint8_t>();
+  CHECK(QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())) == original);
+  w.currentTab()->dirty = false;
+}
+
+// Saving a template under a name that is listed differently ("a/b" is the file "a_b") asks
+// before it replaces that one; a name that cannot be a file name says so.
+TEST(gui_review_template_replace_asks_by_file_name) {
+  QTemporaryDir tmp;
+  PropertyPanel panel;
+  panel.setTemplateDir(tmp.path());
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  a.text = "PAID";
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  CHECK(saveStampTemplate(tmp.path().toStdString(), "a_b", a));
+  int asked = 0;
+  QTimer* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [&] {
+    if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+      ++asked;
+      m->button(QMessageBox::No) ? m->button(QMessageBox::No)->click() : m->reject();
+    }
+  });
+  t->start(20);
+  answerDialogs({"a/b"});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  CHECK(asked == 1);
+  answerDialogs({" .. "});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  CHECK(asked == 1 && !field<QLabel>(panel, "status")->text().isEmpty());
+  answerDialogs({"c/d"});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  auto* list = field<QComboBox>(panel, "templates");
+  CHECK(asked == 1 && list->currentText() == "c_d");
+  t->stop();
+  delete t;
+}
+
+// Marking up selected text: a drag from the left edge of the first CJK character includes it,
+// and the colour asked for is the one used (the tool's other defaults still apply).
+TEST(gui_review_markup_selection_colour_and_first_char) {
+  clearToolDefaults();
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  if (!QFileInfo::exists(QString::fromStdString(cjk))) return;
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  const char* zh = "\xE4\xB8\xAD\xE6\x96\x87\xE6\x96\x87\xE6\x9C\xAC";  // 中文文本
+  CHECK(d->addText(0, {100, 600}, zh, 20, {0, 0, 0, 255}, cjk));
+  Fixture f(Document::openMemory(d->saveToMemory()));
+  f.view.setZoom(2.0f);
+  QApplication::processEvents();
+  const auto hits = f.doc->search(zh);
+  CHECK(hits.size() == 1);
+  if (hits.size() != 1) return;
+  dragSelect(&f.view, 0, hits[0].rects.front(), hits[0].rects.back());
+  CHECK(f.view.selectedText() == QString::fromUtf8(zh));
+  CHECK(f.view.markupSelection(AnnotType::Underline, QColor(0, 122, 255)));
+  AnnotProps p;
+  CHECK(f.doc->annotProps(0, 0, &p) && p.color.b == 255 && p.color.r == 0 && p.type == AnnotType::Underline);
+  // No colour: the tool's default.
+  dragSelect(&f.view, 0, hits[0].rects.front(), hits[0].rects.back());
+  CHECK(f.view.markupSelection(AnnotType::Highlight, QColor()));
+  const Color def = PropertyPanel::toolDefaults(PageView::Tool::Highlight).color;
+  CHECK(f.doc->annotProps(0, 1, &p) && p.color.r == def.r && p.color.g == def.g && p.color.b == def.b);
+}
+
+// Fit width: when the view gets narrower (the Properties panel opens beside it, a split) the
+// zoom box shows the new zoom.
+TEST(gui_review_zoom_box_follows_fit) {
+  clearToolDefaults();
+  SplitWin s(writeDoc(QDir(tabsDir()), "rev_zoom_box", 2));
+  PageView* v = s.tab()->view;
+  v->setZoom(1, PageView::FitMode::Width);
+  QComboBox* box = nullptr;
+  for (QComboBox* c : s.w.findChildren<QComboBox*>())
+    if (c->isEditable() && c->currentText().endsWith('%')) box = c;
+  CHECK(box);
+  if (!box) return;
+  auto shown = [&] { return box->currentText() == QString("%1%").arg(qRound(v->zoom() * 100)); };
+  CHECK(shown());
+  const float z0 = v->zoom();
+  CHECK(v->addStamp(0, {300, 400}, "OK"));
+  v->selectAnnotation(0, 0);  // the panel opens: a narrower view
+  QTest::qWait(30);
+  CHECK(v->zoom() < z0 - 0.01f && shown());
+  CHECK(s.trigger("Split &Vertically"));
+  QTest::qWait(30);
+  v = s.tab()->view;
+  CHECK(shown());
+  s.tab()->dirty = false;
+}
+
+// An editing burst does not carry over to another tab whose selection has the same page and
+// index: the first edit there is an undo step of that tab.
+TEST(gui_review_panel_burst_per_tab) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* va = showDoc(w, writeDoc(dir, "rev_burst_a", 1));
+  if (!va) return;
+  CHECK(va->addStamp(0, {300, 400}, "A"));
+  DocumentTab* ta = w.currentTab();
+  w.openFile(writeDoc(dir, "rev_burst_b", 1));
+  DocumentTab* tb = w.currentTab();
+  PageView* vb = tb->view;
+  CHECK(tb != ta && vb->addStamp(0, {300, 400}, "B"));
+  vb->selectAnnotation(0, 0);  // kept while tab A is shown
+  w.setCurrentIndex(w.currentIndex() == 0 ? 1 : 0);
+  CHECK(w.currentTab() == ta);
+  va->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  if (!panel) return;
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  rotation->setValue(10);
+  w.setCurrentIndex(w.currentIndex() == 0 ? 1 : 0);
+  CHECK(w.currentTab() == tb && panel->mode() == PropertyPanel::Mode::Annotation);
+  const size_t steps = tb->history.undoSteps();
+  rotation->setValue(20);
+  CHECK(tb->history.undoSteps() == steps + 1);
+  ta->dirty = tb->dirty = false;
+}
+
+// Screenshots of the merged 0.5 window for the docs: EASYPDF_REVIEW_SHOTS=<folder>, and
+// EASYPDF_SHOT_QM=<easypdf_zh_CN.qm> for the Chinese UI. Does nothing without the folder.
+TEST(gui_review_screenshots) {
+  const QString out = qEnvironmentVariable("EASYPDF_REVIEW_SHOTS");
+  if (out.isEmpty()) return;
+  QTranslator tr;
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  theme::apply(*g_app, false);
+  clearToolDefaults();
+  QSettings().setValue("toolsPanel", true);
+  QDir dir(QDir::temp().filePath("easypdf_review_shots"));
+  dir.mkpath(".");
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  const Color ink{30, 30, 34, 255};
+  auto textPage = [&](Document* d, int i, const std::string& title) {
+    d->insertBlankPage(i, 612, 792);
+    d->addText(i, {72, 712}, title, 24, {0, 0, 0, 255}, cjk);
+    d->addText(i, {72, 684}, "EasyPdf Editor 0.5", 12, {110, 110, 115, 255});
+    const char* lines[] = {
+        "Split viewing shows two parts of one document at the same time.",
+        "\xE6\x8B\x86\xE5\x88\x86\xE8\xA7\x86\xE5\x9B\xBE\xE5\x8F\xAF\xE4\xBB\xA5\xE5\x90\x8C\xE6\x97\xB6\xE6\x9F\xA5\xE7\x9C\x8B\xE5\x90\x8C\xE4\xB8\x80\xE4\xBB\xBD\xE6\x96\x87\xE6\xA1\xA3\xE7\x9A\x84\xE4\xB8\x8D\xE5\x90\x8C\xE9\xA1\xB5\xE9\x9D\xA2\xE3\x80\x82",
+        "Each pane scrolls and zooms on its own; an edit in one appears in both.",
+        "\xE6\xA0\x87\xE5\xB0\xBA\xE5\x8D\x95\xE4\xBD\x8D\xE5\x8F\xAF\xE4\xBB\xA5\xE6\x98\xAF\xE7\x82\xB9\xE3\x80\x81\xE6\xAF\xAB\xE7\xB1\xB3\xE3\x80\x81\xE5\x8E\x98\xE7\xB1\xB3\xE6\x88\x96\xE8\x8B\xB1\xE5\xAF\xB8\xE3\x80\x82",
+        "The rulers measure from the top-left corner of the page under the mouse."};
+    for (int l = 0; l < 28; ++l) {
+      const int k = (l + i) % 5;
+      d->addText(i, {72, float(640 - l * 19)}, lines[k], 12, ink, k == 1 || k == 3 ? cjk : std::string());
+    }
+  };
+  auto save = [&](std::unique_ptr<Document> d, const char* name) {
+    const QString path = dir.filePath(QString::fromUtf8(name) + ".pdf");
+    d->save(path.toUtf8().toStdString(), false);
+    return path;
+  };
+  auto shot = [&](QWidget& w, const char* name) {
+    QTest::qWait(150);
+    CHECK(w.grab().save(QDir(out).filePath(QString::fromLatin1(name) + ".png")));
+  };
+  // (a) Start-up window, three tabs, the All Tools pane.
+  QStringList three;
+  for (const char* n : {"\xE5\xB9\xB4\xE5\xBA\xA6\xE6\x8A\xA5\xE5\x91\x8A 2026", "Contract-draft", "Invoice-1042"}) {
+    auto d = Document::createNew();
+    for (int i = 0; i < 3; ++i) textPage(d.get(), i, n);
+    three << save(std::move(d), n);
+  }
+  {
+    MainWindow w;
+    w.resize(1280, 840);
+    w.show();
+    for (const QString& p : three) w.openFile(p);
+    w.setCurrentIndex(0);
+    shot(w, "tabs-tools");
+    for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+  }
+  // (b) A round stamp with edge text, centre text and a tilt, selected, with the panel; an
+  // arrow and a dashed rectangle.
+  QString propsPath;
+  {
+    auto d = Document::createNew();
+    textPage(d.get(), 0, "\xE5\x90\x88\xE5\x90\x8C\xE5\xAE\xA1\xE6\x89\xB9\xE5\x8D\x95");
+    AnnotProps st = PropertyPanel::toolDefaults(PageView::Tool::Stamp);
+    st.shape = StampShape::Circle;
+    st.text = "\xE5\xB7\xB2\xE5\xAE\xA1\xE6\xA0\xB8";              // 已审核
+    st.ringText = "\xE6\x98\x93\xE7\xBC\x96\xE7\xA7\x91\xE6\x8A\x80\xE6\x9C\x89\xE9\x99\x90\xE5\x85\xAC\xE5\x8F\xB8 EASYPDF";  // 易编科技有限公司
+    st.subText = "2026-12-17";
+    st.rotation = 15;
+    st.fontFile = cjk;
+    st.color = {220, 38, 38, 255};
+    st.rect = {400, 360, 400, 360};
+    CHECK(d->addAnnot(0, st) == 0);
+    AnnotProps ar = PropertyPanel::toolDefaults(PageView::Tool::Arrow);
+    ar.strokes = {{{110, 250}, {300, 330}}};
+    ar.width = 3;
+    ar.endEnd = LineEnd::ClosedArrow;
+    ar.color = {0, 122, 255, 255};
+    CHECK(d->addAnnot(0, ar) == 1);
+    AnnotProps rc = PropertyPanel::toolDefaults(PageView::Tool::Rect);
+    rc.rect = {70, 610, 330, 540};
+    rc.lineStyle = LineStyle::Dashed;
+    rc.color = {52, 199, 89, 255};
+    rc.width = 2;
+    CHECK(d->addAnnot(0, rc) == 2);
+    propsPath = save(std::move(d), "properties");
+    QSettings().setValue("toolsPanel", false);  // room for the page beside the panel
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    w.openFile(propsPath);
+    PageView* v = w.currentTab()->view;
+    v->selectAnnotation(0, 0);  // the panel first: the view's final width
+    QTest::qWait(50);
+    v->setZoom(1.35f);
+    QApplication::processEvents();
+    v->goToPage(0, 560);
+    v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum());
+    v->selectAnnotation(0, 0);
+    auto* panel = w.findChild<PropertyPanel*>();
+    CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation);
+    shot(w, "properties");
+    w.currentTab()->dirty = false;
+    QSettings().setValue("toolsPanel", true);
+  }
+  // (c) Vertical split with rulers.
+  {
+    auto d = Document::createNew();
+    for (int i = 0; i < 6; ++i) textPage(d.get(), i, "\xE7\xAC\xAC " + std::to_string(i + 1) + " \xE7\xAB\xA0");
+    SplitWin s(save(std::move(d), "split"), {1280, 800});
+    s.trigger(QCoreApplication::translate("MainWindow", "&Rulers"));
+    s.trigger(QCoreApplication::translate("MainWindow", "Split &Vertically"));
+    QSplitter* sv = s.split();
+    CHECK(sv);
+    if (sv) {
+      pane(sv, 1)->goToPage(3);
+      PageView* a = pane(sv, 0);
+      const QPoint m = a->pageRectInViewport(a->currentPage()).topLeft() + QPoint(180, 150);
+      QMouseEvent mv(QEvent::MouseMove, m, a->viewport()->mapToGlobal(m), Qt::NoButton, Qt::NoButton, {});
+      QApplication::sendEvent(a->viewport(), &mv);
+      shot(s.w, "split");
+    }
+    s.trigger(QCoreApplication::translate("MainWindow", "&Rulers"));
+    QSettings().remove("rulers");
+  }
+  // (d) Highlight, underline and strikeout made by selecting text, Latin and CJK, close up.
+  {
+    auto d = Document::createNew();
+    d->insertBlankPage(0, 612, 792);
+    const char* zh = "\xE4\xB8\xAD\xE6\x96\x87\xE6\x96\x87\xE6\x9C\xAC\xE6\xA0\x87\xE8\xAE\xB0\xE6\xB5\x8B\xE8\xAF\x95";  // 中文文本标记测试
+    const float ys[] = {700, 660, 620};
+    for (int k = 0; k < 3; ++k) {
+      d->addText(0, {72, ys[k]}, "Quick brown fox jumps", 20, ink);
+      d->addText(0, {330, ys[k]}, zh, 20, ink, cjk);
+    }
+    MainWindow w;
+    w.resize(1100, 800);
+    w.show();
+    w.openFile(save(std::move(d), "markup"));
+    PageView* v = w.currentTab()->view;
+    v->setZoom(2.0f);
+    Document* doc = w.currentDoc();
+    const AnnotType types[] = {AnnotType::Highlight, AnnotType::Underline, AnnotType::StrikeOut};
+    const QColor colors[] = {QColor(255, 204, 0), QColor(0, 122, 255), QColor(255, 59, 48)};
+    v->goToPage(0, 700);
+    QApplication::processEvents();
+    for (int k = 0; k < 3; ++k)
+      for (const char* q : {"Quick brown fox jumps", zh}) {
+        std::vector<SearchHit> hits;
+        for (const SearchHit& h : doc->search(q))
+          if (!h.rects.empty() && std::abs(h.rects[0].bottom - ys[k]) < 8) hits.push_back(h);
+        CHECK(hits.size() == 1);
+        if (hits.size() != 1) continue;
+        dragSelect(v, 0, hits[0].rects.front(), hits[0].rects.back());
+        CHECK(v->selectedText() == QString::fromUtf8(q));  // the first character too
+        CHECK(v->hasSelection() && v->markupSelection(types[k], colors[k]));
+        AnnotProps m;
+        const auto list = doc->annotations(0);
+        CHECK(!list.empty() && doc->annotProps(0, list.back().index, &m) && m.color.r == colors[k].red() &&
+              m.color.b == colors[k].blue());  // the colour asked for, not the tool's default
+      }
+    v->viewport()->repaint();
+    const QRect page = v->pageRectInViewport(0);
+    const QRectF area = v->toViewport(0, RectF{60, 730, 520, 600});
+    CHECK(v->viewport()->grab(area.toRect().intersected(page)).save(QDir(out).filePath("markup.png")));
+    w.currentTab()->dirty = false;
+  }
+  QCoreApplication::removeTranslator(&tr);
+}
+
+// The panel's font list offers only fonts the core can embed (TrueType outlines).
+TEST(gui_review_font_list_truetype_only) {
+  QTemporaryDir tmp;
+  auto write = [&](const char* name, const QByteArray& head) {
+    QFile f(tmp.filePath(name));
+    if (!f.open(QIODevice::WriteOnly)) return QString();
+    f.write(head + QByteArray(64, '\0'));
+    return f.fileName();
+  };
+  const QByteArray ttc = QByteArray("ttcf\0\1\0\0\0\0\0\1\0\0\0\x10", 16);
+  CHECK(PropertyPanel::isTrueTypeFont(write("a.ttf", QByteArray("\0\1\0\0", 4))));
+  CHECK(PropertyPanel::isTrueTypeFont(write("b.ttf", "true")));
+  CHECK(!PropertyPanel::isTrueTypeFont(write("c.otf", "OTTO")));
+  CHECK(PropertyPanel::isTrueTypeFont(write("d.ttc", ttc + QByteArray("\0\1\0\0", 4))));
+  CHECK(!PropertyPanel::isTrueTypeFont(write("e.ttc", ttc + "OTTO")));
+  CHECK(!PropertyPanel::isTrueTypeFont(write("f.ttc", QByteArray("ttcf\0\1\0\0\0\0\0\1\x7f\0\0\0", 16))));
+  CHECK(!PropertyPanel::isTrueTypeFont(tmp.filePath("missing.ttf")));
+  PropertyPanel panel;
+  auto* fonts = field<QComboBox>(panel, "font");
+  for (int i = 0; fonts && i < fonts->count(); ++i) {
+    const QString f = fonts->itemData(i).toString();
+    if (!f.isEmpty() && f != "?") CHECK(PropertyPanel::isTrueTypeFont(f));
+  }
+  const QString noto = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+  if (QFileInfo::exists(noto)) CHECK(fonts && fonts->findData(noto) < 0 && !PropertyPanel::isTrueTypeFont(noto));
+}
+
+int main(int argc, char** argv) {
+  QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QApplication app(argc, argv);
+  QCoreApplication::setOrganizationName("EasyPdfTests");
+  g_app = &app;
+  initLibrary();
+  int rc = runAllTests();
+  shutdownLibrary();
+  return rc;
+}
