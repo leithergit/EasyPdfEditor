@@ -1,6 +1,8 @@
-// MainWindow: the Document menu (structure features, forms, redaction, comparing) and the
-// shared FormDialog every option dialog uses.
+// MainWindow: the Document menu (structure features, forms, redaction, comparing), the
+// document area's context menu and the shared FormDialog every option dialog uses.
 #include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
@@ -15,10 +17,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "dialogs.h"
@@ -514,4 +518,147 @@ QString pluginMissingText(const QString& what, const char* id) {
                                                 "the folder %4), then try again.")
       .arg(what, QString::fromStdString(p.archive), QDir::toNativeSeparators(QString::fromStdString(p.into)),
            QString::fromStdString(p.adds));
+}
+
+// ---------------------------------------------------------------- context menu
+namespace {
+// One slot type for every menu item: std::function keeps the menu code from instantiating a
+// connection template per lambda.
+QAction* item(QMenu* m, const QString& text, std::function<void()> fn) {
+  return m->addAction(text, m, std::move(fn));
+}
+}  // namespace
+
+QMenu* MainWindow::contextMenu(const QPoint& pos) {
+  auto* m = new QMenu(this);
+  PageView* v = view_;
+  Document* d = currentDoc();
+  const int page = d ? v->pageAt(pos) : -1;
+  if (page < 0) {  // gray area around the pages (or no document): view settings only
+    if (!d) {
+      m->addAction(ctx_.open);
+    } else {
+      m->addActions({ctx_.zoomIn, ctx_.zoomOut, ctx_.fitWidth, ctx_.fitPage, ctx_.actualSize});
+      m->addSeparator();
+      m->addAction(facingAct_);
+    }
+    m->addAction(nightAct_);
+    return m;
+  }
+  ctxPage_ = page;  // Rotate, Delete Pages, ... act on this page while the menu lives
+  connect(m, &QObject::destroyed, this, [this] { ctxPage_ = -1; });
+  const PointF pt = v->toPage(page, pos);
+  using T = PageView::Tool;
+
+  // Selected text on this page (a right click never changes the selection).
+  if (v->selectionPage() == page) {
+    m->addAction(ctx_.copy);
+    m->addSeparator();
+    item(m, tr("Highlight"), [v] { v->markupSelection(AnnotType::Highlight, QColor(kYellow)); });
+    item(m, tr("Underline"), [v] { v->markupSelection(AnnotType::Underline, QColor(kRed)); });
+    item(m, tr("Strikeout"), [v] { v->markupSelection(AnnotType::StrikeOut, QColor(kRed)); });
+    item(m, tr("Squiggly Underline"), [v] { v->markupSelection(AnnotType::Squiggly, QColor(kRed)); });
+    item(m, tr("Highlight with Note..."), [this, v] {
+      bool ok = false;
+      QString t = QInputDialog::getMultiLineText(this, tr("Add Note"), tr("Comment:"), {}, &ok);
+      if (ok && !t.isEmpty()) v->markupSelection(AnnotType::Highlight, QColor(kYellow), t);
+    });
+    item(m, tr("Mark for Redaction"), [v] { v->redactSelection(); });
+    m->addSeparator();
+    const QString sel = v->selectedText().simplified();
+    item(m, tr("Search for “%1”").arg(m->fontMetrics().elidedText(sel, Qt::ElideRight, 160)),
+         [this, sel] {
+           searchEdit_->setText(sel);
+           find(true);
+         });
+    item(m, tr("Add Bookmark"), [this, sel, page] { sidebar_->addBookmark(sel.left(120), page); });
+    return m;
+  }
+
+  // An annotation, or a link (annotationAt skips links).
+  if (const int ai = d->annotationAt(page, pt); ai >= 0) {
+    v->selectAnnotation(page, ai);  // shows which one the menu is about
+    QString text;
+    for (const AnnotInfo& a : d->annotations(page))
+      if (a.index == ai) text = QString::fromStdString(a.contents);
+    item(m, tr("Edit Comment..."), [v, page, ai] { v->editAnnotation(page, ai); });
+    if (!text.isEmpty())
+      item(m, tr("Copy Comment"), [text] { QApplication::clipboard()->setText(text); });
+    m->addSeparator();
+    item(m, tr("Delete Annotation"), [v] { v->deleteSelectedAnnotation(); });
+    return m;
+  }
+  std::string uri;
+  int dest = -1;
+  if (const int li = d->linkAt(page, pt, &uri, &dest); li >= 0) {
+    v->selectAnnotation(page, li);
+    const QUrl url(QString::fromStdString(uri));
+    // Only web and mail addresses open: a file or script address in a PDF is not run.
+    const bool web = QStringList{"http", "https", "mailto"}.contains(url.scheme().toLower());
+    item(m, tr("Open Link"), [v, url, web, dest] {
+      if (web) QDesktopServices::openUrl(url);
+      else if (dest >= 0) v->goToPage(dest);
+    })->setEnabled(web || (uri.empty() && dest >= 0));
+    if (!uri.empty())
+      item(m, tr("Copy Link Address"), [url] { QApplication::clipboard()->setText(url.toString()); });
+    m->addSeparator();
+    item(m, tr("Delete Link"), [v] { v->deleteSelectedAnnotation(); });
+    return m;
+  }
+
+  // An image (with the Edit Object tool: any page object).
+  int type = 0;
+  const int oi = d->pageObjectAt(page, pt, &type);
+  if (oi >= 0 && (type == PageObjectInfo::ImageObj || v->tool() == T::EditObject)) {
+    if (type == PageObjectInfo::ImageObj) {
+      item(m, tr("Copy Image"), [d, page, oi] {
+        QApplication::clipboard()->setImage(PageView::toQImage(d->objectImage(page, oi)));
+      });
+      item(m, tr("Save Image As..."), [this, d, page, oi] {
+        QString path = QFileDialog::getSaveFileName(this, tr("Save Image As"), QSettings().value("lastDir").toString(),
+                                                    tr("PNG images (*.png)"));
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".png", Qt::CaseInsensitive)) path += ".png";
+        if (!d->objectImage(page, oi).savePng(path.toStdString()))
+          QMessageBox::warning(this, tr("Save Image As"), tr("Cannot write %1").arg(QDir::toNativeSeparators(path)));
+      });
+    } else if (type == PageObjectInfo::Text) {
+      item(m, tr("Edit Text..."), [v, page, pt] {
+        if (v->selectObjectAt(page, pt)) v->editSelectedObjectText();
+      });
+    }
+    if (v->tool() != T::EditObject)
+      item(m, tr("Edit Object"), [this, v, page, pt] {  // switch to that tool, on this object
+        ctx_.editObject->trigger();
+        v->selectObjectAt(page, pt);
+      });
+    m->addSeparator();
+    item(m, tr("Delete"), [v, page, pt] {
+      if (v->selectObjectAt(page, pt)) v->deleteSelectedObject();
+    });
+    return m;
+  }
+
+  // The page itself.
+  item(m, tr("Add Note Here..."), [v, page, pos] { v->placeAt(T::Note, page, pos, pos); });
+  item(m, tr("Add Text Box Here..."), [v, page, pos] { v->placeAt(T::TextBox, page, pos, pos, QColor(kBlack)); });
+  item(m, tr("Add Stamp Here..."), [v, page, pos] { v->placeAt(T::Stamp, page, pos, pos, QColor(kRed)); });
+  item(m, tr("Add Bookmark..."), [this, page] {
+    bool ok = false;
+    QString t = QInputDialog::getText(this, tr("Add Bookmark"), tr("Title:"), QLineEdit::Normal,
+                                      tr("Page %1").arg(page + 1), &ok);
+    if (ok && !t.trimmed().isEmpty()) sidebar_->addBookmark(t.trimmed(), page);
+  });
+  m->addSeparator();
+  QMenu* pg = m->addMenu(tr("Page %1").arg(page + 1));
+  pg->addActions({ctx_.rotateLeft, ctx_.rotateRight});
+  pg->addSeparator();
+  pg->addActions({ctx_.insertBlank, ctx_.deletePages, ctx_.extract});
+  m->addSeparator();
+  m->addActions({ctx_.zoomIn, ctx_.zoomOut, ctx_.fitWidth, ctx_.fitPage});
+  m->addSeparator();
+  m->addActions({selectAct_, ctx_.hand});
+  m->addSeparator();
+  m->addAction(ctx_.properties);
+  return m;
 }

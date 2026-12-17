@@ -212,6 +212,33 @@ bool Document::addLink(int index, RectF r, const std::string& uri) {
   return ok;
 }
 
+int Document::linkAt(int index, PointF pt, std::string* uri, int* destPage) {
+  if (uri) uri->clear();
+  if (destPage) *destPage = -1;
+  FPDF_PAGE p = page(index);
+  FPDF_LINK l = p ? FPDFLink_GetLinkAtPoint(p, pt.x, pt.y) : nullptr;
+  if (!l) return -1;
+  int at = -1;
+  if (FPDF_ANNOTATION a = FPDFLink_GetAnnot(p, l)) {
+    at = FPDFPage_GetAnnotIndex(p, a);
+    FPDFPage_CloseAnnot(a);
+  }
+  FPDF_ACTION act = FPDFLink_GetAction(l);
+  const unsigned long type = act ? FPDFAction_GetType(act) : 0;
+  if (uri && type == PDFACTION_URI) {
+    unsigned long n = FPDFAction_GetURIPath(doc_, act, nullptr, 0);  // bytes incl. the NUL
+    if (n > 1) {
+      uri->resize(n);
+      FPDFAction_GetURIPath(doc_, act, &(*uri)[0], n);
+      uri->resize(n - 1);
+    }
+  }
+  FPDF_DEST d = FPDFLink_GetDest(doc_, l);
+  if (!d && type == PDFACTION_GOTO) d = FPDFAction_GetDest(doc_, act);
+  if (destPage && d) *destPage = FPDFDest_GetDestPageIndex(doc_, d);
+  return at;
+}
+
 bool Document::addLine(int index, PointF a, PointF b, Color c, float width, bool arrow,
                        const std::string& contents) {
   std::vector<std::vector<PointF>> strokes = {{a, b}};
@@ -456,7 +483,8 @@ std::vector<PageObjectInfo> Document::pageObjects(int index) {
   return out;
 }
 
-int Document::pageObjectAt(int index, PointF pt) {
+int Document::pageObjectAt(int index, PointF pt, int* type) {
+  if (type) *type = PageObjectInfo::Unknown;
   FPDF_PAGE p = page(index);
   if (!p) return -1;
   SizeF s = pageSize(index);
@@ -476,7 +504,40 @@ int Document::pageObjectAt(int index, PointF pt) {
       bestArea = area;
     }
   }
+  if (type && best >= 0) *type = FPDFPageObj_GetType(FPDFPage_GetObject(p, best));
   return best;
+}
+
+Image Document::objectImage(int index, int obj) {
+  Image img;
+  FPDF_PAGE p = page(index);
+  if (!p || obj < 0 || obj >= FPDFPage_CountObjects(p)) return img;
+  FPDF_PAGEOBJECT o = FPDFPage_GetObject(p, obj);
+  if (FPDFPageObj_GetType(o) != FPDF_PAGEOBJ_IMAGE) return img;
+  FPDF_BITMAP bmp = FPDFImageObj_GetRenderedBitmap(doc_, p, o);
+  if (!bmp) return img;
+  const int w = FPDFBitmap_GetWidth(bmp), h = FPDFBitmap_GetHeight(bmp);
+  const int stride = FPDFBitmap_GetStride(bmp), fmt = FPDFBitmap_GetFormat(bmp);
+  const int bpp = fmt == FPDFBitmap_Gray ? 1 : fmt == FPDFBitmap_BGR ? 3 : 4;
+  const auto* src = static_cast<const uint8_t*>(FPDFBitmap_GetBuffer(bmp));
+  if (src && w > 0 && h > 0 && fmt != FPDFBitmap_Unknown) {
+    img.width = w;
+    img.height = h;
+    img.stride = w * 4;
+    img.pixels.resize(size_t(img.stride) * h);
+    for (int y = 0; y < h; ++y) {  // to BGRA, one row at a time
+      const uint8_t* s = src + size_t(y) * stride;
+      uint8_t* d = img.pixels.data() + size_t(y) * img.stride;
+      for (int x = 0; x < w; ++x, s += bpp, d += 4) {
+        d[0] = s[0];
+        d[1] = bpp == 1 ? s[0] : s[1];
+        d[2] = bpp == 1 ? s[0] : s[2];
+        d[3] = fmt >= FPDFBitmap_BGRA ? s[3] : 255;  // BGRA or premultiplied BGRA
+      }
+    }
+  }
+  FPDFBitmap_Destroy(bmp);
+  return img;
 }
 
 bool Document::movePageObject(int index, int obj, float dx, float dy) {

@@ -663,6 +663,47 @@ TEST(header_footer_bates) {
   CHECK(!makeTextDoc(1)->addHeaderFooter(c, &err) && !err.empty());
 }
 
+// Context menu queries: the link under a point (web or internal) and an image object's pixels.
+TEST(link_at_and_object_image) {
+  auto d = makeTextDoc(1);
+  CHECK(d->addLink(0, {72, 720, 300, 695}, "https://example.com/hello"));
+  std::string uri;
+  int dest = 7;
+  int li = d->linkAt(0, {150, 710}, &uri, &dest);
+  CHECK(li >= 0 && uri == "https://example.com/hello" && dest == -1);
+  if (li >= 0) CHECK(d->annotations(0)[li].type == AnnotType::Link);
+  CHECK(d->linkAt(0, {400, 100}, &uri, &dest) == -1 && uri.empty() && dest == -1);
+  // An internal link (/Dest) to the second page.
+  const std::string pdf = buildPdf({"<< /Type /Catalog /Pages 2 0 R >>",
+                                    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+                                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
+                                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+                                    "<< /Type /Annot /Subtype /Link /Rect [100 100 200 120] /Dest [4 0 R /Fit] >>"});
+  auto g = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(g);
+  if (g) CHECK(g->linkAt(0, {150, 110}, &uri, &dest) == 0 && uri.empty() && dest == 1);
+  // Images: the object's own pixels; other objects give none.
+  Image img;
+  img.width = 4;
+  img.height = 2;
+  img.stride = 16;
+  img.pixels.assign(32, 0);
+  for (int i = 0; i < 8; ++i) img.pixels[i * 4] = 255, img.pixels[i * 4 + 3] = 255;  // blue
+  CHECK(d->addImage(0, {300, 300, 400, 250}, img));
+  int type = -1;
+  const int oi = d->pageObjectAt(0, {350, 275}, &type);
+  CHECK(oi >= 0 && type == PageObjectInfo::ImageObj);
+  Image got = d->objectImage(0, oi);
+  CHECK(!got.isNull() && got.stride == got.width * 4);
+  if (!got.isNull()) {
+    const uint8_t* px = got.pixels.data() + size_t(got.height / 2) * got.stride + (got.width / 2) * 4;
+    CHECK(px[0] > 200 && px[1] < 60 && px[2] < 60 && px[3] == 255);
+  }
+  CHECK(d->pageObjectAt(0, {80, 705}, &type) == 0 && type == PageObjectInfo::Text);
+  CHECK(d->objectImage(0, 0).isNull() && d->objectImage(0, 99).isNull());
+  CHECK(d->pageObjectAt(0, {500, 100}, &type) == -1 && type == PageObjectInfo::Unknown);
+}
+
 // --------------------------------------------------------------- page objects
 TEST(page_object_editing) {
   auto d = makeTextDoc(1);

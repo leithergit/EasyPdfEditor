@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QInputMethodEvent>
@@ -503,21 +504,24 @@ void PageView::updateTextSelection(const QPoint& pos) {
   viewport()->update();
 }
 
-void PageView::commitMarkup() {
-  if (!hasSelection()) {
-    emit statusMessage(tr("Drag across text to mark it up"));
-    return;
-  }
-  AnnotType t = tool_ == Tool::Highlight   ? AnnotType::Highlight
-                : tool_ == Tool::Underline ? AnnotType::Underline
-                : tool_ == Tool::Squiggly  ? AnnotType::Squiggly
-                                           : AnnotType::StrikeOut;
+bool PageView::markupSelection(AnnotType t, const QColor& c, const QString& comment) {
+  if (!hasSelection()) return false;
   auto rects = doc_->textRects(selPage_, selStart_, selCount_);
   int page = selPage_;
   beginEdit();
-  doc_->addMarkup(page, t, rects, color());
+  bool ok = doc_->addMarkup(page, t, rects,
+                            {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), 255},
+                            comment.toStdString());
   clearSelection();
   endEdit(page);
+  return ok;
+}
+
+void PageView::redactSelection() {
+  if (!hasSelection()) return;
+  for (const RectF& r : doc_->textRects(selPage_, selStart_, selCount_)) addRedactMark(selPage_, r);
+  emit statusMessage(tr("%n area(s) marked - choose Document > Apply Redactions to remove "
+                        "the content", nullptr, redactionCount()));
 }
 
 void PageView::setSearchHits(const std::vector<SearchHit>& hits, int current) {
@@ -558,6 +562,25 @@ void PageView::clearSearch() {
   hits_.clear();
   currentHit_ = -1;
   viewport()->update();
+}
+
+void PageView::selectAnnotation(int page, int index) {
+  selAnnotPage_ = index >= 0 ? page : -1;
+  selAnnotIndex_ = index;
+  viewport()->update();
+}
+
+void PageView::editAnnotation(int page, int ai) {
+  QString cur;
+  for (const auto& a : doc_->annotations(page))
+    if (a.index == ai) cur = QString::fromStdString(a.contents);
+  bool ok = false;
+  QString text =
+      QInputDialog::getMultiLineText(this, tr("Edit Comment"), tr("Comment:"), cur, &ok);
+  if (!ok) return;
+  beginEdit();
+  doc_->setAnnotationContents(page, ai, text.toStdString());
+  endEdit(page);
 }
 
 void PageView::deleteSelectedAnnotation() {
@@ -731,12 +754,72 @@ bool PageView::setSelectedObjectText(const QString& text) {
   return ok;
 }
 
+void PageView::placeAt(Tool t, int page, const QPoint& a, const QPoint& b, const QColor& c) {
+  if (!doc_ || page < 0) return;
+  struct Keep {  // `c` is for this item only: the window's colour comes back afterwards
+    QColor& ref;
+    QColor old;
+    ~Keep() { ref = old; }
+  } keep{annotColor_, annotColor_};
+  if (c.isValid()) annotColor_ = c;
+  bool ok = false;
+  switch (t) {
+    case Tool::TextBox: {
+      RectF r = dragRect(page, a, a == b ? a + QPoint(int(200 * zoom_), int(60 * zoom_)) : b);
+      QString text = QInputDialog::getMultiLineText(this, tr("Text Box"), tr("Text:"), {}, &ok);
+      if (ok) addTextBox(page, r, text);
+      return;
+    }
+    case Tool::Stamp: {
+      const QStringList words = {tr("APPROVED"), tr("DRAFT"), tr("CONFIDENTIAL"), tr("FINAL"),
+                                 tr("REVIEWED")};
+      QString text = QInputDialog::getItem(this, tr("Stamp"), tr("Stamp text:"), words, 0, true,
+                                           &ok);
+      if (ok) addStamp(page, toPage(page, b), text.trimmed());
+      return;
+    }
+    case Tool::Note: {
+      QString text = QInputDialog::getMultiLineText(this, tr("Add Note"), tr("Comment:"), {}, &ok);
+      if (!ok || text.isEmpty()) return;
+      beginEdit();
+      doc_->addNote(page, toPage(page, a), text.toStdString(),
+                    c.isValid() ? color() : Color{255, 220, 0, 255},
+                    qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME")).toStdString());
+      endEdit(page);
+      return;
+    }
+    case Tool::Text: {
+      QString text = QInputDialog::getText(this, tr("Add Text"), tr("Text:"), QLineEdit::Normal,
+                                           {}, &ok);
+      if (!ok || text.isEmpty()) return;
+      static int size = 14;
+      size = QInputDialog::getInt(this, tr("Add Text"), tr("Font size (pt):"), size, 4, 400, 1, &ok);
+      if (!ok) return;
+      std::string font;
+      if (!fontFor(text, tr("Add Text"), &font)) return;
+      // The click marks the top-left of the text; convert to a baseline.
+      PointF base = toPage(page, QPointF(a) + QPointF(0, size * 0.8 * zoom_));
+      std::string err;
+      beginEdit();
+      bool done = doc_->addText(page, base, text.toStdString(), float(size), color(), font,
+                                90.f * doc_->pageRotation(page), &err);
+      endEdit(page);
+      if (!done) QMessageBox::warning(this, tr("Add Text"), QString::fromStdString(err));
+      return;
+    }
+    default:
+      return;
+  }
+}
+
 void PageView::mousePressEvent(QMouseEvent* e) {
   if (!doc_) return;
   setFocus();
+  // Only the left button draws or selects: a right click opens the context menu and keeps the
+  // selection and any drag in progress as they are.
+  if (e->button() != Qt::LeftButton) return;
   pressPos_ = lastPos_ = e->position().toPoint();
   pressPage_ = pageAt(pressPos_);
-  if (e->button() != Qt::LeftButton) return;
   dragging_ = true;
 
   if (tool_ == Tool::Hand || e->modifiers() & Qt::AltModifier) {
@@ -876,7 +959,7 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void PageView::mouseReleaseEvent(QMouseEvent* e) {
-  if (!doc_ || !dragging_) return;
+  if (!doc_ || !dragging_ || e->button() != Qt::LeftButton) return;
   dragging_ = false;
   QPoint pos = e->position().toPoint();
   if (tool_ == Tool::Hand) {
@@ -906,7 +989,12 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
     case Tool::Underline:
     case Tool::StrikeOut:
     case Tool::Squiggly:
-      commitMarkup();
+      if (!markupSelection(tool_ == Tool::Highlight   ? AnnotType::Highlight
+                           : tool_ == Tool::Underline ? AnnotType::Underline
+                           : tool_ == Tool::Squiggly  ? AnnotType::Squiggly
+                                                      : AnnotType::StrikeOut,
+                           annotColor_))
+        emit statusMessage(tr("Drag across text to mark it up"));
       return;
     case Tool::Ink:
       if (inkPoints_.size() > 1) {
@@ -963,15 +1051,6 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       if (!click || tool_ == Tool::FormField) emit rectDrawn(tool_, page, r);
       return;
     }
-    case Tool::TextBox: {
-      viewport()->update();
-      RectF r = dragRect(page, pressPos_,
-                         click ? pressPos_ + QPoint(int(200 * zoom_), int(60 * zoom_)) : pos);
-      bool ok = false;
-      QString text = QInputDialog::getMultiLineText(this, tr("Text Box"), tr("Text:"), {}, &ok);
-      if (ok) addTextBox(page, r, text);
-      return;
-    }
     case Tool::Link: {
       viewport()->update();
       if (click) {
@@ -984,15 +1063,6 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       if (ok) addLink(page, dragRect(page, pressPos_, pos), url);
       return;
     }
-    case Tool::Stamp: {
-      const QStringList words = {tr("APPROVED"), tr("DRAFT"), tr("CONFIDENTIAL"), tr("FINAL"),
-                                 tr("REVIEWED")};
-      bool ok = false;
-      QString text = QInputDialog::getItem(this, tr("Stamp"), tr("Stamp text:"), words, 0, true,
-                                           &ok);
-      if (ok) addStamp(page, toPage(page, pos), text.trimmed());
-      return;
-    }
     case Tool::EditObject:
       if (!click && selObjPage_ == page) {
         PointF a = toPage(page, pressPos_), b = toPage(page, pos);
@@ -1000,36 +1070,13 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       }
       viewport()->update();
       return;
-    case Tool::Note: {
-      bool ok = false;
-      QString text = QInputDialog::getMultiLineText(this, tr("Add Note"), tr("Comment:"), {}, &ok);
-      if (!ok || text.isEmpty()) return;
-      beginEdit();
-      doc_->addNote(page, toPage(page, pressPos_), text.toStdString(), {255, 220, 0, 255},
-                    qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME")).toStdString());
-      endEdit(page);
+    case Tool::TextBox:
+    case Tool::Stamp:
+    case Tool::Note:
+    case Tool::Text:
+      viewport()->update();
+      placeAt(tool_, page, pressPos_, click ? pressPos_ : pos);
       return;
-    }
-    case Tool::Text: {
-      bool ok = false;
-      QString text = QInputDialog::getText(this, tr("Add Text"), tr("Text:"), QLineEdit::Normal,
-                                           {}, &ok);
-      if (!ok || text.isEmpty()) return;
-      static int size = 14;
-      size = QInputDialog::getInt(this, tr("Add Text"), tr("Font size (pt):"), size, 4, 400, 1, &ok);
-      if (!ok) return;
-      std::string font;
-      if (!fontFor(text, tr("Add Text"), &font)) return;
-      // The click marks the top-left of the text; convert to a baseline.
-      PointF base = toPage(page, QPointF(pressPos_) + QPointF(0, size * 0.8 * zoom_));
-      std::string err;
-      beginEdit();
-      bool done = doc_->addText(page, base, text.toStdString(), float(size), color(), font,
-                                90.f * doc_->pageRotation(page), &err);
-      endEdit(page);
-      if (!done) QMessageBox::warning(this, tr("Add Text"), QString::fromStdString(err));
-      return;
-    }
     case Tool::Image: {
       QString path = pendingImage_;
       if (path.isEmpty())
@@ -1075,17 +1122,21 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
   }
 }
 
+void PageView::editSelectedObjectText() {
+  if (!doc_ || selObjPage_ < 0 || !selObjIsText_) return;
+  QString cur;
+  for (const auto& o : doc_->pageObjects(selObjPage_))
+    if (o.index == selObjIndex_) cur = QString::fromStdString(o.text);
+  bool ok = false;
+  QString text = QInputDialog::getText(this, tr("Edit Text"), tr("Text:"), QLineEdit::Normal,
+                                       cur, &ok);
+  if (ok && text != cur) setSelectedObjectText(text);
+}
+
 void PageView::mouseDoubleClickEvent(QMouseEvent* e) {
-  if (doc_ && tool_ == Tool::EditObject && selObjPage_ >= 0 && selObjIsText_) {
-    QString cur;
-    for (const auto& o : doc_->pageObjects(selObjPage_))
-      if (o.index == selObjIndex_) cur = QString::fromStdString(o.text);
-    bool ok = false;
-    QString text = QInputDialog::getText(this, tr("Edit Text"), tr("Text:"), QLineEdit::Normal,
-                                         cur, &ok);
-    if (ok && text != cur) setSelectedObjectText(text);
-    return;
-  }
+  if (e->button() != Qt::LeftButton) return;
+  if (doc_ && tool_ == Tool::EditObject && selObjPage_ >= 0 && selObjIsText_)
+    return editSelectedObjectText();
   if (!doc_ || tool_ != Tool::Select) return;
   QPoint pos = e->position().toPoint();
   int page = pageAt(pos);
@@ -1093,17 +1144,23 @@ void PageView::mouseDoubleClickEvent(QMouseEvent* e) {
   PointF pt = toPage(page, pos);
   if (doc_->formHasFieldAt(page, pt)) return;
   int ai = doc_->annotationAt(page, pt);
-  if (ai < 0) return;
-  QString cur;
-  for (const auto& a : doc_->annotations(page))
-    if (a.index == ai) cur = QString::fromStdString(a.contents);
-  bool ok = false;
-  QString text =
-      QInputDialog::getMultiLineText(this, tr("Edit Comment"), tr("Comment:"), cur, &ok);
-  if (!ok) return;
-  beginEdit();
-  doc_->setAnnotationContents(page, ai, text.toStdString());
-  endEdit(page);
+  if (ai >= 0) editAnnotation(page, ai);
+}
+
+void PageView::contextMenuEvent(QContextMenuEvent* e) {
+  QPoint pos = e->pos();  // viewport coordinates (QAbstractScrollArea forwards them)
+  if (e->reason() != QContextMenuEvent::Mouse) {
+    // Keyboard: at the selected text when it is in view, otherwise the middle of the view.
+    pos = viewport()->rect().center();
+    if (hasSelection())
+      for (const RectF& r : doc_->textRects(selPage_, selStart_, selCount_)) {
+        const QPoint c = toViewport(selPage_, r).center().toPoint();
+        if (viewport()->rect().contains(c)) pos = c;
+        break;
+      }
+  }
+  e->accept();
+  emit contextMenuRequested(pos, viewport()->mapToGlobal(pos));
 }
 
 void PageView::wheelEvent(QWheelEvent* e) {
@@ -1119,6 +1176,10 @@ void PageView::wheelEvent(QWheelEvent* e) {
 }
 
 void PageView::keyPressEvent(QKeyEvent* e) {
+  if (e->key() == Qt::Key_F10 && e->modifiers() == Qt::ShiftModifier) {  // Qt maps only the Menu key
+    QContextMenuEvent ce(QContextMenuEvent::Keyboard, {}, mapToGlobal(QPoint()));
+    return contextMenuEvent(&ce);
+  }
   if (!doc_) return QAbstractScrollArea::keyPressEvent(e);
   if (formActive_) {
     int fwl = toFwlKey(e->key());

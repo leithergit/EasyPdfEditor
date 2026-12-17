@@ -237,6 +237,9 @@ class Document {
   bool setAnnotationContents(int page, int index, const std::string& text);
   // Web link (URI action) over a rectangle.
   bool addLink(int page, RectF r, const std::string& uri);
+  // Link under p: its index in annotations() (for removeAnnotation), or -1. `uri` gets a web
+  // address (empty for an internal link), `destPage` the target page of an internal link.
+  int linkAt(int page, PointF p, std::string* uri = nullptr, int* destPage = nullptr);
   // Line or arrow (stored as an ink annotation so every viewer draws it).
   bool addLine(int page, PointF from, PointF to, Color c, float width, bool arrow,
                const std::string& contents = {});
@@ -262,7 +265,10 @@ class Document {
   int pageObjectCount(int page);
   // Edit-object support.
   std::vector<PageObjectInfo> pageObjects(int page);
-  int pageObjectAt(int page, PointF p);  // topmost object under p, or -1
+  // Topmost object under p, or -1; `type` gets its PageObjectInfo::Type.
+  int pageObjectAt(int page, PointF p, int* type = nullptr);
+  // An image object's pixels as drawn (mask and matrix applied); null for other objects.
+  Image objectImage(int page, int index);
   bool movePageObject(int page, int index, float dx, float dy);
   bool removePageObject(int page, int index);
   // Replace the text of a text object. Keeps the original font when it can show every new

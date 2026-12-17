@@ -1,10 +1,15 @@
 // Drives the real PageView widget with synthetic mouse and keyboard input and
 // checks what lands in the PDF. Runs headless (QT_QPA_PLATFORM=offscreen).
 #include <QAction>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QLineEdit>
+#include <QMenu>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDir>
+#include <QFileDialog>
 #include <QFile>
 #include <QImage>
 #include <QInputDialog>
@@ -118,6 +123,23 @@ void answerMessageBoxes(QMessageBox::StandardButton button, int times = 1,
       t->deleteLater();
     }
     box->button(button)->click();
+  });
+  t->start(20);
+}
+
+// Answers the next file dialog with `path`.
+void answerFileDialog(const QString& path) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, path] {
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* d = qobject_cast<QFileDialog*>(w)) {
+        t->stop();
+        t->deleteLater();
+        d->setDirectory(QFileInfo(path).absolutePath());
+        if (auto* name = d->findChild<QLineEdit*>("fileNameEdit")) name->setText(QFileInfo(path).fileName());
+        static_cast<QDialog*>(d)->accept();  // protected in QFileDialog, public in QDialog
+        return;
+      }
   });
   t->start(20);
 }
@@ -1128,6 +1150,308 @@ TEST(gui_streamed_page_cache_bounded) {
   CHECK(doc->pageText(0).find("Hello World page 1") != std::string::npos);
   auto back = Document::open(path.toStdString());
   CHECK(back && back->pageCount() == 150 && back->annotations(page).size() == 1);
+}
+
+// ---------------------------------------------------------------- context menu
+namespace {
+// The menu entry with this text, also inside submenus; nullptr when missing.
+QAction* menuAction(QMenu* m, const QString& text) {
+  for (QAction* a : m->actions()) {
+    if (a->text() == text) return a;
+    if (a->menu())
+      if (QAction* s = menuAction(a->menu(), text)) return s;
+  }
+  return nullptr;
+}
+bool allEnabled(QMenu* m, const QStringList& texts) {
+  bool ok = true;
+  for (const QString& t : texts) {
+    QAction* a = menuAction(m, t);
+    if (!a || !a->isEnabled()) {
+      std::cerr << "  missing or disabled menu entry: " << t.toStdString() << "\n";
+      ok = false;
+    }
+  }
+  return ok;
+}
+int entries(QMenu* m) {  // top level, separators not counted
+  int n = 0;
+  for (QAction* a : m->actions()) n += !a->isSeparator();
+  return n;
+}
+// A window showing `path`; returns its view.
+PageView* showDoc(MainWindow& w, const QString& path) {
+  w.resize(1000, 900);
+  w.show();
+  w.openFile(path);
+  QTest::qWait(50);
+  return w.currentTab() ? w.currentTab()->view : nullptr;
+}
+QPoint centre(PageView* v, int page, const RectF& r) {
+  return v->toViewport(page, r).center().toPoint();
+}
+void dragSelect(PageView* v, int page, const RectF& a, const RectF& b) {
+  QWidget* vp = v->viewport();
+  QPoint pa = v->toViewport(page, PointF{a.left + 0.5f, (a.top + a.bottom) / 2}).toPoint();
+  QPoint pb = v->toViewport(page, PointF{b.right - 0.5f, (b.top + b.bottom) / 2}).toPoint();
+  QTest::mousePress(vp, Qt::LeftButton, {}, pa);
+  for (int i = 1; i <= 6; ++i) {
+    QPoint p = pa + (pb - pa) * i / 6;
+    QMouseEvent mv(QEvent::MouseMove, p, vp->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(vp, &mv);
+  }
+  QTest::mouseRelease(vp, Qt::LeftButton, {}, pb);
+}
+}  // namespace
+
+// Selected text: copy, the four markups, note, redaction mark, search and bookmark.
+TEST(gui_context_menu_selection) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "ctx_sel", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  const RectF hello = d->search("Hello")[0].rects[0], world = d->search("World")[0].rects[0];
+  auto select = [&] { dragSelect(v, 0, hello, world); };
+  select();
+  CHECK(v->hasSelection() && v->selectedText().contains("Hello World"));
+  std::unique_ptr<QMenu> m(w.contextMenu(centre(v, 0, hello)));
+  CHECK(allEnabled(m.get(), {"&Copy Text", "Highlight", "Underline", "Strikeout", "Squiggly Underline",
+                             "Highlight with Note...", "Mark for Redaction", "Add Bookmark"}));
+  CHECK(entries(m.get()) <= 12);
+  QAction* search = nullptr;
+  for (QAction* a : m->actions())
+    if (a->text().startsWith("Search for")) search = a;
+  CHECK(search && search->text().contains("Hello World"));
+  CHECK(v->hasSelection());  // building the menu keeps the selection
+  menuAction(m.get(), "Highlight")->trigger();
+  m.reset();
+  auto an = w.currentDoc()->annotations(0);
+  CHECK(an.size() == 1 && an[0].type == AnnotType::Highlight);
+  CHECK(!an.empty() && an[0].rect.left <= hello.left + 1 && an[0].rect.right >= world.right - 1);
+  CHECK(w.currentTab()->dirty && w.currentTab()->history.canUndo() && !v->hasSelection());
+  // Search for the selection: the find field gets it and the hits show.
+  select();
+  m.reset(w.contextMenu(centre(v, 0, hello)));
+  for (QAction* a : m->actions())
+    if (a->text().startsWith("Search for")) a->trigger();
+  m.reset();
+  CHECK(w.currentTab()->search.query.contains("Hello World") && w.currentTab()->search.hits.size() == 1);
+  QLineEdit* find = nullptr;
+  for (QLineEdit* e : w.findChildren<QLineEdit*>())
+    if (e->placeholderText() == "Find in document") find = e;
+  CHECK(find && find->text().contains("Hello World"));
+  // Mark for redaction: one mark per selected line, nothing removed yet.
+  select();
+  m.reset(w.contextMenu(centre(v, 0, hello)));
+  menuAction(m.get(), "Mark for Redaction")->trigger();
+  m.reset();
+  CHECK(v->redactionCount() >= 1 && QString::fromStdString(w.currentDoc()->pageText(0)).contains("Hello"));
+  v->clearRedactions();
+  // Add Bookmark: titled with the selected text, applied to the document (queued).
+  if (hasStructureSupport()) {
+    select();
+    m.reset(w.contextMenu(centre(v, 0, hello)));
+    menuAction(m.get(), "Add Bookmark")->trigger();
+    m.reset();
+    QTest::qWait(50);
+    auto ol = w.currentDoc()->outline();
+    CHECK(ol.size() == 1 && QString::fromStdString(ol[0].title).startsWith("Hello World") && ol[0].page == 0);
+  }
+  w.currentTab()->dirty = false;
+}
+
+// An annotation: edit, copy its comment, delete. A link: copy its address, delete.
+TEST(gui_context_menu_annotation_and_link) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "ctx_annot", 1));
+  CHECK(v);
+  if (!v) return;
+  CHECK(v->addStamp(0, {300, 400}, "APPROVED"));
+  CHECK(v->addLink(0, {100, 300, 250, 280}, "https://example.com/hello"));
+  w.currentDoc()->addNote(0, {450, 500}, "Hello World");
+  auto count = [&](AnnotType t) {
+    int n = 0;
+    for (const auto& a : w.currentDoc()->annotations(0)) n += a.type == t;
+    return n;
+  };
+  std::unique_ptr<QMenu> m(w.contextMenu(v->toViewport(0, PointF{300, 400}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Edit Comment...", "Delete Annotation"}));
+  CHECK(v->hasSelectedAnnotation());
+  menuAction(m.get(), "Delete Annotation")->trigger();
+  m.reset();
+  CHECK(count(AnnotType::Stamp) == 0 && count(AnnotType::Text) == 1 && w.currentTab()->dirty);
+  // The note's comment goes to the clipboard.
+  RectF note;
+  for (const auto& a : w.currentDoc()->annotations(0))
+    if (a.type == AnnotType::Text) note = a.rect;
+  m.reset(w.contextMenu(centre(v, 0, note)));
+  CHECK(allEnabled(m.get(), {"Edit Comment...", "Copy Comment", "Delete Annotation"}));
+  QApplication::clipboard()->clear();
+  menuAction(m.get(), "Copy Comment")->trigger();
+  CHECK(QApplication::clipboard()->text() == "Hello World");
+  // Edit Comment asks for the new text.
+  answerDialogs({"Hello again"});
+  menuAction(m.get(), "Edit Comment...")->trigger();
+  m.reset();
+  bool edited = false;
+  for (const auto& a : w.currentDoc()->annotations(0)) edited |= a.contents == "Hello again";
+  CHECK(edited);
+  // The link.
+  m.reset(w.contextMenu(v->toViewport(0, PointF{175, 290}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Open Link", "Copy Link Address", "Delete Link"}));
+  menuAction(m.get(), "Copy Link Address")->trigger();
+  CHECK(QApplication::clipboard()->text() == "https://example.com/hello");
+  menuAction(m.get(), "Delete Link")->trigger();
+  m.reset();
+  CHECK(count(AnnotType::Link) == 0 && count(AnnotType::Text) == 1);
+  CHECK(w.currentDoc()->linkAt(0, {175, 290}) == -1);
+  w.currentTab()->dirty = false;
+}
+
+// An image: copy, save as PNG, delete; Edit Object switches to that tool on the image.
+TEST(gui_context_menu_image) {
+  QDir dir(tabsDir());
+  QImage qi(40, 20, QImage::Format_RGB32);
+  qi.fill(Qt::blue);
+  const QString png = dir.filePath("ctx_blue.png");
+  CHECK(qi.save(png));
+  auto doc = makeTextDoc(1);
+  doc->addImage(0, {300, 300, 400, 250}, Image::fromFile(png.toStdString()));
+  const QString path = dir.filePath("ctx_image.pdf");
+  CHECK(doc->save(path.toStdString()));
+  MainWindow w;
+  PageView* v = showDoc(w, path);
+  CHECK(v);
+  if (!v) return;
+  const int objs = w.currentDoc()->pageObjectCount(0);
+  const QPoint at = v->toViewport(0, PointF{350, 275}).toPoint();
+  std::unique_ptr<QMenu> m(w.contextMenu(at));
+  CHECK(allEnabled(m.get(), {"Copy Image", "Save Image As...", "Edit Object", "Delete"}));
+  QApplication::clipboard()->clear();
+  menuAction(m.get(), "Copy Image")->trigger();
+  QImage got = QApplication::clipboard()->image();
+  CHECK(got.width() >= 40 && got.height() >= 20);
+  if (!got.isNull()) {
+    QRgb c = got.pixel(got.width() / 2, got.height() / 2);
+    CHECK(qBlue(c) > 200 && qRed(c) < 60 && qGreen(c) < 60);
+  }
+  const QString out = dir.filePath("ctx_saved.png");
+  QFile::remove(out);
+  answerFileDialog(out);
+  menuAction(m.get(), "Save Image As...")->trigger();
+  CHECK(QImage(out).width() >= 40);
+  menuAction(m.get(), "Delete")->trigger();
+  m.reset();
+  CHECK(w.currentDoc()->pageObjectCount(0) == objs - 1);
+  // Text under the pointer is no object with the Select tool: the page menu shows.
+  const RectF hello = w.currentDoc()->search("Hello")[0].rects[0];
+  m.reset(w.contextMenu(centre(v, 0, hello)));
+  CHECK(menuAction(m.get(), "Add Note Here...") && !menuAction(m.get(), "Delete"));
+  w.currentTab()->dirty = false;
+}
+
+// A page: add items at the point, bookmark, page actions on the clicked page, view and tools.
+TEST(gui_context_menu_page_and_gray_area) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "ctx_page", 2));
+  CHECK(v);
+  if (!v) return;
+  std::unique_ptr<QMenu> m(w.contextMenu(v->toViewport(0, PointF{450, 200}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Add Note Here...", "Add Text Box Here...", "Add Stamp Here...", "Add Bookmark...",
+                             "Rotate &Left", "Rotate &Right", "Insert &Blank Page", "&Delete Pages",
+                             "E&xtract Pages...", "Zoom &In", "Zoom &Out", "Fit &Width", "Fit &Page",
+                             "Select / Fill Forms", "Hand", "Propert&ies..."}));
+  CHECK(entries(m.get()) <= 12);
+  CHECK(!menuAction(m.get(), "Highlight") && !menuAction(m.get(), "Delete Annotation"));
+  answerDialogs({"Hello World"});
+  menuAction(m.get(), "Add Note Here...")->trigger();
+  m.reset();
+  auto an = w.currentDoc()->annotations(0);
+  CHECK(an.size() == 1 && an[0].type == AnnotType::Text && an[0].contents == "Hello World");
+  if (!an.empty()) {  // the note's icon starts at the clicked point
+    const RectF r = an[0].rect.normalized();
+    CHECK(std::abs(r.left - 450) < 4 && std::abs(r.top - 200) < 4);
+  }
+  // Page actions work on the page that was clicked, not the one in view.
+  CHECK(v->currentPage() == 0);
+  m.reset(w.contextMenu(v->toViewport(1, PointF{300, 100}).toPoint()));
+  QAction* rotate = menuAction(m.get(), "Rotate &Right");
+  CHECK(rotate && menuAction(m.get(), "Page 2"));
+  if (rotate) rotate->trigger();
+  CHECK(w.currentDoc()->pageRotation(1) == 1 && w.currentDoc()->pageRotation(0) == 0);
+  m.reset();
+  // Gray area: view items only.
+  m.reset(w.contextMenu(QPoint(3, 3)));
+  CHECK(allEnabled(m.get(), {"Zoom &In", "Zoom &Out", "Fit &Width", "Fit &Page", "&Actual Size", "&Two Pages",
+                             "&Night Mode"}));
+  CHECK(!menuAction(m.get(), "Add Note Here...") && !menuAction(m.get(), "Rotate &Right"));
+  const float z = v->zoom();
+  menuAction(m.get(), "Zoom &In")->trigger();
+  CHECK(v->zoom() > z);
+  m.reset();
+  w.currentTab()->dirty = false;
+  // The empty window: open a file, night mode.
+  MainWindow empty;
+  m.reset(empty.contextMenu(QPoint(10, 10)));
+  CHECK(allEnabled(m.get(), {"&Open...", "&Night Mode"}) && entries(m.get()) == 2);
+  m.reset();  // before its window, which would delete it too
+}
+
+// A right click never draws, selects or ends a drag; the keyboard opens the menu at the selection.
+TEST(gui_context_menu_right_click_and_keyboard) {
+  Fixture f(makeTextDoc(1));
+  QSignalSpy menus(&f.view, &PageView::contextMenuRequested);
+  f.view.setTool(PageView::Tool::Ink);
+  QPoint a = f.at(0, 100, 400), b = f.at(0, 300, 300);
+  QTest::mousePress(f.vp(), Qt::RightButton, {}, a);
+  QMouseEvent mv(QEvent::MouseMove, b, f.vp()->mapToGlobal(b), Qt::NoButton, Qt::RightButton, {});
+  QApplication::sendEvent(f.vp(), &mv);
+  QTest::mouseRelease(f.vp(), Qt::RightButton, {}, b);
+  CHECK(f.doc->annotations(0).empty());
+  // A right click during a pen stroke leaves the stroke alone.
+  QTest::mousePress(f.vp(), Qt::LeftButton, {}, a);
+  QMouseEvent m1(QEvent::MouseMove, (a + b) / 2, f.vp()->mapToGlobal((a + b) / 2), Qt::NoButton, Qt::LeftButton, {});
+  QApplication::sendEvent(f.vp(), &m1);
+  QTest::mousePress(f.vp(), Qt::RightButton, Qt::NoModifier, f.at(0, 500, 100));
+  QTest::mouseRelease(f.vp(), Qt::RightButton, Qt::NoModifier, f.at(0, 500, 100));
+  QMouseEvent m2(QEvent::MouseMove, b, f.vp()->mapToGlobal(b), Qt::NoButton, Qt::LeftButton, {});
+  QApplication::sendEvent(f.vp(), &m2);
+  QTest::mouseRelease(f.vp(), Qt::LeftButton, {}, b);
+  auto an = f.doc->annotations(0);
+  CHECK(an.size() == 1 && !an.empty() && an[0].type == AnnotType::Ink &&
+        std::abs(an[0].rect.normalized().left - 100) < 6);
+  CHECK(menus.isEmpty());
+  // The mouse's context menu event (sent by the platform on press or release) reaches the window.
+  QContextMenuEvent mouse(QContextMenuEvent::Mouse, b, f.vp()->mapToGlobal(b));
+  QApplication::sendEvent(f.vp(), &mouse);
+  CHECK(menus.count() == 1 && menus[0][0].toPoint() == b && f.doc->annotations(0).size() == 1);
+  // Select tool: a right click on the selection keeps it.
+  f.view.setTool(PageView::Tool::Select);
+  const RectF hello = f.doc->search("Hello")[0].rects[0], world = f.doc->search("World")[0].rects[0];
+  dragSelect(&f.view, 0, hello, world);
+  CHECK(f.view.hasSelection());
+  QTest::mouseClick(f.vp(), Qt::RightButton, {}, centre(&f.view, 0, hello));
+  CHECK(f.view.hasSelection() && f.view.selectedText().contains("Hello World"));
+  // Menu key / Shift+F10: at the selection.
+  menus.clear();
+  QContextMenuEvent key(QContextMenuEvent::Keyboard, QPoint(0, 0), f.view.mapToGlobal(QPoint(0, 0)));
+  QApplication::sendEvent(&f.view, &key);
+  CHECK(menus.count() == 1);
+  if (menus.count() == 1) {
+    const QPoint p = menus[0][0].toPoint();
+    CHECK(f.view.pageAt(p) == 0 && f.view.toViewport(0, hello.united(world)).adjusted(-1, -1, 1, 1).contains(p));
+  }
+  // Without a selection: the middle of the view.
+  f.view.clearSelection();
+  menus.clear();
+  QApplication::sendEvent(&f.view, &key);
+  CHECK(menus.count() == 1 && menus[0][0].toPoint() == f.vp()->rect().center());
+  QTest::keyClick(&f.view, Qt::Key_F10, Qt::ShiftModifier);
+  CHECK(menus.count() == 2);
 }
 
 int main(int argc, char** argv) {

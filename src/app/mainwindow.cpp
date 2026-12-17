@@ -255,7 +255,7 @@ void MainWindow::buildUi() {
     if (needsDoc) docActions_ << a;
     return a;
   };
-  act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
+  ctx_.open = act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
   act(file, tr("New from &Images..."), &MainWindow::createFromImages, {}, {}, false);
   act(file, tr("Con&vert Office File to PDF..."), &MainWindow::convertToPdf, {}, {}, false);
   act(file, tr("&Close"), [this] { closeTab(currentIndex()); }, QKeySequence::Close);
@@ -269,7 +269,7 @@ void MainWindow::buildUi() {
   file->addSeparator();
   act(file, tr("&Export Pages..."), &MainWindow::exportPages, {}, "export");
   act(file, tr("Export to O&ffice (Word, Excel, PowerPoint)..."), &MainWindow::exportOffice);
-  act(file, tr("Propert&ies..."), &MainWindow::properties, QKeySequence(tr("Ctrl+D")), "info");
+  ctx_.properties = act(file, tr("Propert&ies..."), &MainWindow::properties, QKeySequence(tr("Ctrl+D")), "info");
   act(file, tr("&Print..."), &MainWindow::print, QKeySequence::Print, "print");
   file->addSeparator();
   act(file, tr("&Quit"), [this] { close(); }, QKeySequence::Quit, {}, false);
@@ -279,7 +279,7 @@ void MainWindow::buildUi() {
   undoAct_ = act(edit, tr("&Undo"), &MainWindow::undo, QKeySequence::Undo, "undo");
   redoAct_ = act(edit, tr("&Redo"), &MainWindow::redo, QKeySequence::Redo, "redo");
   edit->addSeparator();
-  act(edit, tr("&Copy Text"), [this] {
+  ctx_.copy = act(edit, tr("&Copy Text"), [this] {
     if (view_->hasSelection()) QApplication::clipboard()->setText(view_->selectedText());
   }, QKeySequence::Copy);
   act(edit, tr("Delete Selected &Annotation"), [this] { view_->deleteSelectedAnnotation(); });
@@ -298,12 +298,12 @@ void MainWindow::buildUi() {
   side->setToolTip(tr("Show or hide the sidebar (F4)"));
   connect(side, &QAction::toggled, sidebar_, &QWidget::setVisible);
   view->addSeparator();
-  QAction* zin = act(view, tr("Zoom &In"), [this] { view_->zoomIn(); }, QKeySequence::ZoomIn, "zoom-in");
-  QAction* zout = act(view, tr("Zoom &Out"), [this] { view_->zoomOut(); }, QKeySequence::ZoomOut, "zoom-out");
-  act(view, tr("Fit &Width"), [this] { view_->setZoom(1, PageView::FitMode::Width); },
+  QAction* zin = ctx_.zoomIn = act(view, tr("Zoom &In"), [this] { view_->zoomIn(); }, QKeySequence::ZoomIn, "zoom-in");
+  QAction* zout = ctx_.zoomOut = act(view, tr("Zoom &Out"), [this] { view_->zoomOut(); }, QKeySequence::ZoomOut, "zoom-out");
+  ctx_.fitWidth = act(view, tr("Fit &Width"), [this] { view_->setZoom(1, PageView::FitMode::Width); },
       QKeySequence(tr("Ctrl+2")), "fit-width");
-  act(view, tr("Fit &Page"), [this] { view_->setZoom(1, PageView::FitMode::Page); }, QKeySequence(tr("Ctrl+1")));
-  act(view, tr("&Actual Size"), [this] { view_->setZoom(1.0f); }, QKeySequence(tr("Ctrl+0")));
+  ctx_.fitPage = act(view, tr("Fit &Page"), [this] { view_->setZoom(1, PageView::FitMode::Page); }, QKeySequence(tr("Ctrl+1")));
+  ctx_.actualSize = act(view, tr("&Actual Size"), [this] { view_->setZoom(1.0f); }, QKeySequence(tr("Ctrl+0")));
   view->addSeparator();
   facingAct_ = view->addAction(makeIcon("facing-pages"), tr("&Two Pages"));
   facingAct_->setCheckable(true);
@@ -337,26 +337,26 @@ void MainWindow::buildUi() {
 
   // ---- Pages
   QMenu* page = menuBar()->addMenu(tr("&Pages"));
-  QAction* rl = act(page, tr("Rotate &Left"), [this] { rotate(-1); }, QKeySequence(tr("Ctrl+Shift+-")), "rotate-left");
-  QAction* rr = act(page, tr("Rotate &Right"), [this] { rotate(1); }, QKeySequence(tr("Ctrl+Shift++")), "rotate-right");
+  QAction* rl = ctx_.rotateLeft = act(page, tr("Rotate &Left"), [this] { rotate(-1); }, QKeySequence(tr("Ctrl+Shift+-")), "rotate-left");
+  QAction* rr = ctx_.rotateRight = act(page, tr("Rotate &Right"), [this] { rotate(1); }, QKeySequence(tr("Ctrl+Shift++")), "rotate-right");
   page->addSeparator();
-  QAction* ins = act(page, tr("Insert &Blank Page"), &MainWindow::insertBlank, {}, "insert-page");
+  QAction* ins = ctx_.insertBlank = act(page, tr("Insert &Blank Page"), &MainWindow::insertBlank, {}, "insert-page");
   act(page, tr("Insert Pages from &File..."), &MainWindow::insertFromFile, QKeySequence(tr("Ctrl+Shift+I")), "merge");
-  QAction* del = act(page, tr("&Delete Pages"), &MainWindow::deletePages, QKeySequence(tr("Ctrl+Shift+D")), "delete-page");
+  QAction* del = ctx_.deletePages = act(page, tr("&Delete Pages"), &MainWindow::deletePages, QKeySequence(tr("Ctrl+Shift+D")), "delete-page");
   page->addSeparator();
   act(page, tr("Move Page &Up"), [this] { movePage(-1); });
   act(page, tr("Move Page Do&wn"), [this] { movePage(1); });
   act(page, tr("Re&verse Pages"), &MainWindow::reversePages);
-  QAction* ext = act(page, tr("E&xtract Pages..."), &MainWindow::exportPages, {}, "extract");
+  QAction* ext = ctx_.extract = act(page, tr("E&xtract Pages..."), &MainWindow::exportPages, {}, "extract");
   sidebar_->setPageActions({rl, rr, ins, del, ext});
 
   // ---- Tools (grouped the way they appear in the toolbar)
   QMenu* toolMenu = menuBar()->addMenu(tr("&Tools"));
   toolGroup_ = new QActionGroup(this);
   using T = PageView::Tool;
-  const QColor yellow(255, 204, 0), red(255, 59, 48), blue(0, 122, 255), black(0, 0, 0);
+  const QColor yellow(kYellow), red(kRed), blue(kBlue), black(kBlack);
   selectAct_ = toolAction(toolMenu, "select", tr("Select / Fill Forms"), T::Select, QKeySequence(tr("V")));
-  QAction* hand = toolAction(toolMenu, "hand", tr("Hand"), T::Hand, QKeySequence(tr("H")));
+  QAction* hand = ctx_.hand = toolAction(toolMenu, "hand", tr("Hand"), T::Hand, QKeySequence(tr("H")));
   toolMenu->addSeparator();
   QList<QAction*> markup = {
       toolAction(toolMenu, "highlight", tr("Highlight"), T::Highlight, QKeySequence(tr("Ctrl+Shift+H")), yellow),
@@ -396,7 +396,7 @@ void MainWindow::buildUi() {
   QList<QAction*> insert = {imageAct_, signAct,
                             toolAction(toolMenu, "link", tr("Link"), T::Link, {}, blue)};
   toolMenu->addSeparator();
-  QAction* editObj = toolAction(toolMenu, "edit-object", tr("Edit Object"), T::EditObject, QKeySequence(tr("O")));
+  QAction* editObj = ctx_.editObject = toolAction(toolMenu, "edit-object", tr("Edit Object"), T::EditObject, QKeySequence(tr("O")));
   toolAction(toolMenu, "eraser", tr("Eraser (delete annotation)"), T::Eraser, QKeySequence(tr("E")));
   QAction* redact = toolAction(toolMenu, "redact", tr("Mark for Redaction"), T::Redact);
   toolAction(toolMenu, "crop", tr("Crop"), T::Crop, QKeySequence(tr("C")));
@@ -620,6 +620,11 @@ void MainWindow::wireView(PageView* v) {
     if (DocumentTab* t = tabOf(v)) afterEdit(page, t);
   });
   connect(v, &PageView::rectDrawn, this, &MainWindow::rectDrawn);
+  connect(v, &PageView::contextMenuRequested, this, [this, v](const QPoint& pos, const QPoint& global) {
+    if (v != view_) return;
+    std::unique_ptr<QMenu> m(contextMenu(pos));
+    m->exec(global);
+  });
   connect(v, &PageView::statusMessage, this,
           [this](const QString& m) { statusBar()->showMessage(m, 6000); });
 }
@@ -869,6 +874,7 @@ bool MainWindow::maybeSave(DocumentTab* t) {
 }
 
 std::vector<int> MainWindow::targetPages() const {
+  if (ctxPage_ >= 0) return {ctxPage_};
   auto sel = sidebar_->selectedPages();
   if (sel.size() > 1) return sel;
   int p = view_->currentPage();
@@ -1142,7 +1148,7 @@ void MainWindow::deletePages() {
 }
 
 void MainWindow::insertBlank() {
-  int at = view_->currentPage() + 1;
+  int at = (ctxPage_ >= 0 ? ctxPage_ : view_->currentPage()) + 1;
   SizeF s = cur_->doc->pageSize(std::max(0, at - 1));
   snapshot();
   cur_->doc->insertBlankPage(at, s.width, s.height);
