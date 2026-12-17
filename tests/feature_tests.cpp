@@ -5,8 +5,10 @@
 
 #include "easypdf/annotprops.h"
 #include "fileio.h"
+#include "stampvault.h"
 
 #include <cctype>
+#include <cstring>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -2108,7 +2110,8 @@ TEST(stamp_templates) {
   // temporary file that does not stay.
   CHECK(stampTemplateName("a/b\\c:d") == "a_b_c_d" && stampTemplateName(" .. ").empty() &&
         stampTemplateName(uname) == uname);
-  for (const auto& e : fs::directory_iterator(ds)) CHECK(e.path().extension() == ".stamp");
+  for (const auto& e : fs::directory_iterator(ds))  // and this computer's key (not on Windows)
+    CHECK(e.path().extension() == ".stamp" || e.path().filename() == ".key");
   int outside = 0;
   for (const auto& e : fs::directory_iterator(dir)) outside += e.is_regular_file();
   CHECK(outside == 0);
@@ -2126,17 +2129,328 @@ TEST(stamp_templates) {
   CHECK(i == 0);
   RectF r = readProps(*d, 0, 0).rect;
   CHECK(std::abs((r.left + r.right) / 2 - 300) < 1 && r.width() > 40);
-  // The file is plain key=value text.
+  // The file is encrypted (0.6): none of the text shows; the id is in the props.
   std::vector<uint8_t> raw;  // fileio: a UTF-8 path (std::ifstream uses the ANSI code page on Windows)
   CHECK(fileio::readAll(ds + "/" + uname + ".stamp", &raw));
   std::string text(raw.begin(), raw.end());
-  CHECK(has(text, "text=Hello World\n") && has(text, "ring=HELLO\n") && !has(text, "rect="));
+  CHECK(text.compare(0, 7, "EPSTAMP") == 0 && !has(text, "Hello World") && !has(text, "HELLO") && !has(text, "kind="));
+  CHECK(back.templateId.size() == 32 && back.templateId == stampTemplateInfo(ds, "_escape").id);
   CHECK(removeStampTemplate(ds, uname));
   CHECK(!loadStampTemplate(ds, uname, &back));
   CHECK(stampTemplateNames(ds).size() == 5);
   CHECK(!loadStampTemplate(ds, "missing", &back));
   fs::remove_all(dir);
 }
+
+// ---------------------------------------------------------------- encrypted templates (0.6)
+#if EASYPDF_WITH_QPDF_TEST
+static std::string hexOf(const uint8_t* p, size_t n) {
+  static const char d[] = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; ++i) s += d[p[i] >> 4], s += d[p[i] & 15];
+  return s;
+}
+static std::vector<uint8_t> unhex(const std::string& h) {
+  std::vector<uint8_t> v;
+  for (size_t i = 0; i + 1 < h.size(); i += 2) v.push_back(uint8_t(std::stoi(h.substr(i, 2), nullptr, 16)));
+  return v;
+}
+
+// SHA-256 (FIPS 180-2), HMAC-SHA256 (RFC 4231), PBKDF2-HMAC-SHA256 (RFC 7914 and the usual
+// password/salt vectors), AES-256 (FIPS 197 C.3) and AES-256-CTR (SP 800-38A F.5.5) on the
+// crypto provider this build links (gnutls on Linux, qpdf's own on Windows).
+TEST(vault_crypto_vectors) {
+  uint8_t h[32];
+  vault::sha256("abc", 3, h);
+  CHECK(hexOf(h, 32) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  const std::string a1000(1000, 'a');
+  vault::sha256(a1000.data(), a1000.size(), h);
+  CHECK(hexOf(h, 32) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+  const std::string k1(20, '\x0b'), k6(131, '\xaa');
+  vault::hmacSha256(k1.data(), k1.size(), "Hi There", 8, h);
+  CHECK(hexOf(h, 32) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+  vault::hmacSha256("Jefe", 4, "what do ya want for nothing?", 28, h);
+  CHECK(hexOf(h, 32) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+  const std::string m6 = "Test Using Larger Than Block-Size Key - Hash Key First";
+  vault::hmacSha256(k6.data(), k6.size(), m6.data(), m6.size(), h);
+  CHECK(hexOf(h, 32) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+  uint8_t dk[64];
+  vault::pbkdf2Sha256("password", 8, "salt", 4, 1, dk, 32);
+  CHECK(hexOf(dk, 32) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+  vault::pbkdf2Sha256("password", 8, "salt", 4, 2, dk, 32);
+  CHECK(hexOf(dk, 32) == "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
+  vault::pbkdf2Sha256("password", 8, "salt", 4, 4096, dk, 32);
+  CHECK(hexOf(dk, 32) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
+  vault::pbkdf2Sha256("passwd", 6, "salt", 4, 1, dk, 64);  // RFC 7914 section 11: two blocks
+  CHECK(hexOf(dk, 64) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+                         "49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783");
+  const std::string lp = "passwordPASSWORDpassword", ls = "saltSALTsaltSALTsaltSALTsaltSALTsalt";
+  vault::pbkdf2Sha256(lp.data(), lp.size(), ls.data(), ls.size(), 4096, dk, 40);
+  CHECK(hexOf(dk, 40) == "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9");
+  uint8_t key[32], blk[16];
+  for (int i = 0; i < 32; ++i) key[i] = uint8_t(i);
+  std::vector<uint8_t> pt = unhex("00112233445566778899aabbccddeeff");
+  vault::aes256Block(key, pt.data(), blk);
+  CHECK(hexOf(blk, 16) == "8ea2b7ca516745bfeafc49904b496089");
+  std::vector<uint8_t> ck = unhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
+                       iv = unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"),
+                       data = unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+                                    "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c37");  // 63 bytes
+  vault::aes256Ctr(ck.data(), iv.data(), data.data(), data.size());
+  CHECK(hexOf(data.data(), data.size()) ==
+        "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5"
+        "2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941");
+  CHECK(vault::equalConstTime("abcd", "abcd", 4) && !vault::equalConstTime("abcd", "abce", 4));
+  uint8_t r1[32] = {0}, r2[32] = {0};
+  CHECK(vault::randomBytes(r1, 32) && vault::randomBytes(r2, 32) && std::memcmp(r1, r2, 32) != 0);
+}
+
+struct VaultDir {
+  std::filesystem::path root;
+  std::string dir;
+  VaultDir() {
+    root = std::filesystem::temp_directory_path() / ("easypdf-vault-" + std::to_string(std::rand()));
+    std::filesystem::create_directories(root / "stamps");
+    dir = (root / "stamps").string();
+    vault::setTestHooks("", 2000);  // fast passwords in tests
+    lockStampTemplates();
+  }
+  ~VaultDir() {
+    vault::setTestHooks("", 0);
+    lockStampTemplates();
+    std::filesystem::remove_all(root);
+  }
+  std::string file(const std::string& name) const { return dir + "/" + name + ".stamp"; }
+};
+
+static AnnotProps vaultStamp() {
+  AnnotProps st;
+  st.type = AnnotType::Stamp;
+  st.text = "Sample Seal", st.ringText = "EXAMPLE OFFICE", st.subText = "2026-01-01";
+  st.shape = StampShape::Circle, st.color = {200, 0, 0, 255}, st.width = 2;
+  return st;
+}
+
+TEST(vault_template_round_trip_and_password) {
+  VaultDir v;
+  const AnnotProps st = vaultStamp();
+  CHECK(saveStampTemplate(v.dir, "plain seal", st));
+  AnnotProps back;
+  std::string err;
+  CHECK(loadStampTemplate(v.dir, "plain seal", &back, "", &err) == TemplateStatus::Ok);
+  CHECK(back.text == st.text && back.ringText == st.ringText && back.shape == StampShape::Circle &&
+        back.templateId.size() == 32);
+  std::vector<uint8_t> raw;
+  CHECK(fileio::readAll(v.file("plain seal"), &raw) && raw.size() > 30);
+#ifdef _WIN32
+  CHECK(raw[27] == 2);  // the first wrap: DPAPI
+#else
+  CHECK(raw[27] == 1);  // the first wrap: this computer's key file
+#endif
+  StampTemplateInfo info = stampTemplateInfo(v.dir, "plain seal");
+  CHECK(info.exists && !info.hasPassword && !info.plain && info.id == back.templateId);
+  // Saving again makes another template (new id); only the .stamp file and the key stay.
+  CHECK(saveStampTemplate(v.dir, "plain seal", st));
+  CHECK(stampTemplateInfo(v.dir, "plain seal").id != info.id);
+#ifndef _WIN32
+  struct stat ks;
+  CHECK(stat((v.dir + "/.key").c_str(), &ks) == 0 && (ks.st_mode & 0777) == 0600 && ks.st_size == 32);
+#endif
+  int files = 0;
+  for (const auto& e : std::filesystem::directory_iterator(v.dir))
+    files += e.path().extension() == ".stamp" || e.path().filename() == ".key" ? 0 : 1;
+  CHECK(files == 0);
+
+  // Password: both this computer and the password; asked once per session.
+  CHECK(saveStampTemplate(v.dir, "seal", st, "s3cret pass", &err));
+  CHECK(stampTemplateInfo(v.dir, "seal").hasPassword && stampTemplateInfo(v.dir, "seal").unlocked);  // just saved
+  lockStampTemplates();
+  CHECK(unlockedStampTemplateCount() == 0 && !stampTemplateInfo(v.dir, "seal").unlocked);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::NeedsPassword);
+  CHECK(!loadStampTemplate(v.dir, "seal", &back));
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "S3cret pass", &err) == TemplateStatus::WrongPassword);
+  CHECK(unlockedStampTemplateCount() == 0);
+  back = AnnotProps();
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "s3cret pass", &err) == TemplateStatus::Ok);
+  CHECK(back.text == st.text && back.subText == st.subText);
+  CHECK(unlockedStampTemplateCount() == 1 && stampTemplateInfo(v.dir, "seal").unlocked);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::Ok);  // remembered
+  CHECK(loadStampTemplate(v.dir, "seal", &back));
+  lockStampTemplates();
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::NeedsPassword);
+  CHECK(loadStampTemplate(v.dir, "missing", &back, "", &err) == TemplateStatus::NotFound);
+  CHECK(loadStampTemplate(v.dir, " .. ", &back, "", &err) == TemplateStatus::NotFound);
+  CHECK(std::string(templateStatusText(TemplateStatus::WrongMachine)).find("another computer") != std::string::npos);
+}
+
+// Change or remove a password: needs the old one, even while unlocked; the id stays.
+TEST(vault_template_change_password) {
+  VaultDir v;
+  const AnnotProps st = vaultStamp();
+  std::string err;
+  CHECK(saveStampTemplate(v.dir, "seal", st));
+  const std::string id = stampTemplateInfo(v.dir, "seal").id;
+  CHECK(changeStampTemplatePassword(v.dir, "seal", "", "first", &err) == TemplateStatus::Ok);
+  CHECK(stampTemplateInfo(v.dir, "seal").hasPassword && stampTemplateInfo(v.dir, "seal").id == id);
+  AnnotProps back;
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::Ok);  // set here: unlocked
+  CHECK(changeStampTemplatePassword(v.dir, "seal", "", "x", &err) == TemplateStatus::NeedsPassword);
+  CHECK(changeStampTemplatePassword(v.dir, "seal", "wrong", "x", &err) == TemplateStatus::WrongPassword);
+  CHECK(changeStampTemplatePassword(v.dir, "seal", "first", "second", &err) == TemplateStatus::Ok);
+  lockStampTemplates();
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "first", &err) == TemplateStatus::WrongPassword);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "second", &err) == TemplateStatus::Ok && back.templateId == id);
+  CHECK(changeStampTemplatePassword(v.dir, "seal", "second", "", &err) == TemplateStatus::Ok);
+  lockStampTemplates();
+  CHECK(!stampTemplateInfo(v.dir, "seal").hasPassword);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::Ok && back.text == st.text);
+}
+
+// Any changed byte is refused; a changed body or MAC reads as damaged.
+TEST(vault_template_tamper_one_byte) {
+  VaultDir v;
+  std::string err;
+  CHECK(saveStampTemplate(v.dir, "seal", vaultStamp(), "pw", &err));
+  std::vector<uint8_t> good;
+  CHECK(fileio::readAll(v.file("seal"), &good));
+  const size_t bodyEnd = good.size(), macAt = bodyEnd - 32;
+  // The body length sits 4 bytes before the body; the body is the props text.
+  size_t bodyLen = 0;
+  for (size_t at = 27; at + 4 <= good.size(); ++at) {
+    size_t n = good[at] | good[at + 1] << 8 | good[at + 2] << 16 | size_t(good[at + 3]) << 24;
+    if (at + 4 + n == macAt) bodyLen = n;
+  }
+  CHECK(bodyLen > 50);
+  const size_t bodyAt = macAt - bodyLen;
+  int refused = 0, damaged = 0, tail = 0;
+  for (size_t i = 0; i < good.size(); ++i) {
+    std::vector<uint8_t> f = good;
+    f[i] ^= 0x01;
+    CHECK(fileio::writeAll(v.file("seal"), f));
+    lockStampTemplates();
+    AnnotProps back;
+    const TemplateStatus s = loadStampTemplate(v.dir, "seal", &back, "pw", &err);
+    refused += s != TemplateStatus::Ok;
+    if (i >= bodyAt) ++tail, damaged += s == TemplateStatus::Damaged;
+  }
+  CHECK(refused == int(good.size()));
+  CHECK(tail == int(bodyLen + 32) && damaged == tail);
+  // Truncated or extended files are damaged too.
+  for (size_t n : {size_t(0), size_t(8), size_t(30), good.size() / 2, good.size() - 1}) {
+    CHECK(fileio::writeAll(v.file("seal"), std::vector<uint8_t>(good.begin(), good.begin() + long(n))));
+    AnnotProps back;
+    CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::Damaged);
+  }
+  std::vector<uint8_t> longer = good;
+  longer.push_back(0);
+  CHECK(fileio::writeAll(v.file("seal"), longer));
+  AnnotProps back;
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::Damaged);
+  CHECK(fileio::writeAll(v.file("seal"), good));
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::Ok);
+}
+
+// Another computer or account: refused before any password is asked for.
+TEST(vault_template_wrong_machine) {
+  VaultDir v;
+  std::string err;
+  CHECK(saveStampTemplate(v.dir, "seal", vaultStamp(), "pw", &err));
+  CHECK(saveStampTemplate(v.dir, "open", vaultStamp(), &err));
+  lockStampTemplates();
+  AnnotProps back;
+  vault::setTestHooks("another computer", 2000);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::WrongMachine);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::WrongMachine);
+  CHECK(loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::WrongMachine);
+  vault::setTestHooks("", 2000);
+  CHECK(loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::Ok);
+#ifndef _WIN32
+  // The templates folder copied with its .key to another computer: another machine id. Here the
+  // key itself is replaced, then removed.
+  std::vector<uint8_t> key, other(32, 0x5a);
+  CHECK(fileio::readAll(v.dir + "/.key", &key));
+  CHECK(fileio::writeAll(v.dir + "/.key", other));
+  CHECK(loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::WrongMachine);
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::WrongMachine);
+  fileio::remove(v.dir + "/.key");
+  CHECK(loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::WrongMachine && !err.empty());
+  CHECK(fileio::writeAll(v.dir + "/.key", key));
+#endif
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::Ok);
+  // A file made by a newer version (unknown wrap kind or version) is not "damaged".
+  std::vector<uint8_t> f;
+  CHECK(fileio::readAll(v.file("open"), &f));
+  f[8] = 2;
+  CHECK(fileio::writeAll(v.file("open"), f));
+  CHECK(loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::Unsupported);
+  f[8] = 1, f[27] = 9;  // the first wrap's kind
+  CHECK(fileio::writeAll(v.file("open"), f));
+  CHECK(loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::Unsupported);
+}
+
+// A 0.5 template (plain text) still opens and is re-saved encrypted.
+TEST(vault_template_migrates_plain) {
+  VaultDir v;
+  const std::string plain =
+      "# EasyPdf stamp template\nkind=stamp\ncolor=00640AFF\nopacity=1\nwidth=3\nsize=22\n"
+      "rotation=12\nshape=ellipse\ntext=Old Stamp\nring=LEGACY\n";
+  CHECK(fileio::writeAll(v.file("old"), std::vector<uint8_t>(plain.begin(), plain.end())));
+  CHECK(stampTemplateInfo(v.dir, "old").plain);
+  AnnotProps back;
+  std::string err;
+  CHECK(loadStampTemplate(v.dir, "old", &back, "", &err) == TemplateStatus::Ok);
+  CHECK(back.text == "Old Stamp" && back.ringText == "LEGACY" && back.shape == StampShape::Ellipse &&
+        back.color.g == 100 && back.templateId.size() == 32);
+  std::vector<uint8_t> f;
+  CHECK(fileio::readAll(v.file("old"), &f));
+  CHECK(std::string(f.begin(), f.begin() + 7) == "EPSTAMP" && !has(std::string(f.begin(), f.end()), "Old Stamp"));
+  const StampTemplateInfo info = stampTemplateInfo(v.dir, "old");
+  CHECK(!info.plain && info.id == back.templateId);
+  CHECK(!std::filesystem::exists(v.file("old") + ".easypdf-tmp"));
+  AnnotProps again;
+  CHECK(loadStampTemplate(v.dir, "old", &again, "", &err) == TemplateStatus::Ok && again.templateId == back.templateId);
+  // Something that is neither: damaged, and left alone.
+  const std::string junk = "not a template at all";
+  CHECK(fileio::writeAll(v.file("junk"), std::vector<uint8_t>(junk.begin(), junk.end())));
+  CHECK(loadStampTemplate(v.dir, "junk", &back, "", &err) == TemplateStatus::Damaged);
+  CHECK(fileio::readAll(v.file("junk"), &f) && f.size() == junk.size());
+  // The id travels with the props text (also into a placed stamp's stored props).
+  AnnotProps p = vaultStamp();
+  p.templateId = info.id;
+  AnnotProps q;
+  CHECK(annotPropsFromText(annotPropsToText(p), &q) && q.templateId == info.id);
+  CHECK(annotPropsToText(vaultStamp()).find("id=") == std::string::npos);
+}
+
+// Cost: a template without a password opens in well under 10 ms; a password costs ~200 ms.
+TEST(vault_template_timing) {
+  VaultDir v;
+  std::string err;
+  CHECK(saveStampTemplate(v.dir, "open", vaultStamp(), &err));
+  AnnotProps back;
+  auto t0 = std::chrono::steady_clock::now();
+  const int n = 50;
+  int ok = 0;
+  for (int i = 0; i < n; ++i) ok += loadStampTemplate(v.dir, "open", &back, "", &err) == TemplateStatus::Ok;
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n;
+  CHECK(ok == n && ms < 10);
+  vault::setTestHooks("", 0);
+  const uint32_t iters = vault::calibratedIterations();
+  t0 = std::chrono::steady_clock::now();
+  CHECK(saveStampTemplate(v.dir, "seal", vaultStamp(), "pw", &err));
+  const double saveMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  lockStampTemplates();
+  t0 = std::chrono::steady_clock::now();
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "pw", &err) == TemplateStatus::Ok);
+  const double pwMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  t0 = std::chrono::steady_clock::now();
+  CHECK(loadStampTemplate(v.dir, "seal", &back, "", &err) == TemplateStatus::Ok);
+  const double cachedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  CHECK(iters >= 100000 && pwMs < 2000 && cachedMs < 10);
+  std::cerr << "  template open " << ms << " ms; password: " << iters << " iterations, save " << saveMs
+            << " ms, open " << pwMs << " ms, unlocked open " << cachedMs << " ms\n";
+}
+#endif
 
 // The 0.4 stamps and text boxes (no stored props) are still editable.
 TEST(annot_props_legacy_stamp_textbox) {

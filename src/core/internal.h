@@ -24,6 +24,11 @@ RectF objBounds(FPDF_PAGEOBJECT o);
 void mergeTextRun(std::vector<RectF>* runs, RectF r);
 // Colour EasyPdf stored for an annotation (FPDFAnnot_GetColor fails once it has an appearance).
 bool storedAnnotColor(FPDF_ANNOTATION a, Color* c);
+// Stamp template files (shapes.cpp): the file of a template name (empty: invalid), the
+// template's key=value text (no position) and the props it describes (false: not a stamp).
+std::string stampTemplatePath(const std::string& dir, const std::string& name);
+std::string stampTemplateText(const AnnotProps& p);
+bool stampTemplateFromText(const std::string& text, AnnotProps* out);
 // True when every character fits Latin-1 (drawable with the standard Helvetica).
 bool isLatin1Text(const std::u16string& s);
 // Calls a PDFium "get UTF-16 string" function twice (size, then data) and returns the text

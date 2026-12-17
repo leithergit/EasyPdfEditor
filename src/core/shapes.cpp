@@ -1448,6 +1448,7 @@ std::string annotPropsToText(const AnnotProps& p) {
   if ((f & kFieldText) && (p.type == AnnotType::Stamp)) key("text"), s += escape(p.text), s += '\n';
   if ((f & kFieldStamp) && !p.ringText.empty()) key("ring"), s += escape(p.ringText), s += '\n';
   if ((f & kFieldStamp) && !p.subText.empty()) key("sub"), s += escape(p.subText), s += '\n';
+  if (!p.templateId.empty()) key("id"), s += escape(p.templateId), s += '\n';
   if (p.type == AnnotType::Stamp || p.type == AnnotType::Square || p.type == AnnotType::Circle ||
       p.type == AnnotType::Text) {
     key("rect");
@@ -1504,6 +1505,8 @@ bool annotPropsFromText(const std::string& text, AnnotProps* p) {
       p->ringText = unescape(v);
     } else if (k == "sub") {
       p->subText = unescape(v);
+    } else if (k == "id") {
+      p->templateId = unescape(v);
     } else if (k == "rect") {
       float r[4];
       int n = 0;
@@ -1616,16 +1619,25 @@ std::string templatePath(const std::string& dir, const std::string& name) {
 }
 }  // namespace
 
-bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p0, std::string* error) {
-  std::string path = templatePath(dir, name);
-  if (path.empty()) return fail(error, "invalid template name");
+std::string stampTemplatePath(const std::string& dir, const std::string& name) { return templatePath(dir, name); }
+
+std::string stampTemplateText(const AnnotProps& p0) {
   AnnotProps p = p0;
   p.type = AnnotType::Stamp, p.isTextBox = false, p.fields = kStamp.fields();
   std::string s = "# EasyPdf stamp template\n" + annotPropsToText(p);
   size_t r = s.find("\nrect=");  // a template has no position
   if (r != std::string::npos) s.erase(r + 1, s.find('\n', r + 1) - r);
-  std::vector<uint8_t> bytes(s.begin(), s.end());
-  if (!fileio::writeReplacing(path, bytes)) return fail(error, "cannot write " + path);
+  return s;
+}
+
+bool stampTemplateFromText(const std::string& text, AnnotProps* out) {
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  annotPropsFromText(text, &p);
+  if (p.type != AnnotType::Stamp || p.isTextBox) return false;
+  p.fields = kStamp.fields();
+  p.rect = {};
+  if (out) *out = std::move(p);
   return true;
 }
 
@@ -1638,20 +1650,6 @@ std::vector<std::string> stampTemplateNames(const std::string& dir) {
     if (f.size() > ext && f.compare(f.size() - ext, ext, kTemplateExt) == 0) out.push_back(f.substr(0, f.size() - ext));
   std::sort(out.begin(), out.end());
   return out;
-}
-
-bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out) {
-  std::string path = templatePath(dir, name);
-  std::vector<uint8_t> bytes;
-  if (path.empty() || !fileio::readAll(path, &bytes) || bytes.size() > 65536) return false;
-  AnnotProps p;
-  p.type = AnnotType::Stamp;
-  annotPropsFromText(std::string(bytes.begin(), bytes.end()), &p);
-  if (p.type != AnnotType::Stamp || p.isTextBox) return false;
-  p.fields = kStamp.fields();
-  p.rect = {};
-  if (out) *out = std::move(p);
-  return true;
 }
 
 bool removeStampTemplate(const std::string& dir, const std::string& name) {

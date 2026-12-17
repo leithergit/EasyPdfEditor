@@ -10,6 +10,27 @@ import re
 import sys
 
 ZH = {
+ # v0.6: encrypted stamp templates
+ 'Current password:': '当前密码：', 'Optional': '可选', 'New password:': '新密码：',
+ 'Confirm password:': '确认密码：', 'OK': '确定',
+ 'Templates open only on this computer. With a password, it is asked once each time EasyPdf Editor starts.': '模板只能在这台电脑上打开。设了密码的模板，每次启动 EasyPdf Editor 后第一次使用时要输入一次密码。',
+ 'More Template Actions': '更多模板操作', 'Lock Templates': '锁定模板',
+ 'Ask again for the passwords of protected templates': '再次使用加密模板时重新询问密码',
+ 'Change Template Password...': '更改模板密码...', 'Template Password': '模板密码',
+ 'Protected by a password': '（加密）需要密码',
+ 'Protected by a password (unlocked until you lock the templates or quit)': '（加密）已解锁，锁定模板或退出程序后需重新输入密码',
+ 'The template “%1” was made on another computer or by another user account, so it cannot be used here.': '模板“%1”是在另一台电脑或另一个用户账户下创建的，不能在这里使用。',
+ 'The template “%1” is damaged or was changed, so it cannot be used.': '模板“%1”的文件已损坏或被改动，不能使用。',
+ 'The template “%1” needs a newer version of EasyPdf Editor.': '模板“%1”需要更新版本的 EasyPdf Editor 才能打开。',
+ 'Wrong password for the template “%1”.': '模板“%1”的密码不正确。',
+ 'The template “%1” needs its password.': '模板“%1”需要输入密码才能使用。',
+ 'The template “%1” is protected. Password:': '模板“%1”已加密，请输入密码：',
+ 'Wrong password. Password for “%1”:': '密码不正确，请重新输入“%1”的密码：',
+ 'Saved the template “%1” with a password.': '已保存模板“%1”（已设密码）。',
+ 'Leave empty to remove the password': '留空表示取消密码',
+ 'The template “%1” now has a new password.': '模板“%1”的密码已更改。',
+ 'The template “%1” no longer has a password.': '模板“%1”已取消密码。',
+ 'Templates locked: protected templates ask for their passwords again.': '模板已锁定：再次使用加密模板时需要重新输入密码。',
  # v0.5 review
  'Choose another name for the template.': '请为模板换一个名称。',
  'Split &Horizontally': '水平拆分(&H)', 'Split &Vertically': '垂直拆分(&V)', 'Re&move Split': '取消拆分(&M)',

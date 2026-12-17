@@ -72,7 +72,7 @@ endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
   src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
   src/core/signature.cpp src/core/ocr.cpp
-  src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp)
+  src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp src/core/stampvault.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 if(NOT MSVC)
   # Rarely used, never on a hot path: optimise these for size.
@@ -114,6 +114,11 @@ if(EASYPDF_WITH_HARFBUZZ)
     message(WARNING "harfbuzz-subset not found: embedded CJK fonts will not be subset (bigger files)")
   endif()
 endif()
+if(WIN32)
+  # RtlGenRandom for the stamp template keys (advapi32 is loaded anyway; crypt32 for DPAPI is
+  # loaded at run time, the first time a template is used).
+  target_link_libraries(easypdf_core PRIVATE advapi32)
+endif()
 if(MSVC)
   target_compile_definitions(easypdf_core PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
   target_compile_options(easypdf_core PRIVATE /utf-8)
@@ -138,6 +143,7 @@ if(NOT MSVC)
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     src/core/signature.cpp  # signing / checking is bound by qpdf parsing and hashing
     src/core/shapes.cpp     # annotation appearances: a stamp edit is ~0.5 ms either way
+    src/core/stampvault.cpp # templates: the hashing is qpdf's (gnutls / qpdf's own code)
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
@@ -318,6 +324,7 @@ if(EASYPDF_BUILD_TESTS)
   # New features (autotag, outline, labels, sanitize, redact, ...), see tests/feature_tests.cpp.
   add_executable(feature_tests tests/feature_tests.cpp)
   target_link_libraries(feature_tests PRIVATE easypdf_core)
+  target_compile_definitions(feature_tests PRIVATE EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>)
   add_test(NAME feature_tests COMMAND feature_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   # Two broken "plugins" in <build>/test-plugins/<id>/ (never packaged) for the loader tests.
   foreach(_fake noentry badabi)
