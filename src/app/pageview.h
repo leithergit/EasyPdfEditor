@@ -206,7 +206,7 @@ class PageView : public QAbstractScrollArea {
   void installFormCallback();
   // ---- annotation selection / placement (0.5)
   void setAnnotSelection(int page, int index, bool placed = false);
-  void refreshAnnotRect();
+  bool refreshAnnotRect();  // false: the selected annotation is gone (selection cleared)
   int annotHandleAt(const QPoint& pos);    // 0-3 corners (TL, TR, BR, BL), 4 body, -1 none
   easypdf::RectF draggedAnnotRect(const QPoint& pos);  // page space, while moving / resizing
   // The newest annotation on `page` (just added by tool `t`) gets the panel's other defaults
@@ -242,6 +242,7 @@ class PageView : public QAbstractScrollArea {
   int selPage_ = -1, selAnchor_ = -1, selStart_ = 0, selCount_ = 0;
   // annotation selection
   int selAnnotPage_ = -1, selAnnotIndex_ = -1;
+  int selAnnotCount_ = -1;  // annotations on that page when it was selected
   easypdf::RectF selAnnotRect_;
   int annotDrag_ = -1;     // handle being dragged (see annotHandleAt)
   int pendingAnnot_ = -1;  // annotation under a press that also hit text: a click selects it

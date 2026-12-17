@@ -2794,6 +2794,172 @@ TEST(gui_panel_end_to_end_real_core) {
   clearToolDefaults();
 }
 
+// ---------------------------------------------------------------- 0.5 review: interactions
+// Split view + panel: the panel follows the active pane; a pane that is left drops its
+// annotation selection, so it cannot later delete or edit by an index the other pane shifted.
+TEST(gui_review_split_selection_follows_active_pane) {
+  clearToolDefaults();
+  SplitWin s(writeDoc(QDir(tabsDir()), "rev_split_sel", 1));
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  Document* d = s.w.currentDoc();
+  pressIn(a);
+  for (float y : {650.f, 450.f, 250.f}) CHECK(a->addStamp(0, {300, y}, "OK"));
+  CHECK(d->annotations(0).size() == 3);
+  a->selectAnnotation(0, 1);
+  auto* panel = s.w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation && panel->targetIndex() == 1);
+  if (!panel) return;
+  pressIn(b);
+  CHECK(s.tab()->view == b && !a->hasSelectedAnnotation());
+  CHECK(panel->mode() != PropertyPanel::Mode::Annotation);
+  b->selectAnnotation(0, 0);
+  CHECK(panel->mode() == PropertyPanel::Mode::Annotation && panel->targetIndex() == 0);
+  QTest::keyClick(b, Qt::Key_Delete);
+  CHECK(d->annotations(0).size() == 2 && panel->mode() != PropertyPanel::Mode::Annotation);
+  pressIn(a);
+  QTest::keyClick(a, Qt::Key_Delete);  // nothing is selected there: nothing goes
+  CHECK(d->annotations(0).size() == 2);
+  s.tab()->dirty = false;
+}
+
+// An annotation removed behind the view's back (another pane, the sidebar): the selection is
+// dropped on the next repaint of its page and the panel stops writing to the old index.
+TEST(gui_review_selection_revalidated_after_index_shift) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "rev_shift", 1));
+  if (!v) return;
+  Document* d = w.currentDoc();
+  for (float y : {650.f, 450.f, 250.f}) CHECK(v->addStamp(0, {300, y}, "OK"));
+  v->selectAnnotation(0, 1);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->targetIndex() == 1);
+  if (!panel) return;
+  CHECK(d->removeAnnotation(0, 0));  // e.g. the comment list's Delete
+  v->invalidatePage(0);
+  CHECK(!v->hasSelectedAnnotation() && panel->mode() != PropertyPanel::Mode::Annotation);
+  w.currentTab()->dirty = false;
+}
+
+// Split view: a panel edit and a drag repaint both panes.
+TEST(gui_review_split_panel_edit_repaints_both) {
+  clearToolDefaults();
+  SplitWin s(writeDoc(QDir(tabsDir()), "rev_split_paint", 1));
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  pressIn(a);
+  CHECK(a->addStamp(0, {300, 600}, "OK"));
+  a->selectAnnotation(0, 0);
+  auto* panel = s.w.findChild<PropertyPanel*>();
+  if (!panel) return;
+  b->viewport()->repaint();
+  const QImage before = b->viewport()->grab().toImage();
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  CHECK(rotation && rotation->isVisible());
+  if (rotation) rotation->setValue(45);
+  b->viewport()->repaint();
+  const QImage after = b->viewport()->grab().toImage();
+  CHECK(before != after);
+  RectF r = a->selectedAnnotRect();
+  r.left += 40, r.right += 40;
+  CHECK(a->setSelectedAnnotationRect(r));
+  b->viewport()->repaint();
+  CHECK(b->viewport()->grab().toImage() != after);
+  s.tab()->dirty = false;
+}
+
+// Undo replaces the document: the selection and the panel's target go; the next panel edit
+// is an undo step of its own; an edit by other means inside a burst ends the burst.
+TEST(gui_review_undo_with_panel_open) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "rev_undo_panel", 1));
+  if (!v) return;
+  CHECK(v->addStamp(0, {300, 400}, "OK"));
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  if (!panel) return;
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  auto* width = field<QDoubleSpinBox>(*panel, "width");
+  if (!rotation || !width) return;
+  DocumentTab* t = w.currentTab();
+  const size_t s0 = t->history.undoSteps();
+  rotation->setValue(10);
+  CHECK(t->history.undoSteps() == s0 + 1);
+  findAction(w, "&Undo")->trigger();
+  CHECK(!v->hasSelectedAnnotation() && panel->mode() != PropertyPanel::Mode::Annotation);
+  rotation->setValue(20);  // goes nowhere now
+  AnnotProps p;
+  CHECK(w.currentDoc()->annotProps(0, 0, &p) && std::abs(p.rotation) < 0.5f);
+  v->selectAnnotation(0, 0);
+  const size_t s1 = t->history.undoSteps();
+  rotation->setValue(30);  // within the burst time of the edit before the undo
+  CHECK(t->history.undoSteps() == s1 + 1);
+  // A move between two width edits: three undo steps, not two.
+  const size_t s2 = t->history.undoSteps();
+  width->setValue(3);
+  RectF r = v->selectedAnnotRect();
+  r.left += 30, r.right += 30;
+  CHECK(v->setSelectedAnnotationRect(r));
+  width->setValue(4);
+  CHECK(t->history.undoSteps() == s2 + 3);
+  findAction(w, "&Undo")->trigger();  // only the second width edit
+  CHECK(w.currentDoc()->annotProps(0, 0, &p) && std::abs(p.width - 3) < 0.01f &&
+        std::abs(p.rect.normalized().left - r.left) < 1);
+  t->dirty = false;
+}
+
+// A streamed, untouched file: a panel edit stops reloads, and the first undo step is the
+// file itself.
+TEST(gui_review_panel_edit_stops_reload) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("rev_reload_panel.pdf");
+  {
+    auto d = makeTextDoc(2);
+    AnnotProps p = PropertyPanel::toolDefaults(PageView::Tool::Rect);
+    p.rect = {100, 500, 200, 400};
+    CHECK(d->addAnnot(0, p) >= 0);
+    CHECK(d->save(path.toStdString()));
+  }
+  QFile f(path);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray original = f.readAll();
+  f.close();
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  MainWindow w;
+  PageView* v = showDoc(w, path);
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  if (!v) return;
+  Document* d = w.currentDoc();
+  CHECK(d->isStreamed() && d->canReload());
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation);
+  if (!panel) return;
+  CHECK(d->canReload());  // showing is not an edit
+  CHECK(d->reload());     // indices stay: the panel still edits the same annotation
+  auto* width = field<QDoubleSpinBox>(*panel, "width");
+  width->setValue(5);
+  AnnotProps p;
+  CHECK(d->annotProps(0, 0, &p) && std::abs(p.width - 5) < 0.01f);
+  CHECK(!d->canReload() && !d->reload());
+  findAction(w, "&Undo")->trigger();
+  Document* back = w.currentDoc();
+  const std::vector<uint8_t> bytes = back ? back->sourceBytes() : std::vector<uint8_t>();
+  CHECK(QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())) == original);
+  w.currentTab()->dirty = false;
+}
+
 int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
   QSettings::setDefaultFormat(QSettings::IniFormat);

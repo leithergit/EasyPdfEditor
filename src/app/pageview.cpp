@@ -385,7 +385,9 @@ void PageView::invalidatePage(int page) {
   }
   cache_.remove(page);
   cacheOrder_.removeOne(page);
-  if (page == selAnnotPage_) refreshAnnotRect();  // edited from the panel: new bounds
+  // Edited from the panel: new bounds. Removed or shifted (another pane deleted one before
+  // it): the selection goes, and the panel with it.
+  if (page == selAnnotPage_ && !refreshAnnotRect()) emit annotationSelected(-1, -1, false);
   viewport()->update();
 }
 
@@ -393,7 +395,7 @@ void PageView::invalidateAll() {
   cache_.clear();
   cacheOrder_.clear();
   relayout();
-  refreshAnnotRect();
+  if (selAnnotPage_ >= 0 && !refreshAnnotRect()) emit annotationSelected(-1, -1, false);
   viewport()->update();
 }
 
@@ -1365,20 +1367,27 @@ void PageView::setAnnotSelection(int page, int index, bool placed) {
   const bool same = page == selAnnotPage_ && index == selAnnotIndex_;
   selAnnotPage_ = page;
   selAnnotIndex_ = page >= 0 ? index : -1;
+  selAnnotCount_ = -1;  // counted again below
   refreshAnnotRect();
   viewport()->update();
   if (!same || placed) emit annotationSelected(selAnnotPage_, selAnnotIndex_, placed);
 }
 
-void PageView::refreshAnnotRect() {
+bool PageView::refreshAnnotRect() {
   selAnnotRect_ = {};
-  if (!doc_ || selAnnotPage_ < 0) return;
-  for (const AnnotInfo& a : doc_->annotations(selAnnotPage_))
-    if (a.index == selAnnotIndex_) {
-      selAnnotRect_ = a.rect.normalized();
-      return;
-    }
-  selAnnotPage_ = selAnnotIndex_ = -1;  // gone (e.g. after a page was rebuilt)
+  if (!doc_ || selAnnotPage_ < 0) return true;
+  const std::vector<AnnotInfo> list = doc_->annotations(selAnnotPage_);
+  // Another count than at selection time: one was added or removed (maybe before it, which
+  // moves its index to another annotation), so the index is not trusted any more.
+  if (selAnnotCount_ < 0 || selAnnotCount_ == int(list.size()))
+    for (const AnnotInfo& a : list)
+      if (a.index == selAnnotIndex_) {
+        selAnnotRect_ = a.rect.normalized();
+        selAnnotCount_ = int(list.size());
+        return true;
+      }
+  selAnnotPage_ = selAnnotIndex_ = selAnnotCount_ = -1;  // gone (e.g. after a page was rebuilt)
+  return false;
 }
 
 int PageView::annotHandleAt(const QPoint& pos) {

@@ -186,6 +186,9 @@ void MainWindow::setActivePane(PageView* v) {
   v->setStrokeWidth(strokeWidth_);
   old->clearSelection();
   view_ = t->view = v;  // the tab's view is its active pane
+  // One panel: it shows the active pane's selection. The pane left behind drops its own, as
+  // the active one may delete or add annotations and so shift the indices it holds.
+  old->selectAnnotation(-1, -1);
   zoomCombo_->setEditText(QString("%1%").arg(qRound(v->zoom() * 100)));
   const int p = v->currentPage();
   if (p >= 0) {
@@ -194,4 +197,5 @@ void MainWindow::setActivePane(PageView* v) {
     sidebar_->setCurrentPage(p);
     updatePageIndicator(p);
   }
+  updatePanel();
 }

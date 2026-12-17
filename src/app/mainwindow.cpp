@@ -792,6 +792,9 @@ void MainWindow::snapshot(DocumentTab* t) {
   if (bytes.empty()) bytes = t->doc->saveToMemory();
   t->doc->markEdited();  // from now on its PDFium state is not its file's: never reloaded
   t->history.push(std::move(bytes));
+  // Any other undo step ends the panel's editing burst, so its next edit is a step of its own
+  // (the panel itself starts the burst after asking for its snapshot).
+  if (panel_) panel_->endBurst();
   if (t == cur_) updateActions();
 }
 
