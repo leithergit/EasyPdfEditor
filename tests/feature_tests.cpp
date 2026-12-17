@@ -4,6 +4,7 @@
 #include <fpdf_formfill.h>
 
 #include "easypdf/annotprops.h"
+#include "fileio.h"
 
 #include <cctype>
 #include <chrono>
@@ -1636,11 +1637,11 @@ TEST(add_text_same_font_twice) {
 }
 
 // --------------------------------------------------------------- annotation properties (0.5)
-static bool near(float a, float b, float tol = 0.05f) { return std::abs(a - b) <= tol; }
+static bool nearly(float a, float b, float tol = 0.05f) { return std::abs(a - b) <= tol; }
 static bool sameRect(RectF a, RectF b, float tol = 0.05f) {
   a = a.normalized(), b = b.normalized();
-  return near(a.left, b.left, tol) && near(a.right, b.right, tol) && near(a.top, b.top, tol) &&
-         near(a.bottom, b.bottom, tol);
+  return nearly(a.left, b.left, tol) && nearly(a.right, b.right, tol) && nearly(a.top, b.top, tol) &&
+         nearly(a.bottom, b.bottom, tol);
 }
 static bool sameColor(Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
 // Every field the kind has, as written (rect too, unless skipRect).
@@ -1649,20 +1650,20 @@ static bool sameProps(const AnnotProps& a, const AnnotProps& b, bool skipRect = 
   const uint32_t f = a.fields;
   if (f & kFieldColor) ok &= sameColor(a.color, b.color);
   if (f & kFieldFill) ok &= a.fill.a == b.fill.a && (a.fill.a == 0 || sameColor(a.fill, b.fill));
-  if (f & kFieldOpacity) ok &= near(a.opacity, b.opacity, 0.01f);
-  if (f & kFieldWidth) ok &= near(a.width, b.width, 0.01f);
+  if (f & kFieldOpacity) ok &= nearly(a.opacity, b.opacity, 0.01f);
+  if (f & kFieldWidth) ok &= nearly(a.width, b.width, 0.01f);
   if (f & kFieldLineStyle) ok &= a.lineStyle == b.lineStyle;
   if (f & kFieldLineEnds) ok &= a.startEnd == b.startEnd && a.endEnd == b.endEnd && a.isArrow == b.isArrow;
   if (f & kFieldText) ok &= a.text == b.text;
-  if (f & kFieldFont) ok &= near(a.fontSize, b.fontSize, 0.01f) && a.fontFile == b.fontFile;
-  if (f & kFieldRotation) ok &= near(a.rotation, b.rotation, 0.01f);
+  if (f & kFieldFont) ok &= nearly(a.fontSize, b.fontSize, 0.01f) && a.fontFile == b.fontFile;
+  if (f & kFieldRotation) ok &= nearly(a.rotation, b.rotation, 0.01f);
   if (f & kFieldStamp) ok &= a.shape == b.shape && a.ringText == b.ringText && a.subText == b.subText;
   if (!skipRect) ok &= sameRect(a.rect, b.rect);
   ok &= a.strokes.size() == b.strokes.size() && a.quads.size() == b.quads.size();
   for (size_t i = 0; ok && i < a.strokes.size(); ++i) {
     ok &= a.strokes[i].size() == b.strokes[i].size();
     for (size_t j = 0; ok && j < a.strokes[i].size(); ++j)
-      ok &= near(a.strokes[i][j].x, b.strokes[i][j].x) && near(a.strokes[i][j].y, b.strokes[i][j].y);
+      ok &= nearly(a.strokes[i][j].x, b.strokes[i][j].x) && nearly(a.strokes[i][j].y, b.strokes[i][j].y);
   }
   for (size_t i = 0; ok && i < a.quads.size(); ++i) ok &= sameRect(a.quads[i], b.quads[i]);
   if (!ok) std::cerr << "  props differ:\n" << annotPropsToText(a) << "--\n" << annotPropsToText(b);
@@ -1804,12 +1805,12 @@ TEST(set_annot_props_keeps_contents_popup_index) {
   CHECK(sq.type == AnnotType::Square);
   CHECK(sq.color.r == 255 && sq.color.g == 0 && sq.color.b == 0);
   CHECK(sq.fill.a == 255 && sq.fill.b == 255 && sq.fill.r == 0);
-  CHECK(near(sq.opacity, 0.5f, 0.01f) && near(sq.width, 3, 0.01f));
+  CHECK(nearly(sq.opacity, 0.5f, 0.01f) && nearly(sq.width, 3, 0.01f));
   CHECK(sq.lineStyle == LineStyle::Dashed);
   CHECK(sameRect(sq.rect, {100, 600, 200, 500}));
   AnnotProps ln = readProps(*d, 0, 2);
   CHECK(ln.type == AnnotType::Line && ln.strokes.size() == 1 && ln.strokes[0].size() == 2);
-  CHECK(near(ln.strokes[0][0].x, 100) && near(ln.strokes[0][1].x, 300) && near(ln.width, 2, 0.01f));
+  CHECK(nearly(ln.strokes[0][0].x, 100) && nearly(ln.strokes[0][1].x, 300) && nearly(ln.width, 2, 0.01f));
   CHECK(ln.color.b == 255);
   AnnotProps pop;
   CHECK(!d->annotProps(0, 1, &pop));  // a popup is not editable
@@ -1825,7 +1826,7 @@ TEST(set_annot_props_keeps_contents_popup_index) {
   CHECK(a[0].type == AnnotType::Square && a[0].contents == "Hello World" && a[0].author == "Alice");
   CHECK(a[1].type == AnnotType::Popup && a[2].type == AnnotType::Line);
   AnnotProps sq2 = readProps(*r, 0, 0);
-  CHECK(sq2.color.g == 160 && near(sq2.width, 5, 0.01f) && sq2.fill.b == 255 && sq2.lineStyle == LineStyle::Dashed);
+  CHECK(sq2.color.g == 160 && nearly(sq2.width, 5, 0.01f) && sq2.fill.b == 255 && sq2.lineStyle == LineStyle::Dashed);
   CHECK(readProps(*r, 0, 2).endEnd == LineEnd::ClosedArrow);
   const auto bytes = r->saveToMemory();
   CHECK(rawHas(bytes, "/Popup") && rawHas(bytes, "/Parent"));
@@ -1977,7 +1978,7 @@ TEST(annot_stamp_cjk_and_edit_cost) {
   int i = d->addAnnot(0, st);
   CHECK(i == 0);
   AnnotProps p = readProps(*d, 0, 0);
-  CHECK(p.text == st.text && p.ringText == st.ringText && near(p.rotation, -15));
+  CHECK(p.text == st.text && p.ringText == st.ringText && nearly(p.rotation, -15));
   CHECK(darkIn(*d, 0, p.rect, 450) > 40);
   // Repeated edits: each well under 5 ms. A replaced appearance stays in the file unreferenced
   // until a qpdf save, which drops it.
@@ -2114,7 +2115,7 @@ TEST(stamp_templates) {
   AnnotProps back;
   CHECK(loadStampTemplate(ds, uname, &back));
   CHECK(back.text == st.text && back.ringText == "HELLO" && back.subText == "Alice" &&
-        back.shape == StampShape::Ellipse && near(back.rotation, 12) && near(back.width, 3, 0.01f) &&
+        back.shape == StampShape::Ellipse && nearly(back.rotation, 12) && nearly(back.width, 3, 0.01f) &&
         back.color.g == 100 && back.rect.width() == 0);
   CHECK(loadStampTemplate(ds, "../escape", &back));  // the same sanitised file
   // A template places at its natural size around the rect's centre.
@@ -2126,9 +2127,9 @@ TEST(stamp_templates) {
   RectF r = readProps(*d, 0, 0).rect;
   CHECK(std::abs((r.left + r.right) / 2 - 300) < 1 && r.width() > 40);
   // The file is plain key=value text.
-  std::vector<uint8_t> raw;
-  std::ifstream f(ds + "/" + uname + ".stamp", std::ios::binary);
-  std::string text((std::istreambuf_iterator<char>(f)), {});
+  std::vector<uint8_t> raw;  // fileio: a UTF-8 path (std::ifstream uses the ANSI code page on Windows)
+  CHECK(fileio::readAll(ds + "/" + uname + ".stamp", &raw));
+  std::string text(raw.begin(), raw.end());
   CHECK(has(text, "text=Hello World\n") && has(text, "ring=HELLO\n") && !has(text, "rect="));
   CHECK(removeStampTemplate(ds, uname));
   CHECK(!loadStampTemplate(ds, uname, &back));
@@ -2145,7 +2146,7 @@ TEST(annot_props_legacy_stamp_textbox) {
   CHECK(d->addTextBox(0, {100, 600, 300, 540}, "Hello World", 12, {0, 0, 0, 255}));
   AnnotProps s = readProps(*d, 0, 0), t = readProps(*d, 0, 1);
   CHECK(s.type == AnnotType::Stamp && !s.isTextBox && s.text == "APPROVED" && s.color.r == 200);
-  CHECK(t.isTextBox && t.text == "Hello World" && near(t.fontSize, 12, 0.01f));
+  CHECK(t.isTextBox && t.text == "Hello World" && nearly(t.fontSize, 12, 0.01f));
   s.shape = StampShape::RoundRect, s.rotation = 10;
   CHECK(d->setAnnotProps(0, 0, s));
   CHECK(readProps(*d, 0, 0).shape == StampShape::RoundRect);
