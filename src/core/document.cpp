@@ -267,7 +267,9 @@ static bool writeFile(const std::string& path, const std::vector<uint8_t>& data)
     fileio::remove(tmp);
     return false;
   }
-  return fileio::replace(tmp, path);
+  if (fileio::replace(tmp, path)) return true;
+  fileio::remove(tmp);  // e.g. the target is open in another program (Windows)
+  return false;
 }
 
 static std::string lastErrorString() {
@@ -1741,11 +1743,11 @@ bool Document::saveWithQpdf(const std::string& path, const WriteOptions& opt, st
     if (error) *error = "PDFium failed to serialise the document";
     return false;
   }
+  const std::string tmp = path + ".easypdf-tmp";
   try {
     QPDF q;
     q.processMemoryFile("document", reinterpret_cast<const char*>(bytes.data()), bytes.size(),
                         password_.empty() ? nullptr : password_.c_str());
-    std::string tmp = path + ".easypdf-tmp";
     {
       QPDFWriter w(q, tmp.c_str());
       if (opt.encrypt) {
@@ -1770,11 +1772,13 @@ bool Document::saveWithQpdf(const std::string& path, const WriteOptions& opt, st
     }
     releaseFile(path);
     if (!fileio::replace(tmp, path)) {
+      fileio::remove(tmp);
       if (error) *error = "cannot write file: " + path;
       return false;
     }
     return true;
   } catch (std::exception& e) {
+    fileio::remove(tmp);  // a half-written copy
     if (error) *error = std::string("qpdf: ") + e.what();
     return false;
   }

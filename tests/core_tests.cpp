@@ -15,6 +15,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/stat.h>
 #endif
 
 #include "test_support.h"
@@ -561,6 +563,24 @@ TEST(stream_release_before_rewrite_in_place) {
   CHECK(d->pageCount() == 2 && d->pageText(1).find("Hello World page 2") != std::string::npos);
   CHECK(darkPixels(d->renderPage(1, 1.0f)) > 300);
   CHECK(Document::openMemory(d->saveToMemory())->pageCount() == 2);
+}
+
+// A save that cannot replace its target leaves no temporary file behind.
+TEST(save_failure_leaves_no_temp_file) {
+  const std::string dir = "t_dir_target.pdf";  // a directory where the file would go
+#ifdef _WIN32
+  CreateDirectoryA(dir.c_str(), nullptr);
+#else
+  ::mkdir(dir.c_str(), 0755);
+#endif
+  auto d = makeTextDoc(1);
+  std::string err;
+  CHECK(!d->save(dir, false, &err));
+  CHECK(!std::ifstream(dir + ".easypdf-tmp").good());
+#if EASYPDF_WITH_QPDF_TEST
+  CHECK(!d->saveWithQpdf(dir, Document::WriteOptions(), &err));
+  CHECK(!std::ifstream(dir + ".easypdf-tmp").good());
+#endif
 }
 
 #ifdef _WIN32
