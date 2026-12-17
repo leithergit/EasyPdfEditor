@@ -20,7 +20,7 @@
 | 文件 | 类型 | 函数 | 简介 |
 |---|---|---|---|
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
-| `src/core/easypdf/document.h` | 18 | 118 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/document.h` | 19 | 132 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
 | `src/core/easypdf/signature.h` | 5 | 7 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
@@ -31,16 +31,16 @@
 | `src/app/dialogs.h` | 1 | 9 |  |
 | `src/app/icons.h` | 0 | 5 |  |
 | `src/app/instance.h` | 0 | 2 |  |
-| `src/app/mainwindow.h` | 2 | 16 |  |
+| `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
-| `src/app/pageview.h` | 4 | 76 |  |
-| `src/app/sidebar.h` | 1 | 22 |  |
+| `src/app/pageview.h` | 4 | 87 |  |
+| `src/app/sidebar.h` | 1 | 25 |  |
 | `src/app/signdialogs.h` | 0 | 3 | Digital signature dialogs (sign, list/verify). |
 | `src/app/starttrace.h` | 0 | 6 | Opt-in start-up trace (EASYPDF_STARTUP_TRACE=1 or --startup-trace). |
 | `src/app/theme.h` | 0 | 4 |  |
 | `src/cli/main.cpp` | — | 73 个命令 | easypdf-cli 命令行命令 |
 
-合计：55 个类型，321 个函数，73 个命令行命令。
+合计：56 个类型，350 个函数，73 个命令行命令。
 
 ## src/core/easypdf/convert.h
 
@@ -75,6 +75,7 @@
 | `savePng` | Image | `bool savePng(const std::string& path) const` |  |
 | `SearchHit` | easypdf | `struct SearchHit { page, charIndex, charCount, rects }` |  |
 | `OutlineItem` | easypdf | `struct OutlineItem { title, page, top, children }` |  |
+| `OutlineNode` | easypdf | `struct OutlineNode { title, page, top, handle, hasChildren }` | One level of the bookmark tree, read on demand (big files can have 100 000 bookmarks). `handle` is valid while the document lives; pass it to outlineChildren() for the next level. |
 | `AttachmentInfo` | easypdf | `struct AttachmentInfo { name, size }` |  |
 | `PageObjectInfo` | easypdf | `struct PageObjectInfo { index, type, bounds, text, fontSize }` | One object in a page's content (text run, path, image, shading, form XObject). |
 | `Type` | PageObjectInfo | `enum Type { Unknown, Text, Path, ImageObj, Shading, Form }` |  |
@@ -87,14 +88,16 @@
 | `shutdownLibrary` | easypdf | `void shutdownLibrary()` | （同上） |
 | `Document` | easypdf | `class Document { onFormInvalidate }` |  |
 | `~Document` | Document | `~Document()` | [析构] |
-| `History` | easypdf | `class History` | Snapshot-based undo/redo history. |
-| `History` | History | `explicit History(size_t maxSteps = 50)` | [构造] |
+| `History` | easypdf | `class History` | Snapshot-based undo/redo history, bounded by steps and by bytes (oldest dropped first; the newest undo step and the next redo step are always kept, however big). |
+| `History` | History | `explicit History(size_t maxSteps = 50, size_t maxBytes = size_t(1) <<30)` | [构造] |
 | `push` | History | `void push(std::vector<uint8_t> snapshot)` | state *before* an edit |
 | `canUndo` | History | `bool canUndo() const` |  |
 | `canRedo` | History | `bool canRedo() const` |  |
 | `undo` | History | `std::vector<uint8_t> undo(std::vector<uint8_t> current)` | `current` is the present state; returns the state to restore. |
 | `redo` | History | `std::vector<uint8_t> redo(std::vector<uint8_t> current)` |  |
 | `clear` | History | `void clear()` |  |
+| `undoSteps` | History | `size_t undoSteps() const` |  |
+| `bytes` | History | `size_t bytes() const` | held by undo and redo steps |
 | `TextDiffLine` | easypdf | `struct TextDiffLine { op, pageA, pageB, text }` | Line-based text comparison of two documents. |
 | `compareText` | easypdf | `std::vector<TextDiffLine> compareText(Document& a, Document& b)` | （同上） |
 | `utf8ToUtf16` | easypdf | `std::u16string utf8ToUtf16(const std::string& s)` | UTF helpers |
@@ -106,7 +109,7 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `open` | Document | `static std::unique_ptr<Document> open(const std::string& path, const std::string& password = {}, std::string* error = nullptr, bool* needsPassword = nullptr)` | The whole file is read into memory so the original can be overwritten on save. |
+| `open` | Document | `static std::unique_ptr<Document> open(const std::string& path, const std::string& password = {}, std::string* error = nullptr, bool* needsPassword = nullptr)` | Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read into memory. Bigger ones are streamed: the file stays open (on Windows other programs may read it but not change it) and PDFium reads the parts it needs. Saving over it works on every platform (see releaseFile). |
 | `openMemory` | Document | `static std::unique_ptr<Document> openMemory(std::vector<uint8_t> data, const std::string& password = {}, std::string* error = nullptr, bool* needsPassword = nullptr)` | （同上） |
 | `createNew` | Document | `static std::unique_ptr<Document> createNew()` |  |
 
@@ -120,7 +123,12 @@
 | `signatureCount` | Document | `int signatureCount()` | signature fields with a value (cheap: PDFium only) |
 | `requireFullSave` | Document | `void requireFullSave()` | set by redact(); for other destructive ops |
 | `clone` | Document | `std::unique_ptr<Document> clone()` | via save+reload (used for undo snapshots) |
-| `sourceBytes` | Document | `const std::vector<uint8_t>& sourceBytes() const` | The bytes the document was opened from (unchanged by later edits). Signatures are checked against these; saveToMemory() would rewrite the file. |
+| `sourceBytes` | Document | `std::vector<uint8_t> sourceBytes() const` | The bytes the document was opened from (unchanged by later edits). Signatures are checked against these; saveToMemory() would rewrite the file. A copy: for a streamed document the file is read. |
+| `sourcePath` | Document | `const std::string& sourcePath() const` | The file open() was given ("" for openMemory / createNew). |
+| `isStreamed` | Document | `bool isStreamed() const` | still reads from its file (not detached) |
+| `streamsFrom` | Document | `bool streamsFrom(const std::string& path) const` | same file (by identity, not name) |
+| `detachFromFile` | Document | `bool detachFromFile()` | Reads the rest of the file into memory and closes it; later reads come from memory. Idempotent; false (and still streamed) when the file cannot be read. |
+| `releaseFile` | Document | `static void releaseFile(const std::string& path, bool inPlace = false)` | Call before anything writes `path`: every open document streamed from that file is detached first. Needed on Windows (the open file cannot be replaced) and, everywhere, when the file is rewritten in place (`inPlace`); a replace-by-rename on POSIX leaves the open file intact and costs nothing. Document::save and saveWithQpdf call it themselves. |
 
 ### Info
 
@@ -130,7 +138,8 @@
 | `pageSize` | Document | `SizeF pageSize(int page) const` | displayed size (rotation applied) |
 | `pageRotation` | Document | `int pageRotation(int page) const` | quarter turns clockwise, 0..3 |
 | `metadata` | Document | `std::string metadata(const std::string& key) const` | Title, Author, Subject, Keywords, Creator, Producer |
-| `outline` | Document | `std::vector<OutlineItem> outline() const` |  |
+| `outline` | Document | `std::vector<OutlineItem> outline() const` | the whole tree (reads every bookmark) |
+| `outlineChildren` | Document | `std::vector<OutlineNode> outlineChildren(const void* parent = nullptr) const` | nullptr = top |
 | `fileVersion` | Document | `int fileVersion() const` |  |
 | `isEncrypted` | Document | `bool isEncrypted() const` |  |
 | `password` | Document | `const std::string& password() const` |  |
@@ -143,7 +152,7 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `renderPage` | Document | `Image renderPage(int page, float scale, bool annotations = true, bool forms = true)` |  |
-| `renderThumbnail` | Document | `Image renderThumbnail(int page, int maxSide)` |  |
+| `renderThumbnail` | Document | `Image renderThumbnail(int page, int maxSide)` | leaves the page cache as it was |
 | `deviceToPage` | Document | `PointF deviceToPage(int page, float scale, float dx, float dy)` | Device <-> page coordinates for a page rendered at `scale` with its top-left at (0,0). |
 | `pageToDevice` | Document | `void pageToDevice(int page, float scale, PointF p, float* dx, float* dy)` | （同上） |
 
@@ -196,6 +205,7 @@
 | `addNote` | Document | `bool addNote(int page, PointF at, const std::string& text, Color c = {255, 220, 0, 255}, const std::string& author = {})` |  |
 | `setAnnotationContents` | Document | `bool setAnnotationContents(int page, int index, const std::string& text)` |  |
 | `addLink` | Document | `bool addLink(int page, RectF r, const std::string& uri)` | Web link (URI action) over a rectangle. |
+| `linkAt` | Document | `int linkAt(int page, PointF p, std::string* uri = nullptr, int* destPage = nullptr)` | Link under p: its index in annotations() (for removeAnnotation), or -1. `uri` gets a web address (empty for an internal link), `destPage` the target page of an internal link. |
 | `addLine` | Document | `bool addLine(int page, PointF from, PointF to, Color c, float width, bool arrow, const std::string& contents = {})` | Line or arrow (stored as an ink annotation so every viewer draws it). |
 | `addTextBox` | Document | `bool addTextBox(int page, RectF r, const std::string& text, float fontSize, Color c, const std::string& fontFile = {}, bool border = true, std::string* error = nullptr)` | Text box / typewriter comment (a stamp annotation that draws the text). |
 | `addStamp` | Document | `bool addStamp(int page, PointF center, const std::string& text, Color c, const std::string& fontFile = {}, float fontSize = 22, std::string* error = nullptr)` | Rubber stamp with a framed word, e.g. "APPROVED". `center` in page space. |
@@ -212,9 +222,10 @@
 | `flattenPage` | Document | `bool flattenPage(int page)` |  |
 | `pageObjectCount` | Document | `int pageObjectCount(int page)` |  |
 | `pageObjects` | Document | `std::vector<PageObjectInfo> pageObjects(int page)` | Edit-object support. |
-| `pageObjectAt` | Document | `int pageObjectAt(int page, PointF p)` | topmost object under p, or -1 |
-| `movePageObject` | Document | `bool movePageObject(int page, int index, float dx, float dy)` |  |
-| `removePageObject` | Document | `bool removePageObject(int page, int index)` |  |
+| `pageObjectAt` | Document | `int pageObjectAt(int page, PointF p, int* type = nullptr)` | Topmost object under p, or -1; `type` gets its PageObjectInfo::Type. |
+| `objectImage` | Document | `Image objectImage(int page, int index)` | An image object's pixels as drawn (mask and matrix applied); null for other objects. |
+| `movePageObject` | Document | `bool movePageObject(int page, int index, float dx, float dy)` | （同上） |
+| `removePageObject` | Document | `bool removePageObject(int page, int index)` | （同上） |
 | `setTextObjectText` | Document | `bool setTextObjectText(int page, int index, const std::string& utf8, const std::string& fontFile = {}, std::string* error = nullptr)` | Replace the text of a text object. Keeps the original font when it can show every new character (all characters already appear in the old text); otherwise the object is re-created at the same place with Helvetica or `fontFile`. |
 | `redact` | Document | `int redact(int page, const std::vector<RectF>& rects, Color fill = {0, 0, 0, 255})` | Redaction: permanently removes text, paths and annotations under the rectangles, blanks the covered pixels of images and draws filled boxes. Returns the number of objects removed or changed, or -1 on failure. |
 
@@ -251,10 +262,14 @@
 | `WriteOptions` | Document | `struct WriteOptions { userPassword, ownerPassword, encrypt, allowPrint, allowModify, allowCopy, optimize, linearize }` |  |
 | `saveWithQpdf` | Document | `bool saveWithQpdf(const std::string& path, const WriteOptions& opt, std::string* error = nullptr)` |  |
 | `handle` | Document | `fpdf_document_t__* handle() const` | Low-level access |
-| `page` | Document | `fpdf_page_t__* page(int index)` | cached; valid until a page-structure change |
+| `page` | Document | `fpdf_page_t__* page(int index)` | cached; valid until a page-structure change or release |
+| `loadedPageIndex` | Document | `int loadedPageIndex(const fpdf_page_t__* p) const` | index of a cached page, -1 = none |
 | `textPage` | Document | `fpdf_textpage_t__* textPage(int index)` | cached text page |
 | `closePages` | Document | `void closePages()` | drop cached page handles |
 | `releasePage` | Document | `void releasePage(int index)` | Drop one cached page (and its text page), e.g. after a bulk scan visited it. Edits are already written by every editing call, so nothing is lost. |
+| `isPageLoaded` | Document | `bool isPageLoaded(int index) const` |  |
+| `loadedPageCount` | Document | `int loadedPageCount() const` |  |
+| `releasePagesExcept` | Document | `void releasePagesExcept(const std::vector<int>& keep)` | Drops every cached page not in `keep` (sorted or not); bounds memory on long documents. |
 | `modified` | Document | `bool modified() const` |  |
 | `setModified` | Document | `void setModified(bool m)` |  |
 
@@ -489,6 +504,7 @@
 | `tabAt` | MainWindow | `DocumentTab* tabAt(int index) const` |  |
 | `setCurrentIndex` | MainWindow | `void setCurrentIndex(int index)` |  |
 | `closeTab` | MainWindow | `bool closeTab(int index)` | asks to save a modified document; false = cancelled |
+| `contextMenu` | MainWindow | `QMenu* contextMenu(const QPoint& pos)` | The document area's context menu for `pos` (current view, viewport coordinates), by what is there: selected text, an annotation, a link, an image (any object with Edit Object), a page, or the gray area. Page actions in it (rotate, delete, ...) work on that page while the menu lives. The caller owns the menu (tests inspect and trigger it without exec). |
 | `closeEvent` | MainWindow | `void closeEvent(QCloseEvent*) override` | [受保护] |
 | `dragEnterEvent` | MainWindow | `void dragEnterEvent(QDragEnterEvent*) override` | [受保护] |
 | `dropEvent` | MainWindow | `void dropEvent(QDropEvent*) override` | [受保护] |
@@ -510,7 +526,7 @@
 | `TextSearch` | (全局) | `struct TextSearch { hits, index, query }` | Find-bar state. A new query, or the first step after reset() (new document, undo, transform), searches the document again; later steps cycle through the hits. |
 | `reset` | TextSearch | `void reset()` |  |
 | `step` | TextSearch | `int step(easypdf::Document& doc, const QString& q, bool forward, int fromPage)` | A new search starts at the first hit on or after `fromPage`. Returns the hit index, -1 = none. |
-| `PageView` | (全局) | `class PageView : public QAbstractScrollArea` |  |
+| `PageView` | (全局) | `class PageView : public QAbstractScrollArea { kMaxLoadedPages }` |  |
 | `Tool` | PageView | `enum class Tool { Select, Hand, Highlight, Underline, StrikeOut, Squiggly, Ink, Rect, Ellipse, Line, Arrow, Note, Text, TextBox, Stamp, Link, Image, Eraser, Redact, Crop, Measure, EditObject, FormField }` |  |
 | `FitMode` | PageView | `enum class FitMode { None, Width, Page }` |  |
 | `PageView` | PageView | `explicit PageView(QWidget* parent = nullptr)` | [构造] |
@@ -534,12 +550,18 @@
 | `clearSearch` | PageView | `void clearSearch()` | （同上） |
 | `selectedText` | PageView | `QString selectedText() const` |  |
 | `hasSelection` | PageView | `bool hasSelection() const` |  |
+| `selectionPage` | PageView | `int selectionPage() const` |  |
 | `clearSelection` | PageView | `void clearSelection()` |  |
+| `markupSelection` | PageView | `bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {})` | Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly), with an optional comment; the selection goes. False when nothing is selected. |
+| `redactSelection` | PageView | `void redactSelection()` | marks the selected text for redaction (applied later) |
 | `hasSelectedAnnotation` | PageView | `bool hasSelectedAnnotation() const` |  |
+| `selectAnnotation` | PageView | `void selectAnnotation(int page, int index)` | index from Document::annotationAt |
 | `deleteSelectedAnnotation` | PageView | `void deleteSelectedAnnotation()` |  |
+| `editAnnotation` | PageView | `void editAnnotation(int page, int index)` | asks for its comment |
 | `addTextBox` | PageView | `bool addTextBox(int page, const easypdf::RectF& r, const QString& text, float fontSize = 12)` | Tool actions (the mouse handlers ask for input, then call these; tests call them directly). |
 | `addStamp` | PageView | `bool addStamp(int page, easypdf::PointF center, const QString& text)` |  |
 | `addLink` | PageView | `bool addLink(int page, const easypdf::RectF& r, const QString& url)` |  |
+| `placeAt` | PageView | `void placeAt(Tool t, int page, const QPoint& a, const QPoint& b, const QColor& c = {})` | Note, Text, TextBox and Stamp tools: asks for the text and places it as a click (a = b) or drag from a to b (viewport points) would. `c` overrides the colour for this one item. |
 | `cropPages` | PageView | `bool cropPages(int page, const easypdf::RectF& r, bool allPages)` |  |
 | `addRedactMark` | PageView | `void addRedactMark(int page, const easypdf::RectF& r)` | Redaction marks: collected with the Redact tool (or search), applied in one go. |
 | `addRedactMarks` | PageView | `void addRedactMarks(const std::vector<easypdf::SearchHit>& hits)` | （同上） |
@@ -553,6 +575,7 @@
 | `moveSelectedObject` | PageView | `bool moveSelectedObject(float dx, float dy)` | （同上） |
 | `deleteSelectedObject` | PageView | `bool deleteSelectedObject()` | （同上） |
 | `setSelectedObjectText` | PageView | `bool setSelectedObjectText(const QString& text)` | （同上） |
+| `editSelectedObjectText` | PageView | `void editSelectedObjectText()` | asks for the new text of the selected text object |
 | `lastMeasurement` | PageView | `float lastMeasurement() const` | Measure tool: last measured distance in points; label "12.3 pt 4.34 mm 0.171 in". |
 | `measureLabel` | PageView | `static QString measureLabel(float points)` |  |
 | `setNightMode` | PageView | `void setNightMode(bool on)` | Display. |
@@ -565,9 +588,11 @@
 | `toViewport` | PageView | `QPointF toViewport(int page, easypdf::PointF p)` |  |
 | `toViewport` | PageView | `QRectF toViewport(int page, const easypdf::RectF& r)` |  |
 | `pageRectInViewport` | PageView | `QRect pageRectInViewport(int page) const` |  |
+| `pageAt` | PageView | `int pageAt(const QPoint& viewportPos) const` | -1 = outside the pages |
 | `invalidatePage` | PageView | `void invalidatePage(int page)` |  |
 | `invalidateAll` | PageView | `void invalidateAll()` |  |
 | `cachedPages` | PageView | `int cachedPages() const` | Rendered pages held (at most 24 while shown; a hidden view keeps only the pages it showed, so tabs in the background cost about one screenful each). |
+| `trimLoadedPages` | PageView | `void trimLoadedPages()` |  |
 | `currentPageChanged` | PageView | `void currentPageChanged(int page)` | [信号] |
 | `zoomChanged` | PageView | `void zoomChanged(float zoom)` | [信号] |
 | `aboutToModify` | PageView | `void aboutToModify()` | [信号] take an undo snapshot now |
@@ -575,6 +600,7 @@
 | `selectionChanged` | PageView | `void selectionChanged()` | [信号] |
 | `statusMessage` | PageView | `void statusMessage(const QString& msg)` | [信号] |
 | `rectDrawn` | PageView | `void rectDrawn(PageView::Tool tool, int page, easypdf::RectF r)` | [信号] Crop and FormField tools: a rectangle (page space) was dragged; the window decides. |
+| `contextMenuRequested` | PageView | `void contextMenuRequested(const QPoint& viewportPos, const QPoint& globalPos)` | [信号] Right click, Menu key or Shift+F10 (then at the selection, or the view's centre). |
 | `paintEvent` | PageView | `void paintEvent(QPaintEvent*) override` | [受保护] |
 | `resizeEvent` | PageView | `void resizeEvent(QResizeEvent*) override` | [受保护] |
 | `hideEvent` | PageView | `void hideEvent(QHideEvent*) override` | [受保护] |
@@ -585,6 +611,7 @@
 | `mouseDoubleClickEvent` | PageView | `void mouseDoubleClickEvent(QMouseEvent*) override` | [受保护] |
 | `wheelEvent` | PageView | `void wheelEvent(QWheelEvent*) override` | [受保护] |
 | `keyPressEvent` | PageView | `void keyPressEvent(QKeyEvent*) override` | [受保护] |
+| `contextMenuEvent` | PageView | `void contextMenuEvent(QContextMenuEvent*) override` | [受保护] |
 | `inputMethodEvent` | PageView | `void inputMethodEvent(QInputMethodEvent*) override` | [受保护] |
 | `inputMethodQuery` | PageView | `QVariant inputMethodQuery(Qt::InputMethodQuery q) const override` | [受保护] |
 
@@ -592,21 +619,24 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `Sidebar` | (全局) | `class Sidebar : public QTabWidget` | Left panel: page thumbnails (drag to reorder), bookmarks (editable), comments, the tag tree (Tagged PDF) and embedded files. |
+| `Sidebar` | (全局) | `class Sidebar : public QTabWidget` | Left panel: page thumbnails (drag to reorder), bookmarks (editable), comments, the tag tree (Tagged PDF) and embedded files. Built for big files: thumbnails are rendered only near the visible rows (and at most kMaxThumbs are kept), bookmarks load one level at a time when expanded, and the comment list is built only while its tab shows, a few pages per event-loop turn. Pages that these scans load are released again unless they were loaded before. |
 | `Sidebar` | Sidebar | `explicit Sidebar(QWidget* parent = nullptr)` | [构造] |
+| `~Sidebar` | Sidebar | `~Sidebar() override` | [析构] |
 | `setDocument` | Sidebar | `void setDocument(easypdf::Document* doc)` |  |
 | `refreshThumbnail` | Sidebar | `void refreshThumbnail(int page)` | -1 = all |
-| `refreshComments` | Sidebar | `void refreshComments()` |  |
+| `refreshComments` | Sidebar | `void refreshComments(int page = -1)` | Comments of one page after an edit (-1 = all). While the Comments tab is hidden this only notes what is out of date; the list is brought up to date when the tab shows. |
+| `commentsPending` | Sidebar | `bool commentsPending() const` | the comment list is not (yet) complete and current |
+| `renderedThumbnailCount` | Sidebar | `int renderedThumbnailCount() const` | thumbnails not placeholders |
 | `refreshAttachments` | Sidebar | `void refreshAttachments()` |  |
 | `setCurrentPage` | Sidebar | `void setCurrentPage(int page)` |  |
 | `selectedPages` | Sidebar | `std::vector<int> selectedPages() const` |  |
 | `setPageActions` | Sidebar | `void setPageActions(const QList<QAction*>& actions)` | thumbnail context menu |
 | `setNightMode` | Sidebar | `void setNightMode(bool on)` |  |
-| `outlineItems` | Sidebar | `std::vector<easypdf::OutlineItem> outlineItems() const` | Bookmarks as shown in the tree (after Add / Rename / Delete). |
+| `outlineItems` | Sidebar | `std::vector<easypdf::OutlineItem> outlineItems()` | Bookmarks as shown in the tree (after Add / Rename / Delete); loads every level first. |
 | `addBookmark` | Sidebar | `void addBookmark(const QString& title, int page, QTreeWidgetItem* after = nullptr)` | Bookmark editing without dialogs (the context menu prompts, then calls these). |
 | `renameBookmark` | Sidebar | `void renameBookmark(QTreeWidgetItem* item, const QString& title)` | （同上） |
 | `deleteBookmark` | Sidebar | `void deleteBookmark(QTreeWidgetItem* item)` | （同上） |
-| `bookmarkTree` | Sidebar | `QTreeWidget* bookmarkTree() const` | （同上） |
+| `bookmarkTree` | Sidebar | `QTreeWidget* bookmarkTree()` | filled on first use (the tab shows, an edit, this call) |
 | `takeBookmarkEdits` | Sidebar | `std::vector<easypdf::OutlineEdit> takeBookmarkEdits()` | Edits made since the last call, oldest first, for easypdf::editOutline (in place, so other bookmarks keep their actions and styles). outlineEdited() is queued: several can pile up. |
 | `addAttachment` | Sidebar | `bool addAttachment(const QString& name, const QByteArray& data)` | Embeds a file: undo snapshot + modified() only on success. False (nothing changed) when the name is empty or already used, or the document refuses it. |
 | `freeAttachmentName` | Sidebar | `QString freeAttachmentName(const QString& name) const` | `name` when no attachment uses it, otherwise "name (2).ext", "name (3).ext", ... |
@@ -731,7 +761,7 @@
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（84）
+### 页面操作（91）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -770,23 +800,28 @@
 | `insert` | easypdf-cli | `cli/main.cpp` | insert pages of OTHER before AT |
 | `insert-blank` | easypdf-cli | `cli/main.cpp` | insert an A4 page before AT (0 = end) |
 | `insertBlankPage` | Document | `core/easypdf/document.h` |  |
+| `isPageLoaded` | Document | `core/easypdf/document.h` |  |
+| `loadedPageCount` | Document | `core/easypdf/document.h` |  |
+| `loadedPageIndex` | Document | `core/easypdf/document.h` | index of a cached page, -1 = none |
 | `mediaBox` | Document | `core/easypdf/document.h` | Crop box in page space (the visible area); setCropBox with an empty r… |
 | `merge` | easypdf-cli | `cli/main.cpp` | concatenate documents |
 | `modified` | PageView | `app/pageview.h` | [信号] page content changed (-1 = all) |
 | `move` | easypdf-cli | `cli/main.cpp` | move pages before DEST |
 | `move-object` | easypdf-cli | `cli/main.cpp` | move a page object |
-| `movePageObject` | Document | `core/easypdf/document.h` |  |
+| `movePageObject` | Document | `core/easypdf/document.h` | An image object's pixels as drawn (mask and matrix applied); null for… |
 | `movePages` | Document | `core/easypdf/document.h` |  |
 | `moveSelectedObject` | PageView | `app/pageview.h` | Edit Object tool: the selected page object. |
 | `nUp` | Document | `core/easypdf/document.h` | N-up / resize helper. |
 | `nup` | easypdf-cli | `cli/main.cpp` | N-up imposition onto A4 |
+| `objectImage` | Document | `core/easypdf/document.h` | An image object's pixels as drawn (mask and matrix applied); null for… |
 | `objects` | easypdf-cli | `cli/main.cpp` | list page objects |
-| `page` | Document | `core/easypdf/document.h` | cached; valid until a page-structure change |
+| `page` | Document | `core/easypdf/document.h` | cached; valid until a page-structure change or release |
 | `page-numbers` | easypdf-cli | `cli/main.cpp` |  |
 | `pageActivated` | Sidebar | `app/sidebar.h` | [信号] |
+| `pageAt` | PageView | `app/pageview.h` | -1 = outside the pages |
 | `pageCount` | Document | `core/easypdf/document.h` |  |
 | `pageMoveRequested` | Sidebar | `app/sidebar.h` | [信号] |
-| `pageObjectAt` | Document | `core/easypdf/document.h` | topmost object under p, or -1 |
+| `pageObjectAt` | Document | `core/easypdf/document.h` | Topmost object under p, or -1; `type` gets its PageObjectInfo::Type. |
 | `pageObjectCount` | Document | `core/easypdf/document.h` |  |
 | `PageObjectInfo` | easypdf | `core/easypdf/document.h` | One object in a page's content (text run, path, image, shading, form… |
 | `pageObjects` | Document | `core/easypdf/document.h` | Edit-object support. |
@@ -795,7 +830,8 @@
 | `parsePageRange` | easypdf | `core/easypdf/document.h` | Parse "1-3,5,8-" (1-based, inclusive) into 0-based indices. |
 | `rectDrawn` | PageView | `app/pageview.h` | [信号] Crop and FormField tools: a rectangle (page space) was dragged;… |
 | `releasePage` | Document | `core/easypdf/document.h` | Drop one cached page (and its text page), e.g. after a bulk scan visi… |
-| `removePageObject` | Document | `core/easypdf/document.h` |  |
+| `releasePagesExcept` | Document | `core/easypdf/document.h` | Drops every cached page not in `keep` (sorted or not); bounds memory… |
+| `removePageObject` | Document | `core/easypdf/document.h` | An image object's pixels as drawn (mask and matrix applied); null for… |
 | `reverse` | easypdf-cli | `cli/main.cpp` | reverse the page order |
 | `reversePages` | Document | `core/easypdf/document.h` |  |
 | `rotate` | easypdf-cli | `cli/main.cpp` | rotate pages by 90/180/270 |
@@ -812,6 +848,7 @@
 | `split` | easypdf-cli | `cli/main.cpp` | one file per page |
 | `toPage` | PageView | `app/pageview.h` | Coordinate helpers (viewport <-> PDF page space). |
 | `toQImage` | PageView | `app/pageview.h` | BGRA page image -> QImage (deep copy); `invert` = night mode (brightn… |
+| `trimLoadedPages` | PageView | `app/pageview.h` |  |
 | `Type` | PageObjectInfo | `core/easypdf/document.h` |  |
 | `watermark` | easypdf-cli | `cli/main.cpp` |  |
 | `xfa-flatten` | easypdf-cli | `cli/main.cpp` | static PDF of a dynamic form (needs plugins/xfa) |
@@ -820,7 +857,7 @@
 | `xfaImportDataDialog` | (全局) | `app/convertdialogs.h` | Loads XFA form data from an XML file into a copy of the PDF; returns… |
 | `XfaImportReport` | easypdf | `core/easypdf/xfa.h` |  |
 
-### 批注（34）
+### 批注（40）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -843,23 +880,29 @@
 | `annots` | easypdf-cli | `cli/main.cpp` | list annotations |
 | `AnnotType` | easypdf | `core/easypdf/document.h` |  |
 | `annotTypeName` | easypdf | `core/easypdf/document.h` |  |
+| `commentsPending` | Sidebar | `app/sidebar.h` | the comment list is not (yet) complete and current |
+| `contextMenu` | MainWindow | `app/mainwindow.h` | The document area's context menu for `pos` (current view, viewport co… |
 | `delete-annot` | easypdf-cli | `cli/main.cpp` | remove an annotation |
 | `deleteSelectedAnnotation` | PageView | `app/pageview.h` |  |
+| `editAnnotation` | PageView | `app/pageview.h` | asks for its comment |
 | `hasSelectedAnnotation` | PageView | `app/pageview.h` |  |
 | `highlight` | easypdf-cli | `cli/main.cpp` |  |
 | `ink` | easypdf-cli | `cli/main.cpp` | freehand ink stroke |
 | `link` | easypdf-cli | `cli/main.cpp` | web link over a rectangle |
+| `linkAt` | Document | `core/easypdf/document.h` | Link under p: its index in annotations() (for removeAnnotation), or -… |
+| `markupSelection` | PageView | `app/pageview.h` | Marks up the selected text (Highlight / Underline / StrikeOut / Squig… |
 | `note` | easypdf-cli | `cli/main.cpp` | sticky-note annotation |
 | `rect` | easypdf-cli | `cli/main.cpp` |  |
-| `refreshComments` | Sidebar | `app/sidebar.h` |  |
+| `refreshComments` | Sidebar | `app/sidebar.h` | Comments of one page after an edit (-1 = all). |
 | `removeAnnotation` | Document | `core/easypdf/document.h` |  |
+| `selectAnnotation` | PageView | `app/pageview.h` | index from Document::annotationAt |
 | `setAnnotationContents` | Document | `core/easypdf/document.h` |  |
 | `setAnnotColor` | PageView | `app/pageview.h` |  |
 | `setStrokeWidth` | PageView | `app/pageview.h` |  |
 | `stamp` | easypdf-cli | `cli/main.cpp` |  |
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
 
-### 文字（53）
+### 文字（56）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -874,6 +917,7 @@
 | `compare` | easypdf-cli | `cli/main.cpp` | text diff (+/-); exit 0 identical, 1 different |
 | `compareText` | easypdf | `core/easypdf/document.h` | Line-based text comparison of two documents. |
 | `edit-text` | easypdf-cli | `cli/main.cpp` | replace the text of a text object |
+| `editSelectedObjectText` | PageView | `app/pageview.h` | asks for the new text of the selected text object |
 | `hasSelection` | PageView | `app/pageview.h` |  |
 | `isLatin` | PageView | `app/pageview.h` | True when the built-in Helvetica can show `s` (Latin-1 only); otherwi… |
 | `ocr` | easypdf-cli | `cli/main.cpp` |  |
@@ -892,6 +936,7 @@
 | `OcrWord` | easypdf | `core/easypdf/ocr.h` | One recognised word, page space. |
 | `pageHasText` | easypdf | `core/easypdf/ocr.h` | True when the page has extractable text (other than white space). |
 | `pageText` | Document | `core/easypdf/document.h` |  |
+| `placeAt` | PageView | `app/pageview.h` | Note, Text, TextBox and Stamp tools: asks for the text and places it… |
 | `pluginMissingText` | (全局) | `app/dialogs.h` | For a missing plugin `id`: `what` (e.g. "The OCR plugin is not instal… |
 | `pluginSearchDirs` | easypdf | `core/easypdf/plugins.h` | Folders searched, in order: $EASYPDF_PLUGIN_PATH (';' or ':' separate… |
 | `reset` | TextSearch | `app/pageview.h` |  |
@@ -900,6 +945,7 @@
 | `SearchHit` | easypdf | `core/easypdf/document.h` |  |
 | `selectedText` | PageView | `app/pageview.h` |  |
 | `selectionChanged` | PageView | `app/pageview.h` | [信号] |
+| `selectionPage` | PageView | `app/pageview.h` |  |
 | `setCjkFont` | PageView | `app/pageview.h` |  |
 | `setSearchHits` | PageView | `app/pageview.h` | Search highlighting |
 | `setSelectedObjectText` | PageView | `app/pageview.h` | Edit Object tool: the selected page object. |
@@ -955,7 +1001,7 @@
 | `xfa-info` | easypdf-cli | `cli/main.cpp` | XFA type, packets, AcroForm fields |
 | `xfaNotice` | (全局) | `app/convertdialogs.h` | One line for an info bar when doc is an XFA form, "" otherwise (cheap… |
 
-### 结构/标签/书签（44）
+### 结构/标签/书签（46）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -973,7 +1019,7 @@
 | `AutotagReport` | easypdf | `core/easypdf/structure.h` |  |
 | `bookmarks-auto` | easypdf-cli | `cli/main.cpp` | bookmarks from headings |
 | `bookmarks-set` | easypdf-cli | `cli/main.cpp` | bookmarks from lines "level<TAB>page<TAB>title" |
-| `bookmarkTree` | Sidebar | `app/sidebar.h` | Bookmark editing without dialogs (the context menu prompts, then call… |
+| `bookmarkTree` | Sidebar | `app/sidebar.h` | filled on first use (the tab shows, an edit, this call) |
 | `deleteBookmark` | Sidebar | `app/sidebar.h` | Bookmark editing without dialogs (the context menu prompts, then call… |
 | `detectHeadings` | easypdf | `core/easypdf/structure.h` | Find heading lines (larger font than the body text) and nest them by… |
 | `editOutline` | easypdf | `core/easypdf/structure.h` | Edit one bookmark in place; every other item keeps its action and att… |
@@ -984,11 +1030,13 @@
 | `metadata` | Document | `core/easypdf/document.h` | Title, Author, Subject, Keywords, Creator, Producer |
 | `modified` | Sidebar | `app/sidebar.h` | [信号] attachments changed |
 | `Op` | OutlineEdit | `core/easypdf/structure.h` |  |
-| `outline` | Document | `core/easypdf/document.h` |  |
+| `outline` | Document | `core/easypdf/document.h` | the whole tree (reads every bookmark) |
+| `outlineChildren` | Document | `core/easypdf/document.h` | nullptr = top |
 | `OutlineEdit` | easypdf | `core/easypdf/structure.h` | Edit one bookmark in place; every other item keeps its action and att… |
 | `outlineEdited` | Sidebar | `app/sidebar.h` | [信号] apply takeBookmarkEdits() to the document |
 | `OutlineItem` | easypdf | `core/easypdf/document.h` |  |
-| `outlineItems` | Sidebar | `app/sidebar.h` | Bookmarks as shown in the tree (after Add / Rename / Delete). |
+| `outlineItems` | Sidebar | `app/sidebar.h` | Bookmarks as shown in the tree (after Add / Rename / Delete); loads e… |
+| `OutlineNode` | easypdf | `core/easypdf/document.h` | One level of the bookmark tree, read on demand (big files can have 10… |
 | `page-labels` | easypdf-cli | `cli/main.cpp` | e.g. "1:r,5:D" (page:style[:prefix[:first]]) |
 | `pageLabel` | Document | `core/easypdf/document.h` | "" when the document defines no page labels |
 | `PageLabelRange` | easypdf | `core/easypdf/structure.h` |  |
@@ -1004,7 +1052,7 @@
 | `takeBookmarkEdits` | Sidebar | `app/sidebar.h` | Edits made since the last call, oldest first, for easypdf::editOutlin… |
 | `writeOutline` | easypdf | `core/easypdf/structure.h` | Replace the outline; an empty list removes it. |
 
-### 安全/加密（29）
+### 安全/加密（31）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1020,6 +1068,8 @@
 | `redact` | Document | `core/easypdf/document.h` | Redaction: permanently removes text, paths and annotations under the… |
 | `redact` | easypdf-cli | `cli/main.cpp` |  |
 | `redactionCount` | PageView | `app/pageview.h` |  |
+| `redactSelection` | PageView | `app/pageview.h` | marks the selected text for redaction (applied later) |
+| `releaseFile` | Document | `core/easypdf/document.h` | Call before anything writes `path`: every open document streamed from… |
 | `removeRedactMarks` | PageView | `app/pageview.h` | Takes back marks added by addRedactMarks (one equal mark per rect; ot… |
 | `sanitize` | easypdf | `core/easypdf/structure.h` |  |
 | `sanitize` | easypdf-cli | `cli/main.cpp` |  |
@@ -1038,7 +1088,7 @@
 | `total` | SanitizeReport | `core/easypdf/structure.h` |  |
 | `xfaInfo` | easypdf | `core/easypdf/xfa.h` | Full report (qpdf). |
 
-### 渲染（21）
+### 渲染（22）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1052,8 +1102,9 @@
 | `PageView` | (全局) | `app/pageview.h` |  |
 | `refreshThumbnail` | Sidebar | `app/sidebar.h` | -1 = all |
 | `render` | easypdf-cli | `cli/main.cpp` | render one page |
+| `renderedThumbnailCount` | Sidebar | `app/sidebar.h` | thumbnails not placeholders |
 | `renderPage` | Document | `core/easypdf/document.h` |  |
-| `renderThumbnail` | Document | `core/easypdf/document.h` |  |
+| `renderThumbnail` | Document | `core/easypdf/document.h` | leaves the page cache as it was |
 | `setZoom` | PageView | `app/pageview.h` |  |
 | `toViewport` | PageView | `app/pageview.h` |  |
 | `toViewport` | PageView | `app/pageview.h` |  |
@@ -1079,7 +1130,7 @@
 | `img2pdf` | easypdf-cli | `cli/main.cpp` | images to PDF |
 | `needsFullSave` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
 | `officePluginAvailable` | easypdf | `core/easypdf/convert.h` | file check only; nothing is loaded |
-| `openMemory` | Document | `core/easypdf/document.h` | The whole file is read into memory so the original can be overwritten… |
+| `openMemory` | Document | `core/easypdf/document.h` | Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read in… |
 | `requireFullSave` | Document | `core/easypdf/document.h` | set by redact(); for other destructive ops |
 | `save` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
 | `saveToMemory` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
@@ -1088,7 +1139,7 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（109）
+### 其他（116）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1100,6 +1151,7 @@
 | `begin` | starttrace | `app/starttrace.h` | Call first thing in main(); returns whether tracing is on. |
 | `Bytes` | easypdf | `core/easypdf/structure.h` |  |
 | `Bytes` | easypdf | `core/easypdf/xfa.h` |  |
+| `bytes` | History | `core/easypdf/document.h` | held by undo and redo steps |
 | `canRedo` | History | `core/easypdf/document.h` |  |
 | `canUndo` | History | `core/easypdf/document.h` |  |
 | `certs` | easypdf-cli | `cli/main.cpp` | certificates available for signing (store, tokens) |
@@ -1107,12 +1159,14 @@
 | `closeTab` | MainWindow | `app/mainwindow.h` | asks to save a modified document; false = cancelled |
 | `Color` | easypdf | `core/easypdf/document.h` |  |
 | `commonName` | easypdf | `core/easypdf/signature.h` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice… |
+| `contextMenuRequested` | PageView | `app/pageview.h` | [信号] Right click, Menu key or Shift+F10 (then at the selection, or th… |
 | `conversionFormats` | easypdf | `core/easypdf/convert.h` | "from>to" pairs the plugin can do on this machine right now, e.g. "do… |
 | `createNew` | Document | `core/easypdf/document.h` |  |
 | `currentDoc` | MainWindow | `app/mainwindow.h` |  |
 | `currentIndex` | MainWindow | `app/mainwindow.h` |  |
 | `currentTab` | MainWindow | `app/mainwindow.h` | Tabs. Every action works on the current tab; plugin dialogs take *cur… |
 | `detach` | easypdf-cli | `cli/main.cpp` | save an embedded file |
+| `detachFromFile` | Document | `core/easypdf/document.h` | Reads the rest of the file into memory and closes it; later reads com… |
 | `Document` | easypdf | `core/easypdf/document.h` |  |
 | `document` | PageView | `app/pageview.h` |  |
 | `DocumentTab` | (全局) | `app/mainwindow.h` | One open PDF: everything that differs between tabs. |
@@ -1129,7 +1183,7 @@
 | `handle` | Document | `core/easypdf/document.h` | Low-level access |
 | `height` | RectF | `core/easypdf/document.h` |  |
 | `help` | easypdf-cli | `cli/main.cpp` |  |
-| `History` | easypdf | `core/easypdf/document.h` | Snapshot-based undo/redo history. |
+| `History` | easypdf | `core/easypdf/document.h` | Snapshot-based undo/redo history, bounded by steps and by bytes (olde… |
 | `iconDarkMode` | (全局) | `app/icons.h` |  |
 | `iconNames` | (全局) | `app/icons.h` | Every icon name makeIcon() knows (handy for tests / icon sheets). |
 | `Image` | easypdf | `core/easypdf/document.h` | 32-bit BGRA image, top-down rows. |
@@ -1138,6 +1192,7 @@
 | `installStyle` | theme | `app/theme.h` | Installs the application style. |
 | `isDark` | theme | `app/theme.h` | The scheme last passed to apply(). |
 | `isNull` | Image | `core/easypdf/document.h` |  |
+| `isStreamed` | Document | `core/easypdf/document.h` | still reads from its file (not detached) |
 | `lastMeasurement` | PageView | `app/pageview.h` | Measure tool: last measured distance in points; label "12.3 pt 4.34 m… |
 | `line` | easypdf-cli | `cli/main.cpp` |  |
 | `listSigningCerts` | easypdf | `core/easypdf/signature.h` | Certificates the plugin can sign with (Windows certificate store "MY"… |
@@ -1151,7 +1206,7 @@
 | `name` | DocumentTab | `app/mainwindow.h` | file name, or "Untitled" |
 | `nightMode` | PageView | `app/pageview.h` | Display. |
 | `normalized` | RectF | `core/easypdf/document.h` |  |
-| `open` | Document | `core/easypdf/document.h` | The whole file is read into memory so the original can be overwritten… |
+| `open` | Document | `core/easypdf/document.h` | Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read in… |
 | `openFile` | MainWindow | `app/mainwindow.h` | Opens `path` in a new tab, or shows its tab when it is already open. |
 | `openFiles` | MainWindow | `app/mainwindow.h` | one tab each; waits while a dialog is open |
 | `pluginAvailable` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
@@ -1180,7 +1235,9 @@
 | `SigningCert` | easypdf | `core/easypdf/signature.h` |  |
 | `SizeF` | easypdf | `core/easypdf/document.h` |  |
 | `sourceBytes` | Document | `core/easypdf/document.h` | The bytes the document was opened from (unchanged by later edits). |
+| `sourcePath` | Document | `core/easypdf/document.h` | The file open() was given ("" for openMemory / createNew). |
 | `statusMessage` | PageView | `app/pageview.h` | [信号] |
+| `streamsFrom` | Document | `core/easypdf/document.h` | same file (by identity, not name) |
 | `systemPrefersDark` | theme | `app/theme.h` | True when the OS asks for dark mode (QStyleHints::colorScheme, Qt >=… |
 | `tabAt` | MainWindow | `app/mainwindow.h` |  |
 | `tabCount` | MainWindow | `app/mainwindow.h` |  |
@@ -1189,6 +1246,7 @@
 | `tool` | PageView | `app/pageview.h` |  |
 | `unattach` | easypdf-cli | `cli/main.cpp` | remove an embedded file |
 | `undo` | History | `core/easypdf/document.h` | `current` is the present state; returns the state to restore. |
+| `undoSteps` | History | `core/easypdf/document.h` |  |
 | `united` | RectF | `core/easypdf/document.h` |  |
 | `verify` | easypdf-cli | `cli/main.cpp` | check every signature; exit 0 when all are valid |
 | `verifySignatures` | easypdf | `core/easypdf/signature.h` | readSignatures + cryptographic check through the plugin; fills status… |
