@@ -33,6 +33,11 @@
 
 #include "../src/app/convertdialogs.h"
 #include "../src/app/dialogs.h"
+#include "../src/app/doctabs.h"
+#include "../src/app/toolspanel.h"
+#include "easypdf/convert.h"
+#include "easypdf/ocr.h"
+#include "easypdf/xfa.h"
 #include "../src/app/instance.h"
 #include "../src/app/mainwindow.h"
 #include "../src/app/pageview.h"
@@ -1319,8 +1324,10 @@ TEST(gui_reload_on_parse_budget) {
   CHECK(doc && doc->isStreamed() && doc->canReload());
   if (!doc) return;
   PageView* view = w.currentTab()->view;
+  QTest::qWait(30);  // let the first layout (tools pane, fit width) settle before jumping
   view->goToPage(20);
   QTest::qWait(30);
+  CHECK(view->currentPage() == 20);
   Document::setParseBudget(1);  // every check reloads
   auto* side = w.findChild<Sidebar*>();
   auto* list = qobject_cast<QTreeWidget*>(side->widget(2));
@@ -2128,6 +2135,229 @@ TEST(gui_split_screenshot) {
     s.trigger("&Rulers");
   }
   QSettings().remove("rulers");
+}
+
+// ---------------------------------------------------------------- document tab strip
+namespace {
+// Saves `img` as <EASYPDF_TEST_SHOTS>/<name>.png when that folder is given (for the docs).
+void saveShot(const QImage& img, const char* name) {
+  const QString dir = qEnvironmentVariable("EASYPDF_TEST_SHOTS");
+  if (!dir.isEmpty()) img.save(QDir(dir).filePath(QString::fromLatin1(name) + ".png"));
+}
+bool isRed(QRgb c) { return qRed(c) > 200 && qGreen(c) < 110 && qBlue(c) < 110; }
+}  // namespace
+
+// The strip paints with 1, 5 and 30 tabs; tabs shrink towards a minimum width, then scroll.
+TEST(gui_tabs_strip_paints_and_shrinks) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  w.resize(1000, 700);
+  w.show();
+  auto* bar = dynamic_cast<DocTabBar*>(w.findChild<QTabBar*>("docTabs"));
+  CHECK(bar != nullptr);
+  if (!bar) return;
+  QStringList files;
+  for (int i = 0; i < 30; ++i) files << writeDoc(dir, QString("strip_%1").arg(i, 2, 10, QChar('0')), 1);
+  w.openFiles(files.mid(0, 1));
+  CHECK(w.tabCount() == 1 && !bar->isVisible());  // one document: no strip
+  CHECK(!bar->grab().isNull());
+  w.openFiles(files.mid(1, 1));
+  QTest::qWait(30);
+  CHECK(bar->isVisible() && bar->tabRect(0).width() == DocTabBar::kMaxWidth);  // room: full width
+  w.openFiles(files.mid(2, 3));
+  QTest::qWait(30);
+  CHECK(w.tabCount() == 5);
+  const int w5 = bar->tabRect(0).width();
+  CHECK(w5 < DocTabBar::kMaxWidth && w5 > DocTabBar::kMinWidth);  // 5 x 232 px do not fit in 1000
+  QImage five = bar->grab().toImage();
+  CHECK(!five.isNull());
+  // The current tab is in the toolbar's colour, the strip around it darker.
+  const QRect cur = bar->tabRect(bar->currentIndex());
+  const QRgb inTab = five.pixel(cur.left() + 4, cur.bottom() - 2), strip = five.pixel(cur.left() + 4, 2);
+  CHECK(inTab == qRgb(0xf5, 0xf5, 0xf7) && strip == qRgb(0xdf, 0xdf, 0xe4));
+  // A separator between two tabs that are neither current nor hovered.
+  const QRect t0 = bar->tabRect(0);
+  CHECK(five.pixel(t0.right(), t0.center().y() + 3) != strip);
+  // Dragging a tab moves it (Qt draws the dragged tab with the bar's style).
+  const QString first = w.tabAt(0)->path;
+  const QPoint from = t0.center(), to = bar->tabRect(2).center() + QPoint(20, 0);
+  QTest::mousePress(bar, Qt::LeftButton, {}, from);
+  for (int i = 1; i <= 10; ++i) {
+    const QPoint p = from + (to - from) * i / 10;
+    QMouseEvent mv(QEvent::MouseMove, p, bar->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(bar, &mv);
+    if (i == 5) CHECK(!bar->grab().isNull());  // mid-drag
+  }
+  QTest::mouseRelease(bar, Qt::LeftButton, {}, to);
+  QTest::qWait(400);  // the drop animation
+  CHECK(w.tabAt(0)->path != first && (w.tabAt(1)->path == first || w.tabAt(2)->path == first));
+  w.openFiles(files.mid(5));
+  QTest::qWait(30);
+  CHECK(w.tabCount() == 30 && bar->tabRect(0).width() == DocTabBar::kMinWidth);
+  bool scrolls = false;
+  for (QToolButton* b : bar->findChildren<QToolButton*>()) scrolls |= b->isVisible();
+  CHECK(scrolls);  // past the minimum width the strip scrolls
+  CHECK(!bar->grab().isNull());
+  // Titles and tooltip paths stay as they were.
+  int last = -1;
+  for (int i = 0; i < bar->count(); ++i)
+    if (bar->tabText(i) == "strip_29.pdf") last = i;
+  CHECK(last >= 0 && bar->tabToolTip(last) == QDir::toNativeSeparators(files[29]));
+  for (int i = w.tabCount() - 1; i >= 0; --i) w.closeTab(i);
+  CHECK(w.tabCount() == 0 && !bar->isVisible());
+}
+
+// Under the mouse the close button is a red disc with a white cross; a middle click closes.
+TEST(gui_tabs_close_button_hover_red) {
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "hov_a"), b = writeDoc(dir, "hov_b"), c = writeDoc(dir, "hov_c");
+  MainWindow w;
+  w.resize(1000, 700);
+  w.show();
+  w.openFiles({a, b, c});
+  QTest::qWait(50);
+  auto* bar = dynamic_cast<DocTabBar*>(w.findChild<QTabBar*>("docTabs"));
+  CHECK(bar && bar->isVisible() && w.tabCount() == 3);
+  if (!bar) return;
+  QWidget* close = bar->tabButton(1, QTabBar::RightSide);
+  CHECK(close && close->isVisible());
+  if (!close) return;
+  const QPoint inDisc(close->width() / 2, 3);  // inside the disc, off the cross
+  CHECK(!bar->closeButtonHovered(1) && !isRed(close->grab().toImage().pixel(inDisc)));
+  QTest::mouseMove(bar, bar->tabRect(0).center());
+  QTest::qWait(20);
+  CHECK(bar->hoveredTab() == 0);
+  QTest::mouseMove(close, close->rect().center());
+  QTest::qWait(20);
+  CHECK(bar->closeButtonHovered(1));
+  const QImage img = close->grab().toImage();
+  CHECK(isRed(img.pixel(inDisc)));
+  const QRgb mid = img.pixel(close->width() / 2, close->height() / 2);  // the cross
+  CHECK(qRed(mid) > 230 && qGreen(mid) > 200 && qBlue(mid) > 200);
+  saveShot(bar->grab().toImage(), "tabs-hover");
+  QTest::mouseMove(bar, bar->tabRect(2).center());
+  QTest::qWait(20);
+  CHECK(!bar->closeButtonHovered(1) && bar->hoveredTab() == 2);
+  // Clicking the button closes that tab; a middle click on a tab closes it too.
+  QTest::mouseClick(close, Qt::LeftButton);
+  CHECK(w.tabCount() == 2 && w.tabAt(0)->path == a && w.tabAt(1)->path == c);
+  QTest::mouseClick(bar, Qt::MiddleButton, {}, bar->tabRect(0).center());
+  CHECK(w.tabCount() == 1 && w.tabAt(0)->path == c);
+}
+
+// ---------------------------------------------------------------- tools pane
+namespace {
+ToolsPanel* toolsPanel(MainWindow& w) { return w.findChild<ToolsPanel*>("toolsPanel"); }
+int toolRow(ToolsPanel* p, const QString& text) {
+  for (int i = 0; i < p->rowCount(); ++i)
+    if (p->rowText(i) == text) return i;
+  return -1;
+}
+void clickRow(ToolsPanel* p, int row) { QTest::mouseClick(p, Qt::LeftButton, {}, p->rowRect(row).center()); }
+}  // namespace
+
+// Shown at start; one row per tool the editor has, each with all of its actions.
+TEST(gui_tools_panel_rows) {
+  QSettings().setValue("toolsPanel", true);
+  MainWindow w;
+  w.show();
+  ToolsPanel* p = toolsPanel(w);
+  CHECK(p && p->isVisible() && p->openTool() == -1);
+  if (!p) return;
+  const bool office = officePluginAvailable(), ocr = ocrAvailable(), sign = signPluginAvailable(),
+             xfa = xfaPluginAvailable();
+  // label -> number of actions it offers
+  const std::vector<std::pair<QString, size_t>> expect = {
+      {"Export PDF", office ? 2 : 1}, {"Fill & Sign", 4}, {"Edit PDF", 9}, {"Create PDF", office ? 2 : 1},
+      {"Combine Files", 1}, {"Organize Pages", 11}, {"Add Comments", 12}, {"Scan & OCR", ocr ? 2 : 0},
+      {"Protect PDF", 3}, {"Redact PDF", 3}, {"Compress PDF", 1}, {"Prepare Form", xfa ? 7 : 4},
+      {"Add Stamp", 1}, {"Use Certificate", sign ? 2 : 0}, {"Measure Objects", 1}, {"Compare Files", 1},
+      {"Prepare for Accessibility", 2}};
+  size_t rows = 0;
+  for (const auto& [label, n] : expect) {
+    const int r = toolRow(p, label);
+    CHECK((r >= 0) == (n > 0));
+    if (r < 0) continue;
+    ++rows;
+    CHECK(p->tools()[r].actions.size() == n);
+    for (QAction* a : p->tools()[r].actions) CHECK(a != nullptr);
+    CHECK(!p->rowRect(r).isEmpty() || r * 36 > p->height() - 80);
+  }
+  CHECK(size_t(p->rowCount()) == rows);
+  for (const char* none : {"Print Production", "Use JavaScript", "Apply PDF Standards", "AI Assistant"})
+    CHECK(toolRow(p, none) < 0);
+  saveShot(w.grab().toImage(), "tools-start");
+}
+
+// A one-action row runs it (opening a file first when none is open); a group shows its
+// actions and runs the one clicked; the header goes back.
+TEST(gui_tools_panel_runs_actions) {
+  QSettings().setValue("toolsPanel", true);
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "tools_a", 2);
+  MainWindow w;
+  w.resize(1100, 800);
+  w.show();
+  ToolsPanel* p = toolsPanel(w);
+  CHECK(p != nullptr);
+  if (!p) return;
+  QAction* measure = findAction(w, "Measure");
+  CHECK(measure && !measure->isEnabled() && !measure->isChecked());
+  // No document: the row asks for a file, then runs the tool on it.
+  answerFileDialog(a);
+  clickRow(p, toolRow(p, "Measure Objects"));
+  CHECK(w.tabCount() == 1 && measure && measure->isChecked());
+  // A group: its list, then one of its actions.
+  const int org = toolRow(p, "Organize Pages");
+  clickRow(p, org);
+  CHECK(p->openTool() == org && p->rowCount() == 11 && p->rowText(1) == "Rotate Right");
+  saveShot(w.grab().toImage(), "tools-group");
+  CHECK(!w.currentTab()->dirty);
+  clickRow(p, 1);
+  CHECK(w.currentTab()->dirty && w.currentDoc()->pageRotation(0) == 1);
+  // The header goes back to all tools.
+  QTest::mouseClick(p, Qt::LeftButton, {}, p->headerButtonRect().center());
+  CHECK(p->openTool() == -1 && p->rowCount() > 10);
+  // The keyboard works the list too.
+  p->setFocus();
+  QTest::keyClick(p, Qt::Key_Return);  // the row last opened keeps the keyboard focus
+  CHECK(p->openTool() == org);
+  QTest::keyClick(p, Qt::Key_Escape);
+  CHECK(p->openTool() == -1);
+  QTest::keyClick(p, Qt::Key_Down);
+  QTest::keyClick(p, Qt::Key_Return);
+  CHECK(p->openTool() == org + 1);  // Add Comments
+  QTest::keyClick(p, Qt::Key_Left);
+  CHECK(p->openTool() == -1);
+}
+
+// "Collapse" hides the pane and the window remembers it; View > All Tools brings it back.
+TEST(gui_tools_panel_collapse_persists) {
+  QSettings().setValue("toolsPanel", true);
+  {
+    MainWindow w;
+    w.show();
+    ToolsPanel* p = toolsPanel(w);
+    QAction* toggle = findAction(w, "All &Tools");
+    CHECK(p && p->isVisible() && toggle && toggle->isChecked());
+    if (!p || !toggle) return;
+    QTest::mouseClick(p, Qt::LeftButton, {}, p->collapseRect().topLeft() + QPoint(14, p->collapseRect().height() / 2));
+    CHECK(!p->isVisible() && !toggle->isChecked() && !QSettings().value("toolsPanel").toBool());
+  }
+  {
+    MainWindow w;
+    w.show();
+    ToolsPanel* p = toolsPanel(w);
+    QAction* toggle = findAction(w, "All &Tools");
+    CHECK(p && !p->isVisible() && toggle && !toggle->isChecked());
+    if (!p || !toggle) return;
+    toggle->trigger();
+    CHECK(p->isVisible() && QSettings().value("toolsPanel").toBool());
+    // The header's collapse button hides it too.
+    QTest::mouseClick(p, Qt::LeftButton, {}, p->headerButtonRect().center());
+    CHECK(!p->isVisible() && !QSettings().value("toolsPanel").toBool());
+  }
+  QSettings().setValue("toolsPanel", true);  // as the other tests expect
 }
 
 int main(int argc, char** argv) {

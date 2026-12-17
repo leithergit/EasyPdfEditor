@@ -36,6 +36,7 @@
 
 #include "convertdialogs.h"
 #include "dialogs.h"
+#include "doctabs.h"
 #include "easypdf/xfa.h"
 #include "icons.h"
 #include "ruler.h"
@@ -86,48 +87,6 @@ constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
 #else
 constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
 #endif
-
-// Document tabs: a middle click closes a tab, like in a browser.
-class DocTabBar : public QTabBar {
- public:
-  using QTabBar::QTabBar;
-
- protected:
-  void mouseReleaseEvent(QMouseEvent* e) override {
-    const int i = e->button() == Qt::MiddleButton ? tabAt(e->position().toPoint()) : -1;
-    if (i >= 0) emit tabCloseRequested(i);
-    else QTabBar::mouseReleaseEvent(e);
-  }
-};
-
-// The small "x" on a tab, with a soft round background under the mouse (Safari).
-class TabCloseButton : public QAbstractButton {
- public:
-  TabCloseButton() {
-    setFixedSize(16, 16);
-    setFocusPolicy(Qt::NoFocus);
-    setAttribute(Qt::WA_Hover);  // repaint on enter / leave
-    setToolTip(MainWindow::tr("Close Tab"));
-  }
-
- protected:
-  void paintEvent(QPaintEvent*) override {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    QColor c = palette().color(QPalette::PlaceholderText);
-    if (underMouse()) {
-      c = palette().color(QPalette::WindowText);
-      QColor bg = c;
-      bg.setAlpha(isDown() ? 50 : 26);
-      p.setPen(Qt::NoPen);
-      p.setBrush(bg);
-      p.drawRoundedRect(QRectF(rect()), 4, 4);
-    }
-    p.setPen(QPen(c, 1.3, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(5, 5), QPointF(11, 11));
-    p.drawLine(QPointF(11, 5), QPointF(5, 11));
-  }
-};
 
 // The HIG save alert: Save (All) / Don't Save / Cancel.
 QMessageBox::StandardButton askToSave(QWidget* parent, const QString& text, const QString& names,
@@ -215,20 +174,24 @@ void MainWindow::buildUi() {
   auto* box = new QVBoxLayout(central);
   box->setContentsMargins(0, 0, 0, 0);
   box->setSpacing(0);
-  // Tab bar across the window, under the toolbar (Safari, Preview); hidden with one document.
-  tabs_ = new DocTabBar(central);
+  // Tab strip above the toolbar, as in a browser; it shows from two documents on.
+  auto* strip = new QToolBar(tr("Tabs"), this);
+  strip->setObjectName("tabStrip");  // before addToolBar(), which resolves the style sheet
+  addToolBar(strip);
+  auto* tabBar = new DocTabBar(strip);
+  tabs_ = tabBar;
   tabs_->setObjectName("docTabs");
   tabs_->setDocumentMode(true);
   tabs_->setDrawBase(false);
   tabs_->setMovable(true);
-  tabs_->setExpanding(true);
+  tabs_->setExpanding(false);  // tabs keep their width and shrink only when many are open
   tabs_->setElideMode(Qt::ElideMiddle);
   tabs_->setUsesScrollButtons(true);
   tabs_->setFocusPolicy(Qt::NoFocus);
-  tabs_->setAutoHide(true);
   connect(tabs_, &QTabBar::currentChanged, this, &MainWindow::tabChanged);
   connect(tabs_, &QTabBar::tabCloseRequested, this, &MainWindow::closeTab);
-  box->addWidget(tabs_);
+  tabBar->attachTo(strip);
+  addToolBarBreak();
   auto* split = new QSplitter(central);
   box->addWidget(split, 1);
   sidebar_ = new Sidebar(split);  // one sidebar for all tabs: it shows the current document
@@ -545,6 +508,8 @@ void MainWindow::buildUi() {
   tb->addWidget(searchLabel_);
   tb->addWidget(searchEdit_);
 
+  buildToolsPanel(split, view, tb);
+
   // ---- wiring
   wireView(view_);
   connect(sidebar_, &Sidebar::pageActivated, this,
@@ -585,7 +550,6 @@ void MainWindow::setNightMode(bool on) {
   theme::apply(*qApp, on || theme::systemPrefersDark());
   for (PageView* v : pages_->findChildren<PageView*>()) v->setNightMode(on);
   sidebar_->setNightMode(on);
-  if (tabsStyled_) styleTabBar();
   QSettings().setValue("night", on);
 }
 
@@ -661,12 +625,11 @@ DocumentTab* MainWindow::addTab(std::unique_ptr<Document> doc, const QString& pa
     QSignalBlocker b(tabs_);  // tabChanged() below, once the tab knows its document
     i = tabs_->insertTab(tabs_->currentIndex() + 1, QString());  // next to the current one
     tabs_->setTabData(i, QVariant::fromValue<void*>(t));
-    auto* close = new TabCloseButton;
+    QAbstractButton* close = DocTabBar::makeCloseButton();
     connect(close, &QAbstractButton::clicked, this, [this, t] { closeTab(indexOf(t)); });
-    tabs_->setTabButton(i, QTabBar::ButtonPosition(style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, tabs_)), close);
+    tabs_->setTabButton(i, QTabBar::RightSide, close);
     tabs_->setCurrentIndex(i);
   }
-  if (!tabsStyled_ && tabs_->count() > 1) styleTabBar();  // the bar shows from two tabs on
   tabChanged(i);
   return t;
 }
@@ -741,22 +704,6 @@ void MainWindow::updateTabText(DocumentTab* t) {
   name.replace('&', "&&");  // no mnemonics in file names
   tabs_->setTabText(i, t->dirty ? QString::fromUtf8("• ") + name : name);
   tabs_->setTabToolTip(i, t->path.isEmpty() ? t->name() : QDir::toNativeSeparators(t->path));
-}
-
-// Safari-like: a slightly darker strip, the current tab in the toolbar's colour.
-void MainWindow::styleTabBar() {
-  tabsStyled_ = true;
-  const bool dark = theme::isDark();
-  tabs_->setStyleSheet(QString::fromLatin1(
-      "QTabBar#docTabs{background:%1;border-bottom:1px solid %2}"
-      "QTabBar#docTabs::tab{background:transparent;color:%3;border:none;border-right:1px solid %2;"
-      "border-top-left-radius:0;border-top-right-radius:0;border-bottom-left-radius:0;"
-      "border-bottom-right-radius:0;margin:0;padding:4px 8px;min-width:90px;max-width:280px}"
-      "QTabBar#docTabs::tab:selected{background:%4;color:%5}"
-      "QTabBar#docTabs::tab:!selected:hover{background:%6;color:%5}")
-                           .arg(dark ? "#1c1c1e" : "#e3e3e8", dark ? "#3a3a3d" : "#d2d2d7",
-                                dark ? "#98989d" : "#6e6e73", dark ? "#2a2a2c" : "#f5f5f7",
-                                dark ? "#f5f5f7" : "#1d1d1f", dark ? "#242426" : "#ebebef"));
 }
 
 void MainWindow::setDocument(std::unique_ptr<Document> doc, const QString& path, bool keepPosition) {

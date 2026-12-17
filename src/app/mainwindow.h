@@ -16,8 +16,10 @@
 #include "sidebar.h"
 
 class QMenu;
+class QSplitter;
 class QStackedWidget;
 class QTabBar;
+class ToolsPanel;
 
 // One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are
 // shared by the window and follow the current tab.
@@ -91,7 +93,9 @@ class MainWindow : public QMainWindow {
   int indexOf(const DocumentTab* t) const;
   void tabChanged(int index);
   void updateTabText(DocumentTab* t);
-  void styleTabBar();
+  // The "All Tools" pane, leftmost in `split`, with its toggle in the View menu and toolbar
+  // (toolsactions.cpp).
+  void buildToolsPanel(QSplitter* split, QMenu* viewMenu, QToolBar* bar);
   // Undo step / change bookkeeping, for the current tab unless `t` is given.
   void snapshot(DocumentTab* t = nullptr);
   void afterEdit(int page, DocumentTab* t = nullptr);
@@ -170,6 +174,7 @@ class MainWindow : public QMainWindow {
   QStackedWidget* pages_;
   PageView* view_;  // the current tab's view; with no tab open, a spare empty one
   Sidebar* sidebar_;
+  ToolsPanel* toolsPanel_ = nullptr;
   QSpinBox* pageSpin_;
   QLabel* pageCountLabel_;
   QComboBox* zoomCombo_;
@@ -196,7 +201,6 @@ class MainWindow : public QMainWindow {
                         kBlack = 0xff000000;
   QStringList pendingOpen_;  // files handed over while a dialog was open
   float strokeWidth_ = 2.0f;
-  bool tabsStyled_ = false;
   QList<QAction*> docActions_;
 
   QString cjkFont_;

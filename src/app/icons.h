@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 #include <QIcon>
 #include <QString>
 #include <QStringList>
@@ -12,6 +13,9 @@
 QIcon makeIcon(const QString& name);
 // Always paints for the given scheme (dark = light strokes for dark backgrounds).
 QIcon makeIcon(const QString& name, bool dark);
+// One colour for the whole glyph (the tools pane's coloured line icons); follows the scheme
+// like makeIcon(name), drawn a little lighter on dark backgrounds.
+QIcon makeIcon(const QString& name, QRgb tint);
 
 void setIconDarkMode(bool dark);  // theme::apply() calls this
 bool iconDarkMode();

@@ -57,3 +57,7 @@
 | 2026-12-17 | 关闭开着标尺的窗口时崩溃（标尺对象析构时还去访问视图的 viewport） | 标尺管理对象是 PageView 的子对象，父部件析构时按创建顺序删除子对象，viewport 比它先删，析构函数里用了已删除的兄弟部件；测试里每次都先关标尺再关窗口，没覆盖这条路径 | 子对象若引用父部件的其他子部件（viewport、兄弟控件），一律用 QPointer 持有并在析构里判空；新增可开关的界面部件时，测试要覆盖“开着它直接销毁窗口”，并在 valgrind 下跑一次 |
 | 2026-12-17 | 拆分视图第一版里原来的页面视图看不见 | `QStackedWidget::removeWidget` 会把部件隐藏，移进分割器后它仍是“显式隐藏” | 把部件从 QStackedWidget 移到别的容器后要显式 `show()`；改动部件父子关系的代码要在测试里检查 `isVisible()` |
 | 2026-12-17 | 撤销后页面总是跳回文档开头（0.4 就有，做拆分视图时发现） | `setDocument(nullptr)` 先把滚动范围清零，随后 `setDocument(doc, true)` 读到的位置已是 0，`keepPosition` 实际不起作用 | “先解绑再重绑”的接口，解绑这一步也要带上保留状态的参数；保持位置类功能的测试要从非 0 的位置开始，并比较操作前后的滚动值 |
+| 2026-12-17 | 标签栏放进 QToolBar 后上下多出 6 px 空白，几轮调样式表都没用 | QToolBarLayout 在构造时就按样式表算好边距，那时部件还没有 objectName，`QToolBar#tabStrip` 规则没生效；后来设的名字不会让它重算 | 要靠 objectName 匹配样式表的部件，先设名字再 addToolBar/addWidget；工具栏布局的边距和间距在代码里明确设置，并在测试里检查几何尺寸 |
+| 2026-12-17 | 自绘标签页的 QProxyStyle 不起作用，标签仍按全局样式表画 | 样式表里有 `QTabBar::tab` 规则时，QStyleSheetStyle 自己画 CE_TabBarTab，不交给底层样式；另外不带参数的 `QProxyStyle()` 会创建平台桌面样式（Windows 上要加载插件） | 全局样式表的控件规则要限定范围（如 `QTabWidget>QTabBar::tab`），给自绘控件留出口；QProxyStyle 一律明确传入基础样式（`QStyleFactory::create("Fusion")`），并在需要时才创建 |
+| 2026-12-17 | 工具窗格第一版让侧边栏被挤到约 170 px | 在窗口显示前读 `QSplitter::sizes()` 再改，那时的值不是真实尺寸 | 显示前给 QSplitter 设尺寸时，直接按部件个数写完整的 setSizes 列表，不读 sizes() |
+| 2026-12-17 | 工具窗格让空窗口首次绘制多了约 17M 条指令，返工后降到约 13.5M | 标题用了粗体（多加载一个字形，约 1.7M）；每行先 elidedText 再 drawText，同一段文字排版两次 | 启动时可见的新部件要用 callgrind 量到首次绘制为止；不为装饰多加载字体变体；不变的文字用 QStaticText 缓存，只排版一次 |

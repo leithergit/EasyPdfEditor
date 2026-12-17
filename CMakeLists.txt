@@ -133,6 +133,7 @@ if(NOT MSVC)
   set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/pluginactions.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/app/instance.cpp src/app/splitview.cpp src/app/ruler.cpp
+    src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
     src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/core/ocr.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     src/core/signature.cpp  # signing / checking is bound by qpdf parsing and hashing
@@ -166,6 +167,7 @@ if(EASYPDF_BUILD_GUI)
     src/app/pageview.cpp src/app/pageview.h
     src/app/splitview.cpp src/app/splitview.h src/app/ruler.cpp src/app/ruler.h
     src/app/sidebar.cpp src/app/sidebar.h
+    src/app/doctabs.cpp src/app/doctabs.h src/app/toolspanel.cpp src/app/toolspanel.h src/app/toolsactions.cpp
     src/app/instance.cpp src/app/instance.h
     src/app/icons.cpp src/app/icons.h
     src/app/theme.cpp src/app/theme.h src/app/appicon.h
@@ -356,6 +358,7 @@ if(EASYPDF_BUILD_TESTS)
       src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
       src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp src/app/instance.h
       src/app/icons.cpp src/app/icons.h
+      src/app/doctabs.cpp src/app/doctabs.h src/app/toolspanel.cpp src/app/toolspanel.h src/app/toolsactions.cpp
       src/app/theme.cpp src/app/theme.h)
     set_target_properties(gui_tests PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF)
     target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport Qt6::Test)
@@ -365,6 +368,7 @@ if(EASYPDF_BUILD_TESTS)
     qt_add_executable(easypdf-bench tests/bench_open.cpp src/app/convertdialogs.cpp
       src/app/pageview.cpp src/app/sidebar.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
       src/app/splitview.cpp src/app/ruler.cpp src/app/pluginactions.cpp src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp
+      src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
       src/app/icons.cpp src/app/theme.cpp)
     set_target_properties(easypdf-bench PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF EXCLUDE_FROM_ALL ON)
     target_link_libraries(easypdf-bench PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
