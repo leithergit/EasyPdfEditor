@@ -27,12 +27,14 @@ struct DocumentTab {
   QString path;               // empty = untitled
   bool dirty = false;
   PageView* view = nullptr;   // owned by the window's page stack; keeps position, zoom, marks
+                              // (split view: the active pane; view->peer() is the other one)
   TextSearch search;          // the last find in this document
   QString findText;           // what the find field showed for it
   // The view holds a raw pointer to doc: it goes first. Closing the document's pages can still
   // report form repaints (a focused field), which must not reach the deleted view.
   ~DocumentTab() {
     if (doc) doc->onFormInvalidate = nullptr;
+    if (view && view->peer()) delete view->peer();  // split view: the other pane
     delete view;
   }
   QString name() const;       // file name, or "Untitled"
@@ -154,6 +156,13 @@ class MainWindow : public QMainWindow {
   void chooseFont();
   void find(bool forward);
   void about();
+  // Split view and rulers (splitview.cpp).
+  void addSplitActions(QMenu* view);
+  void splitView(Qt::Orientation o);  // Qt::Vertical: one pane above the other
+  void removeSplit(DocumentTab* t = nullptr);
+  void setActivePane(PageView* v);
+  void setRulers(bool on);
+  void updateSplitActions();
 
   std::vector<std::unique_ptr<DocumentTab>> docs_;  // in opening order; the bar has its own
   DocumentTab* cur_ = nullptr;
@@ -191,5 +200,7 @@ class MainWindow : public QMainWindow {
   QList<QAction*> docActions_;
 
   QString cjkFont_;
+  QAction *splitHAct_ = nullptr, *splitVAct_ = nullptr, *unsplitAct_ = nullptr,
+          *rulersAct_ = nullptr;
   easypdf::FieldSpec::Kind fieldKind_ = easypdf::FieldSpec::Kind::Text;
 };

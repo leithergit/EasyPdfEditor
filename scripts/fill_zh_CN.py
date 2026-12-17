@@ -10,6 +10,11 @@ import re
 import sys
 
 ZH = {
+ 'Split &Horizontally': '水平拆分(&H)', 'Split &Vertically': '垂直拆分(&V)', 'Re&move Split': '取消拆分(&M)',
+ 'Show the document twice, one pane above the other': '把文档分成上下两个窗格同时查看',
+ 'Show the document twice, the panes side by side': '把文档分成左右两个窗格同时查看',
+ '&Rulers': '标尺(&R)', 'Ruler &Units': '标尺单位(&U)', 'Ruler unit': '标尺单位',
+ 'Points': '点 (pt)', 'Millimetres': '毫米', 'Centimetres': '厘米', 'Inches': '英寸',
  'Highlight with Note...': '高亮并添加批注...', 'Search for “%1”': '搜索“%1”',
  'Edit Comment...': '编辑批注...', 'Copy Comment': '复制批注内容', 'Delete Annotation': '删除批注',
  'Open Link': '打开链接', 'Copy Link Address': '复制链接地址', 'Delete Link': '删除链接',
@@ -286,7 +291,7 @@ ZH = {
  'Laying out %1...': '正在排版 %1...',
 }
 # Shortcuts and formats that must stay as they are.
-KEEP = {'Ctrl+D', 'Ctrl+2', 'Ctrl+1', 'Ctrl+0', 'Ctrl+G', 'F4', 'Ctrl+Shift+-', 'Ctrl+Shift++',
+KEEP = {'Ctrl+R', 'Ctrl+D', 'Ctrl+2', 'Ctrl+1', 'Ctrl+0', 'Ctrl+G', 'F4', 'Ctrl+Shift+-', 'Ctrl+Shift++',
         'Ctrl+Shift+I', 'Ctrl+Shift+D', 'V', 'H', 'Ctrl+Shift+H', 'P', 'N', 'E', 'T',
         'Page {n} of {N}', 'L', 'O', 'C', 'M', 'Ctrl+Shift+N'}
 

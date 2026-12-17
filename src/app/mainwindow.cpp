@@ -38,6 +38,8 @@
 #include "dialogs.h"
 #include "easypdf/xfa.h"
 #include "icons.h"
+#include "ruler.h"
+#include "splitview.h"
 #include "theme.h"
 
 using namespace easypdf;
@@ -314,7 +316,7 @@ void MainWindow::buildUi() {
   facingAct_ = view->addAction(makeIcon("facing-pages"), tr("&Two Pages"));
   facingAct_->setCheckable(true);
   connect(facingAct_, &QAction::toggled, this, [this](bool on) {
-    for (PageView* v : pages_->findChildren<PageView*>(Qt::FindDirectChildrenOnly)) v->setFacingPages(on);
+    for (PageView* v : pages_->findChildren<PageView*>()) v->setFacingPages(on);
   });
   nightAct_ = view->addAction(makeIcon("night"), tr("&Night Mode"));
   nightAct_->setCheckable(true);
@@ -340,6 +342,7 @@ void MainWindow::buildUi() {
     if (tabCount() > 1) setCurrentIndex((currentIndex() + tabCount() - 1) % tabCount());
   }, {}, {}, false);
   prevTabAct_->setShortcuts({QKeySequence(QKeySequence::PreviousChild), QKeySequence(Qt::CTRL | Qt::Key_PageUp)});
+  addSplitActions(view);
 
   // ---- Pages
   QMenu* page = menuBar()->addMenu(tr("&Pages"));
@@ -580,7 +583,7 @@ void MainWindow::updatePageIndicator(int p) {
 
 void MainWindow::setNightMode(bool on) {
   theme::apply(*qApp, on || theme::systemPrefersDark());
-  for (PageView* v : pages_->findChildren<PageView*>(Qt::FindDirectChildrenOnly)) v->setNightMode(on);
+  for (PageView* v : pages_->findChildren<PageView*>()) v->setNightMode(on);
   sidebar_->setNightMode(on);
   if (tabsStyled_) styleTabBar();
   QSettings().setValue("night", on);
@@ -603,7 +606,7 @@ int MainWindow::indexOf(const DocumentTab* t) const {
 
 DocumentTab* MainWindow::tabOf(const PageView* v) const {
   for (const auto& t : docs_)
-    if (t->view == v) return t.get();
+    if (t->view == v || (t->view && t->view->peer() == v)) return t.get();
   return nullptr;
 }
 
@@ -649,6 +652,7 @@ DocumentTab* MainWindow::addTab(std::unique_ptr<Document> doc, const QString& pa
     t->view->setFacingPages(facingAct_->isChecked());
     pages_->addWidget(t->view);
     wireView(t->view);
+    ruler::apply(t->view);
   }
   t->view->setDocument(t->doc.get());
   docs_.push_back(std::move(tab));
@@ -678,7 +682,7 @@ void MainWindow::tabChanged(int index) {
     if (t->view->tool() != old->tool()) t->view->setTool(old->tool());
     t->view->setAnnotColor(old->annotColor());
     t->view->setStrokeWidth(strokeWidth_);
-    pages_->setCurrentWidget(t->view);
+    pages_->setCurrentWidget(split::host(t->view));
     view_ = t->view;
   }
   sidebar_->setDocument(currentDoc());
@@ -710,6 +714,7 @@ bool MainWindow::closeTab(int index) {
     setCurrentIndex(index);  // show what the question is about
     if (!maybeSave(t)) return false;
   }
+  removeSplit(t);
   if (tabs_->count() == 1) {  // keep its view as the spare of the empty window
     view_->setDocument(nullptr);
     t->view = nullptr;
@@ -757,11 +762,13 @@ void MainWindow::styleTabBar() {
 void MainWindow::setDocument(std::unique_ptr<Document> doc, const QString& path, bool keepPosition) {
   if (!cur_) return;
   // The view and sidebar hold raw pointers: detach them before the old document dies.
-  view_->setDocument(nullptr);
+  view_->setDocument(nullptr, keepPosition);
+  if (PageView* o = view_->peer()) o->setDocument(nullptr, true);  // split: both panes
   sidebar_->setDocument(nullptr);
   cur_->doc = std::move(doc);
   cur_->path = path;
   view_->setDocument(cur_->doc.get(), keepPosition);
+  if (PageView* o = view_->peer()) o->setDocument(cur_->doc.get(), true);
   sidebar_->setDocument(cur_->doc.get());
   cur_->search.reset();  // the old hits (and query) belong to the old document
   searchLabel_->clear();
@@ -836,6 +843,10 @@ void MainWindow::afterEdit(int page, DocumentTab* t) {
   if (!t) t = cur_;
   if (!t) return;
   t->dirty = true;
+  if (PageView* o = t->view ? t->view->peer() : nullptr) {  // split: the edit shows in both
+    t->view->invalidatePage(page);
+    o->invalidatePage(page);
+  }
   if (t != cur_) {  // e.g. a form field committed while its tab was being left
     updateTabText(t);
     return;
@@ -851,6 +862,7 @@ void MainWindow::afterStructureChange(int gotoPage) {
   cur_->dirty = true;
   int cur = gotoPage >= 0 ? gotoPage : view_->currentPage();
   view_->setDocument(cur_->doc.get(), true);
+  if (PageView* o = view_->peer()) o->setDocument(cur_->doc.get(), true);
   sidebar_->setDocument(cur_->doc.get());
   if (gotoPage >= 0) view_->goToPage(std::min(cur, cur_->doc->pageCount() - 1));
   updateTitle();
@@ -872,6 +884,7 @@ void MainWindow::updateActions() {
   prevTabAct_->setEnabled(tabs_->count() > 1);
   pageSpin_->setRange(1, has ? std::max(1, cur_->doc->pageCount()) : 1);
   updatePageIndicator(has ? view_->currentPage() : -1);
+  updateSplitActions();
 }
 
 bool MainWindow::maybeSave(DocumentTab* t) {
@@ -1257,7 +1270,7 @@ void MainWindow::chooseFont() {
   if (path.isEmpty()) return;
   cjkFont_ = path;
   QSettings().setValue("cjkFont", path);
-  for (PageView* v : pages_->findChildren<PageView*>(Qt::FindDirectChildrenOnly)) v->setCjkFont(path);
+  for (PageView* v : pages_->findChildren<PageView*>()) v->setCjkFont(path);
   statusBar()->showMessage(tr("CJK text font: %1").arg(path), 5000);
 }
 
