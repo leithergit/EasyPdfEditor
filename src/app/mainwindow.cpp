@@ -66,8 +66,8 @@ QString findCjkTrueTypeFont() {
       "/usr/share/fonts/truetype/arphic/uming.ttc",
 #endif
   };
-  for (const auto& c : candidates)
-    if (QFileInfo::exists(c)) return c;
+  for (const auto& c : candidates)  // TrueType outlines only (Hiragino, Noto CJK are CFF)
+    if (PropertyPanel::isTrueTypeFont(c)) return c;
   return {};
 }
 
