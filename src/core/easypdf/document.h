@@ -132,8 +132,9 @@ class Document {
   // Opening ----------------------------------------------------------------
   // Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read into memory. Bigger
   // ones are streamed: the file stays open (on Windows other programs may read it but not
-  // change it) and PDFium reads the parts it needs. Saving over it works on every platform
-  // (see releaseFile).
+  // change it; a file another program has open for writing is read into memory instead) and
+  // PDFium reads the parts it needs. Saving over it works on every platform (see
+  // releaseFile). Windows: files over 2 GB are refused (PDFium's offsets are 32-bit there).
   static std::unique_ptr<Document> open(const std::string& path,
                                         const std::string& password = {},
                                         std::string* error = nullptr,

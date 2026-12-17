@@ -484,6 +484,24 @@ TEST(stream_open_render_text_save) {
   CHECK(Document::openMemory(inc)->annotations(0).size() == 1);
 }
 
+// A file of many 16 KB blocks whose last block is short: PDFium reads the trailer and the
+// last page through the block cache, the whole file in one read.
+TEST(stream_block_cache_tail) {
+  CHECK(makeTextDoc(80)->save("t_stream_tail.pdf"));
+  const auto bytes = fileBytes("t_stream_tail.pdf");
+  CHECK(bytes.size() > 3 * 16384 && bytes.size() % 16384 != 0);
+  setStreamMinMb("0");
+  auto d = Document::open("t_stream_tail.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(d && d->isStreamed());
+  if (!d) return;
+  CHECK(d->pageCount() == 80);
+  for (int p : {79, 0, 40, 79})
+    CHECK(d->pageText(p).find("Hello World page " + std::to_string(p + 1)) != std::string::npos);
+  CHECK(d->sourceBytes() == bytes);
+  CHECK(d->search("lazy dog").size() == 80);
+}
+
 TEST(stream_save_over_itself) {
   CHECK(makeTextDoc(2)->save("t_stream_self.pdf"));
   setStreamMinMb("0");
