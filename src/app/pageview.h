@@ -11,6 +11,8 @@
 
 #include "easypdf/document.h"
 
+namespace easypdf { struct AnnotProps; }
+
 // Find-bar state. A new query, or the first step after reset() (new document, undo, transform),
 // searches the document again; later steps cycle through the hits.
 struct TextSearch {
@@ -147,6 +149,18 @@ class PageView : public QAbstractScrollArea {
   // Room for rulers along the top and left (ruler.h); 0 = none.
   void setRulerMargins(int px) { setViewportMargins(px, px, 0, 0); }
 
+  // ---- Annotation selection (0.5, Properties panel). Kept as page + index, so it survives
+  // page trimming; each tab's view keeps its own.
+  int selectedAnnotPage() const { return selAnnotPage_; }
+  int selectedAnnotIndex() const { return selAnnotIndex_; }
+  easypdf::RectF selectedAnnotRect() const { return selAnnotRect_; }
+  // Moves / resizes the selected annotation (drag on it or its corner handles). False when
+  // nothing is selected or EasyPdf can't edit it.
+  bool setSelectedAnnotationRect(const easypdf::RectF& r);
+  // Properties of a new annotation made with tool `t`: the Properties panel's defaults, with
+  // the window's colour and line width when `t` is the active tool; `c` overrides the colour.
+  easypdf::AnnotProps newProps(Tool t, const QColor& c = {}) const;
+
  signals:
   void currentPageChanged(int page);
   void zoomChanged(float zoom);
@@ -158,6 +172,8 @@ class PageView : public QAbstractScrollArea {
   void rectDrawn(PageView::Tool tool, int page, easypdf::RectF r);
   // Right click, Menu key or Shift+F10 (then at the selection, or the view's centre).
   void contextMenuRequested(const QPoint& viewportPos, const QPoint& globalPos);
+  // The selected annotation changed (index -1: none). `placed`: it was just added by a click.
+  void annotationSelected(int page, int index, bool placed);
 
  protected:
   void paintEvent(QPaintEvent*) override;
@@ -188,6 +204,16 @@ class PageView : public QAbstractScrollArea {
   easypdf::RectF dragRect(int page, const QPoint& a, const QPoint& b);
   void refreshSelectedObject();
   void installFormCallback();
+  // ---- annotation selection / placement (0.5)
+  void setAnnotSelection(int page, int index, bool placed = false);
+  void refreshAnnotRect();
+  int annotHandleAt(const QPoint& pos);    // 0-3 corners (TL, TR, BR, BL), 4 body, -1 none
+  easypdf::RectF draggedAnnotRect(const QPoint& pos);  // page space, while moving / resizing
+  // The newest annotation on `page` (just added by tool `t`) gets the panel's other defaults
+  // (fill, line style, ends, opacity...), when the core can edit it.
+  void applyToolDefaults(int page, Tool t);
+  // Adds a text box or stamp from `p` (Document::addAnnot, else the 0.4 calls) and selects it.
+  int placeAnnot(int page, easypdf::AnnotProps p, easypdf::PointF center, const QString& title);
 
   easypdf::Document* doc_ = nullptr;
   Tool tool_ = Tool::Select;
@@ -216,6 +242,9 @@ class PageView : public QAbstractScrollArea {
   int selPage_ = -1, selAnchor_ = -1, selStart_ = 0, selCount_ = 0;
   // annotation selection
   int selAnnotPage_ = -1, selAnnotIndex_ = -1;
+  easypdf::RectF selAnnotRect_;
+  int annotDrag_ = -1;     // handle being dragged (see annotHandleAt)
+  int pendingAnnot_ = -1;  // annotation under a press that also hit text: a click selects it
   // page object selection (Edit Object tool)
   int selObjPage_ = -1, selObjIndex_ = -1;
   easypdf::RectF selObjBounds_;

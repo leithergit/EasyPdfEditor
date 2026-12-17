@@ -2,7 +2,12 @@
 // checks what lands in the PDF. Runs headless (QT_QPA_PLATFORM=offscreen).
 #include <QAction>
 #include <QClipboard>
+#include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QPlainTextEdit>
+#include <QSpinBox>
 #include <QLineEdit>
 #include <QMenu>
 #include <QListWidget>
@@ -29,7 +34,9 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <map>
 
 #include "../src/app/convertdialogs.h"
 #include "../src/app/dialogs.h"
@@ -45,6 +52,8 @@
 #include <QSplitter>
 #include "../src/app/splitview.h"
 #include "../src/app/theme.h"
+#include "../src/app/propertypanel.h"
+#include "easypdf/annotprops.h"
 #include "../src/app/sidebar.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
@@ -250,12 +259,16 @@ TEST(gui_add_text_and_note_via_dialogs) {
   f.click(0, 100, 500);
   CHECK(f.doc->pageObjectCount(0) == objs + 1);
   CHECK(QString::fromStdString(f.doc->pageText(0)).contains("Added from GUI"));
+  // A note asks nothing (0.5): it is placed, selected, and its text is typed in the panel.
   f.view.setTool(PageView::Tool::Note);
-  answerDialogs({"Please check this"});
+  QSignalSpy placed(&f.view, &PageView::annotationSelected);
   f.click(0, 500, 700);
   auto an = f.doc->annotations(0);
   CHECK(an.size() == 1);
-  CHECK(!an.empty() && an[0].type == AnnotType::Text && an[0].contents == "Please check this");
+  CHECK(!an.empty() && an[0].type == AnnotType::Text && an[0].contents.empty());
+  CHECK(!an.empty() && f.view.selectedAnnotIndex() == an[0].index && f.view.selectedAnnotPage() == 0);
+  CHECK(placed.count() == 1 && placed.count() && placed.last()[2].toBool());
+  CHECK(!QApplication::activeModalWidget());
 }
 
 TEST(gui_place_image) {
@@ -1619,11 +1632,10 @@ TEST(gui_context_menu_page_and_gray_area) {
                              "Select / Fill Forms", "Hand", "Propert&ies..."}));
   CHECK(entries(m.get()) <= 12);
   CHECK(!menuAction(m.get(), "Highlight") && !menuAction(m.get(), "Delete Annotation"));
-  answerDialogs({"Hello World"});
-  menuAction(m.get(), "Add Note Here...")->trigger();
+  menuAction(m.get(), "Add Note Here...")->trigger();  // no dialog: selected for the panel
   m.reset();
   auto an = w.currentDoc()->annotations(0);
-  CHECK(an.size() == 1 && an[0].type == AnnotType::Text && an[0].contents == "Hello World");
+  CHECK(an.size() == 1 && an[0].type == AnnotType::Text && v->selectedAnnotIndex() == an[0].index);
   if (!an.empty()) {  // the note's icon starts at the clicked point
     const RectF r = an[0].rect.normalized();
     CHECK(std::abs(r.left - 450) < 4 && std::abs(r.top - 200) < 4);
@@ -2358,6 +2370,428 @@ TEST(gui_tools_panel_collapse_persists) {
     CHECK(!p->isVisible() && !QSettings().value("toolsPanel").toBool());
   }
   QSettings().setValue("toolsPanel", true);  // as the other tests expect
+}
+
+// ---------------------------------------------------------------- Properties panel (0.5)
+namespace {
+// A fake annotation store for the panel's hooks: counts reads, writes and undo snapshots.
+struct FakeAnnots {
+  std::map<std::pair<int, int>, AnnotProps> props;
+  int sets = 0, snapshots = 0, changed = 0, defaults = 0;
+  AnnotProps last;
+  PropertyPanel::Hooks hooks() {
+    PropertyPanel::Hooks h;
+    h.get = [this](int pg, int i, AnnotProps* out) {
+      auto it = props.find({pg, i});
+      if (it == props.end()) return false;
+      *out = it->second;
+      return true;
+    };
+    h.set = [this](int pg, int i, const AnnotProps& p, QString*) {
+      ++sets;
+      last = p;
+      props[{pg, i}] = p;
+      return true;
+    };
+    h.snapshot = [this] { ++snapshots; };
+    h.changed = [this](int) { ++changed; };
+    h.defaultsChanged = [this](PageView::Tool, const AnnotProps&) { ++defaults; };
+    return h;
+  }
+};
+AnnotProps shapeProps(uint32_t fields) {
+  AnnotProps p;
+  p.type = AnnotType::Square;
+  p.fields = fields;
+  p.rect = {100, 500, 200, 400};
+  p.width = 2;
+  return p;
+}
+template <class W>
+W* field(PropertyPanel& p, const char* name) {
+  return p.findChild<W*>(QLatin1String(name));
+}
+void clearToolDefaults() { QSettings().remove("annotDefaults"); }
+}  // namespace
+
+// The panel shows exactly the rows AnnotProps.fields asks for.
+TEST(gui_panel_fields_per_kind) {
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  const std::pair<uint32_t, std::vector<const char*>> rows[] = {
+      {kFieldColor, {"color"}},       {kFieldFill, {"fill"}},
+      {kFieldOpacity, {"opacity"}},   {kFieldWidth, {"width"}},
+      {kFieldLineStyle, {"lineStyle"}}, {kFieldLineEnds, {"startEnd", "endEnd"}},
+      {kFieldText, {"text"}},         {kFieldFont, {"font", "fontSize"}},
+      {kFieldRotation, {"rotation", "dial"}}, {kFieldStamp, {"shape", "ringText", "subText", "templates"}}};
+  std::vector<uint32_t> combos = {0, ~0u & 0x3ff};
+  for (PageView::Tool t : {PageView::Tool::Highlight, PageView::Tool::Squiggly, PageView::Tool::Ink,
+                           PageView::Tool::Rect, PageView::Tool::Arrow, PageView::Tool::TextBox,
+                           PageView::Tool::Stamp, PageView::Tool::Note})
+    combos.push_back(PropertyPanel::toolFields(t));
+  for (uint32_t bits = 1; bits < 0x400; bits <<= 1) combos.push_back(bits);
+  for (uint32_t f : combos) {
+    fake.props[std::make_pair(0, 1)] = shapeProps(f);
+    panel.showAnnotation(0, 1);
+    CHECK(panel.mode() == (f ? PropertyPanel::Mode::Annotation : PropertyPanel::Mode::NotEditable));
+    for (const auto& [bit, names] : rows) {
+      CHECK(panel.fieldShown(bit) == bool(f & bit));
+      for (const char* n : names) {
+        QWidget* w = field<QWidget>(panel, n);
+        CHECK(w && w->isVisible() == bool(f & bit));
+      }
+    }
+  }
+  CHECK(fake.sets == 0 && fake.snapshots == 0);  // showing writes nothing
+  // Tools without defaults (Select, Hand, Link...) have none.
+  CHECK(PropertyPanel::toolFields(PageView::Tool::Select) == 0 &&
+        PropertyPanel::toolFields(PageView::Tool::Link) == 0);
+  CHECK(PropertyPanel::toolFields(PageView::Tool::Arrow) & kFieldLineEnds);
+  CHECK(PropertyPanel::toolFields(PageView::Tool::Stamp) & kFieldStamp);
+}
+
+// Each change calls setAnnotProps once; one undo snapshot per editing burst of one field.
+TEST(gui_panel_edits_and_undo_bursts) {
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  QSignalSpy applied(&panel, &PropertyPanel::applied);
+  fake.props[std::make_pair(2, 5)] = shapeProps(~0u & 0x3ff);
+  panel.showAnnotation(2, 5);
+  auto* width = field<QDoubleSpinBox>(panel, "width");
+  auto* opacity = field<QSpinBox>(panel, "opacity");
+  CHECK(width && opacity);
+  if (!width || !opacity) return;
+  width->setValue(3);
+  CHECK(fake.sets == 1 && fake.snapshots == 1 && fake.last.width == 3.f && fake.changed == 1);
+  width->setValue(4);  // same field, same burst: no second snapshot
+  CHECK(fake.sets == 2 && fake.snapshots == 1 && fake.props[std::make_pair(2, 5)].width == 4.f);
+  opacity->setValue(50);  // another field: a new undo step
+  CHECK(fake.sets == 3 && fake.snapshots == 2 && std::abs(fake.last.opacity - 0.5f) < 1e-3);
+  opacity->setValue(60);
+  CHECK(fake.sets == 4 && fake.snapshots == 2);
+  QTest::qWait(PropertyPanel::kBurstMs + 150);  // a pause ends the burst
+  opacity->setValue(70);
+  CHECK(fake.sets == 5 && fake.snapshots == 3);
+  // Typing: one write per key, one undo step for the word.
+  auto* text = field<QPlainTextEdit>(panel, "text");
+  CHECK(text);
+  if (text) {
+    text->setFocus();
+    text->selectAll();
+    QTest::keyClicks(text, "Hi!");
+    CHECK(fake.sets == 8 && fake.snapshots == 4 && fake.last.text == "Hi!");
+  }
+  // Line start and end are separate steps; the colour swatches write once per click.
+  auto* start = field<QComboBox>(panel, "startEnd");
+  auto* end = field<QComboBox>(panel, "endEnd");
+  CHECK(start && end);
+  if (start && end) {
+    start->setCurrentIndex(start->findData(int(LineEnd::Circle)));
+    end->setCurrentIndex(end->findData(int(LineEnd::ClosedArrow)));
+    CHECK(fake.sets == 10 && fake.snapshots == 6 && fake.last.startEnd == LineEnd::Circle &&
+          fake.last.endEnd == LineEnd::ClosedArrow);
+  }
+  QWidget* color = field<QWidget>(panel, "color");
+  QTest::mouseClick(color, Qt::LeftButton, {}, QPoint(4 * 20 + 10, 10));  // the blue swatch
+  CHECK(fake.sets == 11 && fake.last.color.b == 255 && fake.last.color.r == 0);
+  auto* rotation = field<QSpinBox>(panel, "rotation");
+  if (rotation) rotation->setValue(-30);
+  CHECK(fake.sets == 12 && fake.last.rotation == -30.f);
+  CHECK(applied.count() == fake.sets);
+  // Another annotation starts a new step even for the same field within the burst time.
+  fake.props[std::make_pair(2, 6)] = shapeProps(kFieldRotation);
+  panel.showAnnotation(2, 6);
+  const int snaps = fake.snapshots;
+  rotation->setValue(10);
+  CHECK(fake.snapshots == snaps + 1 && fake.last.rotation == 10.f);
+  // Not editable: rows hidden, edits go nowhere.
+  panel.showAnnotation(2, 99);
+  CHECK(panel.mode() == PropertyPanel::Mode::NotEditable && !panel.fieldShown(kFieldWidth));
+  const int sets = fake.sets;
+  width->setValue(9);
+  CHECK(fake.sets == sets);
+}
+
+// With a creation tool and nothing selected the panel edits the tool's saved defaults.
+TEST(gui_panel_tool_defaults_persist) {
+  clearToolDefaults();
+  PropertyPanel panel;
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  using T = PageView::Tool;
+  CHECK(PropertyPanel::toolDefaults(T::Arrow).endEnd != LineEnd::None);
+  CHECK(PropertyPanel::toolDefaults(T::Stamp).text == PropertyPanel::tr("APPROVED").toStdString());
+  panel.showToolDefaults(T::Rect);
+  CHECK(panel.mode() == PropertyPanel::Mode::Defaults && panel.fieldShown(kFieldFill) &&
+        !panel.fieldShown(kFieldText));
+  field<QDoubleSpinBox>(panel, "width")->setValue(6.5);
+  auto* style = field<QComboBox>(panel, "lineStyle");
+  style->setCurrentIndex(style->findData(int(LineStyle::Dashed)));
+  CHECK(fake.sets == 0 && fake.snapshots == 0 && fake.defaults == 2);  // no document change
+  AnnotProps d = PropertyPanel::toolDefaults(T::Rect);
+  CHECK(d.width == 6.5f && d.lineStyle == LineStyle::Dashed);
+  CHECK(PropertyPanel::toolDefaults(T::Ellipse).width == 2.f);  // per tool
+  // A stamp text equal to the built-in default is not stored, so it follows the language.
+  panel.showToolDefaults(T::Stamp);
+  field<QDoubleSpinBox>(panel, "fontSize")->setValue(30);
+  CHECK(!QSettings().contains("annotDefaults/Stamp/text") &&
+        PropertyPanel::toolDefaults(T::Stamp).fontSize == 30.f);
+  // mergeStyle copies only what both sides take.
+  AnnotProps to = shapeProps(kFieldColor | kFieldWidth), from;
+  from.color = {1, 2, 3, 255};
+  from.width = 9;
+  from.lineStyle = LineStyle::Dotted;
+  CHECK(PropertyPanel::mergeStyle(&to, from, ~0u));
+  CHECK(to.color.b == 3 && to.width == 9.f && to.lineStyle == LineStyle::Solid);
+  CHECK(!PropertyPanel::mergeStyle(&to, from, ~0u));  // nothing left to change
+  clearToolDefaults();
+}
+
+// Start-up stays lean: no panel until there is something to edit; the View menu toggles it.
+TEST(gui_panel_lazy_and_toggle) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  w.resize(1000, 900);
+  w.show();
+  QTest::qWait(30);
+  CHECK(!w.findChild<PropertyPanel*>() && !w.findChild<QDockWidget*>("properties"));
+  QAction* toggle = findAction(w, "P&roperties");
+  CHECK(toggle && !toggle->isChecked());
+  w.openFile(writeDoc(dir, "panel_lazy", 1));
+  QTest::qWait(30);
+  CHECK(!w.findChild<PropertyPanel*>());  // a document alone does not build it
+  findAction(w, "Rectangle")->trigger();
+  auto* panel = w.findChild<PropertyPanel*>();
+  auto* dock = w.findChild<QDockWidget*>("properties");
+  CHECK(panel && dock && dock->isVisible() && toggle->isChecked());
+  if (!panel) return;
+  CHECK(panel->mode() == PropertyPanel::Mode::Defaults && panel->targetTool() == PageView::Tool::Rect);
+  // The panel's width is the view's line width for the next rectangle.
+  field<QDoubleSpinBox>(*panel, "width")->setValue(5);
+  PageView* v = w.currentTab()->view;
+  CHECK(v->newProps(PageView::Tool::Rect).width == 5.f);
+  findAction(w, "Select / Fill Forms")->trigger();
+  CHECK(panel->mode() == PropertyPanel::Mode::None && dock->isVisible());
+  // Hidden by the user: it stays hidden when a tool is chosen.
+  toggle->trigger();
+  CHECK(!dock->isVisible() && !toggle->isChecked());
+  findAction(w, "Ellipse")->trigger();
+  CHECK(!dock->isVisible());
+  toggle->trigger();
+  CHECK(dock->isVisible() && panel->targetTool() == PageView::Tool::Ellipse);
+  clearToolDefaults();
+}
+
+// Select tool: a click selects an annotation (also over text); Esc and Delete; trimming and
+// tab switches keep the selection.
+TEST(gui_panel_click_selects_annotation) {
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "panel_select", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  CHECK(v->addStamp(0, {400, 300}, "APPROVED"));
+  const auto hello = d->search("Hello");
+  CHECK(!hello.empty() && d->addMarkup(0, AnnotType::Highlight, hello[0].rects, {255, 204, 0, 255}));
+  const auto list = d->annotations(0);
+  CHECK(list.size() == 2);
+  if (list.size() != 2) return;
+  QSignalSpy sel(v, &PageView::annotationSelected);
+  QWidget* vp = v->viewport();
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, list[0].rect));
+  CHECK(v->selectedAnnotPage() == 0 && v->selectedAnnotIndex() == list[0].index && sel.count() == 1);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->targetIndex() == list[0].index && w.findChild<QDockWidget*>("properties")->isVisible());
+  // Over text: a click selects the highlight, a drag still selects the text.
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, hello[0].rects[0]));
+  CHECK(v->selectedAnnotIndex() == list[1].index && !v->hasSelection());
+  QTest::keyClick(v, Qt::Key_Escape);
+  CHECK(!v->hasSelectedAnnotation() && panel && panel->mode() == PropertyPanel::Mode::None);
+  const RectF world = d->search("World")[0].rects[0];
+  dragSelect(v, 0, hello[0].rects[0], world);
+  CHECK(v->hasSelection() && !v->hasSelectedAnnotation());
+  // Kept as page + index: dropping parsed pages does not lose it.
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, list[0].rect));
+  CHECK(v->selectedAnnotIndex() == list[0].index);
+  d->releasePagesExcept({});
+  v->viewport()->repaint();
+  CHECK(v->selectedAnnotIndex() == list[0].index && v->selectedAnnotRect().width() > 10);
+  // Another tab and back: each view keeps its selection, and the panel follows.
+  w.openFile(writeDoc(dir, "panel_select2", 1));
+  CHECK(w.tabCount() == 2 && panel->mode() != PropertyPanel::Mode::Annotation);
+  w.setCurrentIndex(w.currentIndex() == 0 ? 1 : 0);
+  CHECK(w.currentTab()->view == v && v->selectedAnnotIndex() == list[0].index &&
+        panel->targetIndex() == list[0].index);
+  // A press on the selection without moving changes nothing; Delete removes it.
+  const int steps = int(w.currentTab()->history.undoSteps());
+  QTest::mouseClick(vp, Qt::LeftButton, {}, centre(v, 0, list[0].rect));
+  CHECK(int(w.currentTab()->history.undoSteps()) == steps);
+  QTest::keyClick(v, Qt::Key_Delete);
+  CHECK(d->annotations(0).size() == 1 && !v->hasSelectedAnnotation());
+  for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+}
+
+// Stamp, text box and note tools place at once (no dialog) and select the new object.
+TEST(gui_panel_place_without_dialogs) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "panel_place", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  using T = PageView::Tool;
+  const QPoint at = v->toViewport(0, PointF{300, 300}).toPoint();
+  for (T t : {T::Stamp, T::TextBox, T::Note}) {
+    const size_t before = d->annotations(0).size();
+    v->placeAt(t, 0, at, at);
+    const auto list = d->annotations(0);
+    CHECK(list.size() == before + 1 && !QApplication::activeModalWidget());
+    if (list.size() != before + 1) continue;
+    CHECK(v->selectedAnnotIndex() == list.back().index);
+    CHECK(list.back().type == (t == T::Note ? AnnotType::Text : AnnotType::Stamp));
+  }
+  // The stamp's text and colour come from the panel defaults.
+  const AnnotProps sd = PropertyPanel::toolDefaults(T::Stamp);
+  CHECK(sd.color.r == 255 && sd.color.g == 59);
+  w.currentTab()->dirty = false;
+}
+
+// Templates: save from the panel, apply to the target, delete (needs the core's templates).
+TEST(gui_panel_stamp_templates) {
+  QTemporaryDir tmp;
+  const std::string dir = tmp.path().toStdString();
+  AnnotProps probe;
+  probe.type = AnnotType::Stamp;
+  if (!saveStampTemplate(dir, "probe", probe) || !removeStampTemplate(dir, "probe")) {
+    std::cerr << "  (skipped: stamp templates need the 0.5 core)\n";
+    PropertyPanel panel;
+    panel.setTemplateDir(tmp.path());
+    FakeAnnots fake;
+    panel.setHooks(fake.hooks());
+    fake.props[std::make_pair(0, 0)] = shapeProps(kFieldStamp | kFieldColor);
+    panel.showAnnotation(0, 0);
+    auto* list = field<QComboBox>(panel, "templates");
+    CHECK(list && list->count() == 1 && !field<QToolButton>(panel, "deleteTemplate")->isEnabled());
+    return;
+  }
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  panel.setTemplateDir(tmp.path() + "/stamps");  // made on first save
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  a.text = "PAID";
+  a.color = {0, 122, 255, 255};
+  a.shape = StampShape::Circle;
+  a.ringText = "ACCOUNTS";
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  answerDialogs({"Blue paid"});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  auto* list = field<QComboBox>(panel, "templates");
+  CHECK(list->count() == 2 && list->findData("Blue paid") == 1);
+  CHECK(QFileInfo(tmp.path() + "/stamps").isDir());
+  // Another stamp takes the template's look but keeps its place.
+  AnnotProps b = a;
+  b.text = "DRAFT";
+  b.color = {255, 0, 0, 255};
+  b.shape = StampShape::Rect;
+  b.ringText.clear();
+  b.rect = {10, 60, 90, 20};
+  fake.props[std::make_pair(0, 1)] = b;
+  panel.showAnnotation(0, 1);
+  const int sets = fake.sets, snaps = fake.snapshots;
+  list->setCurrentIndex(1);
+  CHECK(fake.sets == sets + 1 && fake.snapshots == snaps + 1);
+  const AnnotProps got = fake.props[std::make_pair(0, 1)];
+  CHECK(got.text == "PAID" && got.color.b == 255 && got.shape == StampShape::Circle &&
+        got.ringText == "ACCOUNTS" && got.rect.left == 10.f);
+  // Delete asks first.
+  answerMessageBoxes(QMessageBox::Yes);
+  field<QToolButton>(panel, "deleteTemplate")->click();
+  CHECK(list->count() == 1 && stampTemplateNames(tmp.path().toStdString() + "/stamps").empty());
+}
+
+// End to end with the real core: edits reach the PDF, one undo step per burst, drag to move.
+// Skipped while Document::annotProps is the 0.5 stub.
+TEST(gui_panel_end_to_end_real_core) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  MainWindow w;
+  PageView* v = showDoc(w, writeDoc(dir, "panel_e2e", 1));
+  CHECK(v);
+  if (!v) return;
+  Document* d = w.currentDoc();
+  findAction(w, "Stamp")->trigger();
+  const QPoint at = v->toViewport(0, PointF{300, 400}).toPoint();
+  QTest::mouseClick(v->viewport(), Qt::LeftButton, {}, at);
+  const int idx = v->selectedAnnotIndex();
+  AnnotProps p;
+  CHECK(idx >= 0);
+  if (idx < 0 || !d->annotProps(0, idx, &p)) {
+    std::cerr << "  (skipped: needs the 0.5 core's annotProps)\n";
+    w.currentTab()->dirty = false;
+    return;
+  }
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation && panel->targetIndex() == idx);
+  CHECK(p.text == PropertyPanel::toolDefaults(PageView::Tool::Stamp).text && p.shape == StampShape::RoundRect);
+  // Typing replaces the default text (the panel has the focus and the text selected).
+  const size_t steps = w.currentTab()->history.undoSteps();
+  auto* text = field<QPlainTextEdit>(*panel, "text");
+  QTest::keyClicks(text, "OK");
+  CHECK(d->annotProps(0, idx, &p) && p.text == "OK");
+  auto* rotation = field<QSpinBox>(*panel, "rotation");
+  rotation->setValue(20);
+  rotation->setValue(25);
+  CHECK(d->annotProps(0, idx, &p) && std::abs(p.rotation - 25) < 0.5f);
+  CHECK(w.currentTab()->history.undoSteps() == steps + 2);  // text burst + rotation burst
+  findAction(w, "&Undo")->trigger();  // the rotation burst
+  CHECK(w.currentDoc()->annotProps(0, idx, &p) && std::abs(p.rotation) < 0.5f && p.text == "OK");
+  // Select tool: drag the stamp by its body.
+  findAction(w, "Select / Fill Forms")->trigger();
+  v = w.currentTab()->view;
+  d = w.currentDoc();
+  RectF r0;
+  for (const auto& a : d->annotations(0))
+    if (a.index == idx) r0 = a.rect.normalized();
+  QWidget* vp = v->viewport();
+  const QPoint c = centre(v, 0, r0);
+  QTest::mouseClick(vp, Qt::LeftButton, {}, c);
+  CHECK(v->selectedAnnotIndex() == idx);
+  QTest::mousePress(vp, Qt::LeftButton, {}, c);
+  for (int i = 1; i <= 5; ++i) {
+    const QPoint q = c + QPoint(10 * i, 0);
+    QMouseEvent mv(QEvent::MouseMove, q, vp->mapToGlobal(q), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(vp, &mv);
+  }
+  QTest::mouseRelease(vp, Qt::LeftButton, {}, c + QPoint(50, 0));
+  CHECK(d->annotProps(0, idx, &p) && p.rect.normalized().left > r0.left + 20 / v->zoom());
+  // A rectangle drawn after the panel set a dashed default comes out dashed.
+  findAction(w, "Rectangle")->trigger();
+  auto* style = field<QComboBox>(*panel, "lineStyle");
+  style->setCurrentIndex(style->findData(int(LineStyle::Dashed)));
+  const QPoint a1 = v->toViewport(0, PointF{100, 200}).toPoint(), a2 = v->toViewport(0, PointF{200, 120}).toPoint();
+  QTest::mousePress(vp, Qt::LeftButton, {}, a1);
+  QMouseEvent mv(QEvent::MouseMove, a2, vp->mapToGlobal(a2), Qt::NoButton, Qt::LeftButton, {});
+  QApplication::sendEvent(vp, &mv);
+  QTest::mouseRelease(vp, Qt::LeftButton, {}, a2);
+  const auto list = d->annotations(0);
+  CHECK(!list.empty() && list.back().type == AnnotType::Square &&
+        d->annotProps(0, list.back().index, &p) && p.lineStyle == LineStyle::Dashed);
+  w.currentTab()->dirty = false;
+  clearToolDefaults();
 }
 
 int main(int argc, char** argv) {

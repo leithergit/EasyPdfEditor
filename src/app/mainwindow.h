@@ -15,8 +15,10 @@
 #include "pageview.h"
 #include "sidebar.h"
 
+class QDockWidget;
 class QMenu;
 class QSplitter;
+class PropertyPanel;
 class QStackedWidget;
 class QTabBar;
 class ToolsPanel;
@@ -207,4 +209,16 @@ class MainWindow : public QMainWindow {
   QAction *splitHAct_ = nullptr, *splitVAct_ = nullptr, *unsplitAct_ = nullptr,
           *rulersAct_ = nullptr;
   easypdf::FieldSpec::Kind fieldKind_ = easypdf::FieldSpec::Kind::Text;
+
+  // ---- Properties panel (0.5, propertypanel.cpp): built on first use.
+  void createPanelAction(QMenu* viewMenu);
+  void ensurePanel();
+  void updatePanel(bool placed = false);  // follows the current view's selection and tool
+  void applyToolStyle(PageView::Tool t, const QColor& fallback);  // a tool was chosen
+  void toolStyleChanged();  // toolbar colour / line width -> the current tool's defaults
+  PropertyPanel* panel_ = nullptr;
+  QDockWidget* panelDock_ = nullptr;
+  QAction* panelAct_ = nullptr;
+  bool panelAuto_ = true;     // show the panel when there is something to edit
+  bool syncingStyle_ = false;
 };

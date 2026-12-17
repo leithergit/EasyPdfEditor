@@ -39,6 +39,7 @@
 #include "doctabs.h"
 #include "easypdf/xfa.h"
 #include "icons.h"
+#include "propertypanel.h"
 #include "ruler.h"
 #include "splitview.h"
 #include "theme.h"
@@ -137,7 +138,7 @@ QAction* MainWindow::toolAction(QMenu* menu, const QString& icon, const QString&
   menu->addAction(a);
   connect(a, &QAction::triggered, this, [this, tool, defColor] {
     view_->setTool(tool);
-    if (defColor.isValid()) setAnnotColor(defColor);
+    applyToolStyle(tool, defColor);  // the tool's saved defaults (Properties panel)
   });
   docActions_ << a;
   return a;
@@ -158,6 +159,7 @@ void MainWindow::addGroupButton(QToolBar* bar, const QList<QAction*>& actions) {
 void MainWindow::setAnnotColor(const QColor& c) {
   view_->setAnnotColor(c);
   colorButton_->setIcon(swatch(c));
+  toolStyleChanged();
 }
 
 MainWindow::~MainWindow() {
@@ -268,6 +270,7 @@ void MainWindow::buildUi() {
   side->setShortcut(QKeySequence(tr("F4")));
   side->setToolTip(tr("Show or hide the sidebar (F4)"));
   connect(side, &QAction::toggled, sidebar_, &QWidget::setVisible);
+  createPanelAction(view);
   view->addSeparator();
   QAction* zin = ctx_.zoomIn = act(view, tr("Zoom &In"), [this] { view_->zoomIn(); }, QKeySequence::ZoomIn, "zoom-in");
   QAction* zout = ctx_.zoomOut = act(view, tr("Zoom &Out"), [this] { view_->zoomOut(); }, QKeySequence::ZoomOut, "zoom-out");
@@ -393,6 +396,7 @@ void MainWindow::buildUi() {
     QAction* a = colorMenu->addAction(QString("%1 pt").arg(w), this, [this, w] {
       strokeWidth_ = w;
       view_->setStrokeWidth(w);
+      toolStyleChanged();
     });
     a->setCheckable(true);
     a->setChecked(w == 2.f);
@@ -507,6 +511,7 @@ void MainWindow::buildUi() {
   searchLabel_ = new QLabel;
   tb->addWidget(searchLabel_);
   tb->addWidget(searchEdit_);
+  tb->addAction(panelAct_);
 
   buildToolsPanel(split, view, tb);
 
@@ -600,6 +605,9 @@ void MainWindow::wireView(PageView* v) {
   });
   connect(v, &PageView::statusMessage, this,
           [this](const QString& m) { statusBar()->showMessage(m, 6000); });
+  connect(v, &PageView::annotationSelected, this, [this, v](int, int, bool placed) {
+    if (v == view_) updatePanel(placed);
+  });
 }
 
 DocumentTab* MainWindow::addTab(std::unique_ptr<Document> doc, const QString& path) {
@@ -667,6 +675,7 @@ void MainWindow::tabChanged(int index) {
   }
   updateTitle();
   updateActions();
+  updatePanel();  // the new tab's selection (kept per view)
   if (t) view_->setFocus();
 }
 
@@ -1203,11 +1212,7 @@ void MainWindow::flatten() {
 
 void MainWindow::chooseColor() {
   QColor c = QColorDialog::getColor(view_->annotColor(), this, tr("Colour"));
-  if (!c.isValid()) return;
-  view_->setAnnotColor(c);
-  QPixmap pm(16, 16);
-  pm.fill(c);
-  colorButton_->setIcon(QIcon(pm));
+  if (c.isValid()) setAnnotColor(c);
 }
 
 void MainWindow::chooseFont() {
@@ -1218,6 +1223,7 @@ void MainWindow::chooseFont() {
   cjkFont_ = path;
   QSettings().setValue("cjkFont", path);
   for (PageView* v : pages_->findChildren<PageView*>()) v->setCjkFont(path);
+  if (panel_) panel_->setCjkFont(path);
   statusBar()->showMessage(tr("CJK text font: %1").arg(path), 5000);
 }
 

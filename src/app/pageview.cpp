@@ -19,6 +19,9 @@
 
 #include <algorithm>
 
+#include "easypdf/annotprops.h"
+#include "propertypanel.h"
+
 using namespace easypdf;
 
 namespace {
@@ -64,7 +67,7 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
   cache_.clear();
   cacheOrder_.clear();
   clearSelection();
-  selAnnotPage_ = selAnnotIndex_ = -1;
+  setAnnotSelection(-1, -1);
   selObjPage_ = selObjIndex_ = -1;
   redactMarks_.clear();
   formActive_ = false;
@@ -90,6 +93,7 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
 void PageView::setTool(Tool t) {
   tool_ = t;
   clearSelection();
+  setAnnotSelection(-1, -1);  // a tool is for the next object; the panel shows its defaults
   selObjPage_ = selObjIndex_ = -1;
   switch (t) {
     case Tool::Hand: viewport()->setCursor(Qt::OpenHandCursor); break;
@@ -381,6 +385,7 @@ void PageView::invalidatePage(int page) {
   }
   cache_.remove(page);
   cacheOrder_.removeOne(page);
+  if (page == selAnnotPage_) refreshAnnotRect();  // edited from the panel: new bounds
   viewport()->update();
 }
 
@@ -388,6 +393,7 @@ void PageView::invalidateAll() {
   cache_.clear();
   cacheOrder_.clear();
   relayout();
+  refreshAnnotRect();
   viewport()->update();
 }
 
@@ -443,15 +449,17 @@ void PageView::paintEvent(QPaintEvent*) {
       for (const auto& rr : doc_->textRects(i, selStart_, selCount_))
         p.fillRect(toViewport(i, rr), QColor(30, 110, 255, 80));
     }
-    // Selected annotation
+    // Selected annotation: outline and corner handles (moving / resizing: the new place).
     if (selAnnotPage_ == i) {
-      auto list = doc_->annotations(i);
-      for (const auto& a : list)
-        if (a.index == selAnnotIndex_) {
-          p.setPen(QPen(QColor(30, 110, 255), 1.5, Qt::DashLine));
-          p.setBrush(Qt::NoBrush);
-          p.drawRect(toViewport(i, a.rect).adjusted(-3, -3, 3, 3));
-        }
+      const bool moving = dragging_ && annotDrag_ >= 0 && lastPos_ != pressPos_;
+      const QRectF b = toViewport(i, moving ? draggedAnnotRect(lastPos_) : selAnnotRect_).adjusted(-3, -3, 3, 3);
+      p.setPen(QPen(accent, 1.5, Qt::DashLine));
+      p.setBrush(Qt::NoBrush);
+      p.drawRect(b);
+      p.setPen(QPen(accent, 1.2));
+      p.setBrush(pal.color(QPalette::Base));
+      for (const QPointF& c : {b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()})
+        p.drawRect(QRectF(c - QPointF(3.5, 3.5), QSizeF(7, 7)));
     }
   }
   // In-progress drawing feedback
@@ -589,6 +597,11 @@ bool PageView::markupSelection(AnnotType t, const QColor& c, const QString& comm
   bool ok = doc_->addMarkup(page, t, rects,
                             {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), 255},
                             comment.toStdString());
+  if (ok)
+    applyToolDefaults(page, t == AnnotType::Highlight   ? Tool::Highlight
+                            : t == AnnotType::Underline ? Tool::Underline
+                            : t == AnnotType::Squiggly  ? Tool::Squiggly
+                                                        : Tool::StrikeOut);
   clearSelection();
   endEdit(page);
   return ok;
@@ -643,11 +656,7 @@ void PageView::clearSearch() {
   viewport()->update();
 }
 
-void PageView::selectAnnotation(int page, int index) {
-  selAnnotPage_ = index >= 0 ? page : -1;
-  selAnnotIndex_ = index;
-  viewport()->update();
-}
+void PageView::selectAnnotation(int page, int index) { setAnnotSelection(page, index); }
 
 void PageView::editAnnotation(int page, int ai) {
   QString cur;
@@ -667,7 +676,7 @@ void PageView::deleteSelectedAnnotation() {
   int page = selAnnotPage_;
   beginEdit();
   doc_->removeAnnotation(page, selAnnotIndex_);
-  selAnnotPage_ = selAnnotIndex_ = -1;
+  setAnnotSelection(-1, -1);
   endEdit(page);
 }
 
@@ -843,28 +852,25 @@ void PageView::placeAt(Tool t, int page, const QPoint& a, const QPoint& b, const
   if (c.isValid()) annotColor_ = c;
   bool ok = false;
   switch (t) {
+    // 0.5: no dialog. The new object is selected and the Properties panel edits its text.
     case Tool::TextBox: {
-      RectF r = dragRect(page, a, a == b ? a + QPoint(int(200 * zoom_), int(60 * zoom_)) : b);
-      QString text = QInputDialog::getMultiLineText(this, tr("Text Box"), tr("Text:"), {}, &ok);
-      if (ok) addTextBox(page, r, text);
+      AnnotProps p = newProps(t, c);
+      p.rect = dragRect(page, a, a == b ? a + QPoint(int(200 * zoom_), int(60 * zoom_)) : b);
+      placeAnnot(page, std::move(p), {}, tr("Text Box"));
       return;
     }
-    case Tool::Stamp: {
-      const QStringList words = {tr("APPROVED"), tr("DRAFT"), tr("CONFIDENTIAL"), tr("FINAL"),
-                                 tr("REVIEWED")};
-      QString text = QInputDialog::getItem(this, tr("Stamp"), tr("Stamp text:"), words, 0, true,
-                                           &ok);
-      if (ok) addStamp(page, toPage(page, b), text.trimmed());
+    case Tool::Stamp:
+      placeAnnot(page, newProps(t, c), toPage(page, b), tr("Stamp"));
       return;
-    }
     case Tool::Note: {
-      QString text = QInputDialog::getMultiLineText(this, tr("Add Note"), tr("Comment:"), {}, &ok);
-      if (!ok || text.isEmpty()) return;
+      const AnnotProps p = newProps(t, c);
       beginEdit();
-      doc_->addNote(page, toPage(page, a), text.toStdString(),
-                    c.isValid() ? color() : Color{255, 220, 0, 255},
+      const bool done = doc_->addNote(page, toPage(page, a), p.text, p.color,
                     qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME")).toStdString());
+      const int idx = done ? int(doc_->annotations(page).size()) - 1 : -1;
+      if (done) applyToolDefaults(page, t);
       endEdit(page);
+      if (idx >= 0) setAnnotSelection(page, idx, true);
       return;
     }
     case Tool::Text: {
@@ -923,17 +929,26 @@ void PageView::mousePressEvent(QMouseEvent* e) {
         invalidatePage(formPage_);
         formActive_ = false;
       }
+      // The selected annotation: a press on it or on a corner handle moves / resizes it.
+      annotDrag_ = selAnnotPage_ == pressPage_ ? annotHandleAt(pressPos_) : -1;
+      pendingAnnot_ = -1;
+      if (annotDrag_ >= 0) {
+        clearSelection();
+        return;
+      }
       int ai = doc_->annotationAt(pressPage_, pt);
       int ci = doc_->charIndexAt(pressPage_, pt, 4.f / zoom_ + 1);
       clearSelection();
-      selAnnotPage_ = selAnnotIndex_ = -1;
+      setAnnotSelection(-1, -1);
       if (ci >= 0) {
         selPage_ = pressPage_;
         selAnchor_ = ci;
+        pendingAnnot_ = ai;  // over text (a highlight, a stamp on text): a click selects it
       } else if (ai >= 0) {
-        selAnnotPage_ = pressPage_;
-        selAnnotIndex_ = ai;
-        emit statusMessage(tr("Annotation selected - press Delete to remove, double-click to edit"));
+        setAnnotSelection(pressPage_, ai);
+        annotDrag_ = 4;  // and dragging moves it
+        emit statusMessage(tr("Annotation selected - drag to move, Delete to remove, "
+                              "double-click to edit"));
       } else {
         // Start a selection anyway so dragging from a margin works.
         selPage_ = pressPage_;
@@ -975,7 +990,11 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
       int pg = pageAt(pos);
       if (pg >= 0) {
         PointF pt = toPage(pg, pos);
-        if (doc_->formHasFieldAt(pg, pt))
+        const int h = pg == selAnnotPage_ ? annotHandleAt(pos) : -1;
+        if (h >= 0)
+          viewport()->setCursor(h == 4 ? Qt::SizeAllCursor
+                                : h % 2 ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor);
+        else if (doc_->formHasFieldAt(pg, pt))
           viewport()->setCursor(Qt::PointingHandCursor);
         else
           viewport()->setCursor(Qt::IBeamCursor);
@@ -995,6 +1014,10 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
     case Tool::Select:
       if (formActive_) {
         doc_->formMouseMove(pressPage_, toPage(pressPage_, pos));
+        return;
+      }
+      if (annotDrag_ >= 0) {  // the outline follows; the annotation changes on release
+        viewport()->update();
         return;
       }
       if (selPage_ >= 0 && selAnchor_ < 0) {
@@ -1061,7 +1084,17 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
         emit modified(page);
         return;
       }
-      if (click && selCount_ <= 1) clearSelection();
+      if (annotDrag_ >= 0) {
+        if (!click) setSelectedAnnotationRect(draggedAnnotRect(pos));
+        annotDrag_ = -1;
+        viewport()->update();
+        return;
+      }
+      if (click && selCount_ <= 1) {
+        clearSelection();
+        if (pendingAnnot_ >= 0) setAnnotSelection(page, pendingAnnot_);
+      }
+      pendingAnnot_ = -1;
       emit selectionChanged();
       return;
     case Tool::Highlight:
@@ -1078,8 +1111,9 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
     case Tool::Ink:
       if (inkPoints_.size() > 1) {
         beginEdit();
-        doc_->addInk(page, {std::vector<PointF>(inkPoints_.begin(), inkPoints_.end())}, color(),
-                     strokeWidth_);
+        if (doc_->addInk(page, {std::vector<PointF>(inkPoints_.begin(), inkPoints_.end())}, color(),
+                         strokeWidth_))
+          applyToolDefaults(page, tool_);
         endEdit(page);
       }
       inkPoints_.clear();
@@ -1094,8 +1128,9 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       }
       PointF a = toPage(page, pressPos_), b = toPage(page, pos);
       beginEdit();
-      doc_->addShape(page, tool_ == Tool::Rect ? AnnotType::Square : AnnotType::Circle,
-                     {a.x, a.y, b.x, b.y}, color(), strokeWidth_);
+      if (doc_->addShape(page, tool_ == Tool::Rect ? AnnotType::Square : AnnotType::Circle,
+                         {a.x, a.y, b.x, b.y}, color(), strokeWidth_))
+        applyToolDefaults(page, tool_);
       endEdit(page);
       return;
     }
@@ -1104,8 +1139,9 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       viewport()->update();
       if (click) return;
       beginEdit();
-      doc_->addLine(page, toPage(page, pressPos_), toPage(page, pos), color(), strokeWidth_,
-                    tool_ == Tool::Arrow);
+      if (doc_->addLine(page, toPage(page, pressPos_), toPage(page, pos), color(), strokeWidth_,
+                        tool_ == Tool::Arrow))
+        applyToolDefaults(page, tool_);
       endEdit(page);
       return;
     }
@@ -1193,6 +1229,7 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       }
       beginEdit();
       doc_->removeAnnotation(page, ai);
+      if (page == selAnnotPage_) setAnnotSelection(-1, -1);  // the indices after it moved
       endEdit(page);
       return;
     }
@@ -1283,7 +1320,8 @@ void PageView::keyPressEvent(QKeyEvent* e) {
     return;
   }
   if (e->key() == Qt::Key_Escape && (selObjPage_ >= 0 || hasSelectedAnnotation())) {
-    selObjPage_ = selObjIndex_ = selAnnotPage_ = selAnnotIndex_ = -1;
+    selObjPage_ = selObjIndex_ = -1;
+    setAnnotSelection(-1, -1);
     viewport()->update();
     return;
   }
@@ -1319,4 +1357,141 @@ void PageView::inputMethodEvent(QInputMethodEvent* e) {
 QVariant PageView::inputMethodQuery(Qt::InputMethodQuery q) const {
   if (q == Qt::ImEnabled) return formActive_;
   return QAbstractScrollArea::inputMethodQuery(q);
+}
+
+// ---------------------------------------------------------------- annotation selection (0.5)
+void PageView::setAnnotSelection(int page, int index, bool placed) {
+  if (index < 0) page = -1;
+  const bool same = page == selAnnotPage_ && index == selAnnotIndex_;
+  selAnnotPage_ = page;
+  selAnnotIndex_ = page >= 0 ? index : -1;
+  refreshAnnotRect();
+  viewport()->update();
+  if (!same || placed) emit annotationSelected(selAnnotPage_, selAnnotIndex_, placed);
+}
+
+void PageView::refreshAnnotRect() {
+  selAnnotRect_ = {};
+  if (!doc_ || selAnnotPage_ < 0) return;
+  for (const AnnotInfo& a : doc_->annotations(selAnnotPage_))
+    if (a.index == selAnnotIndex_) {
+      selAnnotRect_ = a.rect.normalized();
+      return;
+    }
+  selAnnotPage_ = selAnnotIndex_ = -1;  // gone (e.g. after a page was rebuilt)
+}
+
+int PageView::annotHandleAt(const QPoint& pos) {
+  if (selAnnotPage_ < 0) return -1;
+  const QRectF b = toViewport(selAnnotPage_, selAnnotRect_).adjusted(-3, -3, 3, 3);
+  const QPointF corners[] = {b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()};
+  for (int i = 0; i < 4; ++i)
+    if (std::abs(pos.x() - corners[i].x()) <= 5 && std::abs(pos.y() - corners[i].y()) <= 5) return i;
+  return b.contains(pos) ? 4 : -1;
+}
+
+RectF PageView::draggedAnnotRect(const QPoint& pos) {
+  const int page = selAnnotPage_;
+  if (page < 0 || annotDrag_ < 0) return selAnnotRect_;
+  if (annotDrag_ == 4) {  // move
+    const PointF a = toPage(page, pressPos_), b = toPage(page, pos);
+    RectF r = selAnnotRect_;
+    r.left += b.x - a.x, r.right += b.x - a.x, r.top += b.y - a.y, r.bottom += b.y - a.y;
+    return r;
+  }
+  // Resize: the opposite corner stays. Done in view space, so rotated pages work too.
+  const QRectF v = toViewport(page, selAnnotRect_);
+  const QPointF corners[] = {v.topLeft(), v.topRight(), v.bottomRight(), v.bottomLeft()};
+  const PointF fixed = toPage(page, corners[(annotDrag_ + 2) % 4]);
+  const PointF moved = toPage(page, corners[annotDrag_] + QPointF(pos - pressPos_));
+  RectF r = RectF{fixed.x, fixed.y, moved.x, moved.y}.normalized();
+  if (r.width() < 4 || r.height() < 4) return selAnnotRect_;  // too small to grab again
+  return r;
+}
+
+bool PageView::setSelectedAnnotationRect(const RectF& r) {
+  if (!doc_ || selAnnotPage_ < 0) return false;
+  const int page = selAnnotPage_, index = selAnnotIndex_;
+  AnnotProps p;
+  if (!doc_->annotProps(page, index, &p)) {
+    emit statusMessage(tr("This annotation was not made with EasyPdf Editor tools and cannot be "
+                          "moved here"));
+    return false;
+  }
+  p.rect = r.normalized();
+  std::string err;
+  beginEdit();
+  const bool ok = doc_->setAnnotProps(page, index, p, &err);
+  endEdit(page);  // also refreshes the outline
+  if (!ok) emit statusMessage(QString::fromStdString(err));
+  emit annotationSelected(page, index, false);  // the panel reads the new values
+  return ok;
+}
+
+AnnotProps PageView::newProps(Tool t, const QColor& c) const {
+  AnnotProps p = PropertyPanel::toolDefaults(t);
+  if (c.isValid()) {
+    p.color = {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), 255};
+  } else if (t == tool_) {  // the toolbar's colour and width (the window keeps them in step)
+    p.color = color();
+    p.width = strokeWidth_;
+  }
+  return p;
+}
+
+void PageView::applyToolDefaults(int page, Tool t) {
+  const uint32_t fields = PropertyPanel::toolFields(t);
+  if (!fields) return;
+  const auto list = doc_->annotations(page);
+  AnnotProps p;
+  if (list.empty() || !doc_->annotProps(page, list.back().index, &p)) return;
+  if (PropertyPanel::mergeStyle(&p, newProps(t), fields))
+    doc_->setAnnotProps(page, list.back().index, p);
+}
+
+namespace {
+// A first size for a new stamp around its text (the core may fit it more closely).
+RectF stampRect(PointF c, const AnnotProps& p) {
+  auto width = [&](const std::string& s, float size) {
+    float w = 0;
+    for (QChar ch : QString::fromStdString(s)) w += size * (ch.unicode() > 0x2e80 ? 1.0f : 0.62f);
+    return w;
+  };
+  float w = std::max({width(p.text, p.fontSize), width(p.subText, p.fontSize * 0.5f), p.fontSize * 2}) +
+            p.fontSize * 1.2f;
+  float h = p.fontSize * (p.subText.empty() ? 1.9f : 2.6f);
+  if (p.shape == StampShape::Circle || p.shape == StampShape::Triangle) w = h = std::max(w, h) * 1.35f;
+  else if (p.shape == StampShape::Ellipse) w *= 1.3f, h *= 1.6f;
+  return {c.x - w / 2, c.y + h / 2, c.x + w / 2, c.y - h / 2};
+}
+}  // namespace
+
+int PageView::placeAnnot(int page, AnnotProps p, PointF center, const QString& title) {
+  if (p.type == AnnotType::Stamp && !p.isTextBox) p.rect = stampRect(center, p);
+  const QString text = QString::fromStdString(p.text + p.ringText + p.subText);
+  if (p.fontFile.empty()) {  // Latin: the built-in font; otherwise the CJK font (or a warning)
+    if (!fontFor(text, title, &p.fontFile)) return -1;
+  }
+  std::string err;
+  beginEdit();
+  int idx = doc_->addAnnot(page, p, &err);
+  if (idx < 0) {  // a core without addAnnot for this kind: the 0.4 call, then the other values
+    err.clear();
+    const bool ok = p.isTextBox
+                        ? doc_->addTextBox(page, p.rect, p.text, p.fontSize, p.color, p.fontFile, true, &err)
+                        : doc_->addStamp(page, center, p.text, p.color, p.fontFile, p.fontSize, &err);
+    if (ok) {
+      idx = int(doc_->annotations(page).size()) - 1;
+      AnnotProps q;
+      if (doc_->annotProps(page, idx, &q) && PropertyPanel::mergeStyle(&q, p, q.fields))
+        doc_->setAnnotProps(page, idx, q);
+    }
+  }
+  endEdit(page);
+  if (idx < 0) {
+    QMessageBox::warning(this, title, QString::fromStdString(err));
+    return -1;
+  }
+  setAnnotSelection(page, idx, true);
+  return idx;
 }
