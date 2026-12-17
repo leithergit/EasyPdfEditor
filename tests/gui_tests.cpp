@@ -3255,7 +3255,7 @@ TEST(gui_review_font_list_truetype_only) {
   QTemporaryDir tmp;
   auto write = [&](const char* name, const QByteArray& head) {
     QFile f(tmp.filePath(name));
-    f.open(QIODevice::WriteOnly);
+    if (!f.open(QIODevice::WriteOnly)) return QString();
     f.write(head + QByteArray(64, '\0'));
     return f.fileName();
   };

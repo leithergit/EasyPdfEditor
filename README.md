@@ -12,6 +12,13 @@
 - **表单**：填写 AcroForm 表单，添加字段，XFDF 导出/导入，重置
 - **文档**：自动标签（Tagged PDF）、自动生成书签、元数据、页码标签、附件、对比两个 PDF
 - **安全**：AES-256 加密、移除密码、真正的涂黑（查找并涂黑）、清除隐藏信息
+- **0.5 新增**：
+  - 标签页仿 Chrome 外观，鼠标移到关闭按钮上显示红色；启动时左侧显示“所有工具”面板
+  - 拆分视图：同一文档水平或垂直拆成两个窗格，分别看不同页；标尺，单位可选 pt / mm / cm / in
+  - 属性面板：图章、便签、文本框、直线、箭头、矩形、椭圆等的字体、颜色、线宽、线型、箭头样式、角度，选中后在右侧实时修改，不再弹对话框
+  - 图章：方章、圆角方章、圆章、椭圆章、三角章，环绕文字、中心文字、倾斜，可保存为模板
+  - 高亮不再有缝隙、盖住整个字；下划线在字的底部，删除线连续
+  - 大文件内存降低约一半到三分之二，速度不变或更快
 - **界面**：Apple 风格，浅色/深色（夜间模式）、双页、全屏；多文档标签页（Ctrl+W 关闭，Ctrl+Tab 切换，可拖动排序；从资源管理器再打开 PDF 会作为新标签页加入已运行的窗口）
 - **其他**：压缩优化、图片转 PDF
 - **插件（可选，各自一个压缩包，解压到程序目录即可用，删掉文件夹即去掉；不用时不加载）**：
@@ -21,6 +28,12 @@
   - XFA 表单：静态 XFA 表单直接填写；动态 XFA 表单导出/导入数据、排版成普通页面（排版引擎约 33 MB，需另下载放进插件文件夹）
 - **命令行**：`easypdf-cli` 可批量完成以上大多数操作（`easypdf-cli` 不带参数可看用法）
 
+| 标签页和所有工具 | 属性面板和图章 |
+|---|---|
+| ![标签页和所有工具](docs/screenshot-0.5-tabs-tools.png) | ![属性面板](docs/screenshot-0.5-properties.png) |
+| **拆分视图和标尺** | **高亮、下划线、删除线** |
+| ![拆分视图](docs/screenshot-0.5-split.png) | ![标记](docs/screenshot-0.5-markup.png) |
+
 技术栈：C++17 + PDFium（BSD/Apache）+ Qt 6.12 Widgets（LGPL，动态链接）+ qpdf（Apache）+ HarfBuzz（MIT），全部可用于商业产品。
 
 - 功能规划与开发计划：[docs/PLAN.md](docs/PLAN.md)
@@ -29,7 +42,7 @@
 - 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
 - 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-下载包（在 dist/ 目录，0.5.0）：Windows x64 免安装 zip 15.52 MB（解压后 35.6 MB），Linux x86-64 tar.xz 16.53 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB、数字签名 0.015 MB（Windows 大小）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
+下载包（在 dist/ 目录，0.5.0）：Windows x64 免安装 zip 15.53 MB（解压后 35.7 MB），Linux x86-64 tar.xz 16.54 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB、数字签名 0.015 MB（Windows 大小）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
 
 快速构建（Linux）：
 
@@ -39,3 +52,7 @@ scripts/fetch-pdfium.sh && cmake -S . -B build -G Ninja && cmake --build build &
 ```
 
 Windows 版的交叉编译：`scripts/cross-build-windows.sh`，详见 docs/BUILD.md。
+
+## 许可证
+
+EasyPdf Editor 以 GPL-3.0 发布，全文见 [LICENSE](LICENSE)。用到的第三方组件和它们的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
