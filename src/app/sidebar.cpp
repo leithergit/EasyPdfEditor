@@ -1,5 +1,7 @@
 #include "sidebar.h"
 
+#include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -9,6 +11,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QScrollBar>
 #include <QSet>
 #include <QStyledItemDelegate>
 #include <QTabBar>
@@ -23,15 +26,23 @@ using namespace easypdf;
 
 namespace {
 constexpr int kThumb = 120;
+constexpr int kMaxThumbs = 200;      // rendered thumbnails kept; the rest show a placeholder
+constexpr int kThumbMargin = 6;      // rows rendered above and below the visible ones
+constexpr int kThumbDebounceMs = 40; // wait for scrolling to settle
+constexpr int kSliceMs = 12;         // work per event-loop turn (thumbnails, comment scan)
+constexpr int kMaxStalePages = 64;   // more edited pages than this: rebuild the comment list
+constexpr int kMaxOutlineDepth = 64; // as Document::outline()
+constexpr int kExpandTopLevel = 30;  // open the first level only for a short top level
 
-QIcon placeholder(const SizeF& s, const QColor& c) {
-  float k = kThumb / std::max(s.width, s.height);
-  QPixmap pm(std::max(1, int(s.width * k)), std::max(1, int(s.height * k)));
-  pm.fill(c);
-  return QIcon(pm);
+enum { PageRole = Qt::UserRole, TopRole = Qt::UserRole + 1, HandleRole = Qt::UserRole + 2 };
+
+// Which pages are loaded now: a bulk scan releases only the pages it loaded itself, so the page
+// view keeps its cache.
+std::vector<char> loadedPages(const Document& d) {
+  std::vector<char> v(size_t(std::max(0, d.pageCount())));
+  for (size_t i = 0; i < v.size(); ++i) v[i] = d.isPageLoaded(int(i));
+  return v;
 }
-
-enum { PageRole = Qt::UserRole, TopRole = Qt::UserRole + 1 };
 // Thumbnail with its page number underneath, centred.
 class ThumbDelegate : public QStyledItemDelegate {
  public:
@@ -98,13 +109,22 @@ Sidebar::Sidebar(QWidget* parent) : QTabWidget(parent) {
   setStyleSheet("QTabWidget::tab-bar{alignment:center} QTabBar::tab{width:26px;padding:3px 4px}");
   connect(this, &QTabWidget::currentChanged, this, [this] {
     if (currentWidget() == tags_ && tagsStale_) refreshTags();
+    if (currentWidget() == outline_) ensureOutline();
+    if (currentWidget() == comments_) updateComments();
   });
+  // Thumbnails follow what is on screen; the viewport is shown and resized with the tab and
+  // the sidebar.
+  thumbs_->viewport()->installEventFilter(this);
+  connect(thumbs_->verticalScrollBar(), &QScrollBar::valueChanged, this, &Sidebar::scheduleThumbnails);
+  connect(outline_, &QTreeWidget::itemExpanded, this, &Sidebar::loadBookmarkChildren);
 
   connect(thumbs_, &QListWidget::currentRowChanged, this, [this](int row) {
     if (!syncing_ && row >= 0) emit pageActivated(row, -1);
   });
   connect(thumbs_->model(), &QAbstractItemModel::rowsMoved, this,
           [this](const QModelIndex&, int start, int, const QModelIndex&, int row) {
+            // Rows no longer match pages until the window rebuilds the list: render nothing.
+            thumbTimer_.stop();
             int to = row > start ? row - 1 : row;
             emit pageMoveRequested(start, to);
           });
@@ -117,30 +137,40 @@ Sidebar::Sidebar(QWidget* parent) : QTabWidget(parent) {
     emit pageActivated(it->data(0, Qt::UserRole).toInt(), it->data(1, Qt::UserRole).toFloat());
   });
 
-  thumbTimer_.setInterval(0);
   connect(&thumbTimer_, &QTimer::timeout, this, &Sidebar::renderSomeThumbnails);
+  connect(&commentTimer_, &QTimer::timeout, this, &Sidebar::scanSomeComments);
   setMinimumWidth(170);
+}
+
+Sidebar::~Sidebar() {
+  // The list dies with the QTabWidget base, after the timers: it must not call back.
+  thumbs_->viewport()->removeEventFilter(this);
+  thumbs_->verticalScrollBar()->disconnect(this);
 }
 
 void Sidebar::setDocument(Document* doc) {
   if (doc != doc_) bookmarkEdits_.clear();  // edits of another document's tree no longer apply
   doc_ = doc;
   syncing_ = true;
+  thumbTimer_.stop();
   thumbs_->clear();
   outline_->clear();
+  loadedBookmarks_.clear();
+  placeholders_.clear();  // the theme may have changed the paper colour
+  thumbState_.assign(doc_ ? size_t(doc_->pageCount()) : 0, 0);
+  thumbsRendered_ = 0;
   if (doc_) {
-    const QColor paper = palette().color(QPalette::Base);
+    // One shared placeholder per page size: no pixmap per page on 5000-page files.
     for (int i = 0; i < doc_->pageCount(); ++i) {
-      auto* it = new QListWidgetItem(placeholder(doc_->pageSize(i), paper), QString::number(i + 1));
+      auto* it = new QListWidgetItem(placeholderIcon(i), QString::number(i + 1));
       it->setTextAlignment(Qt::AlignCenter);
       thumbs_->addItem(it);
     }
-    buildOutline(nullptr, doc_->outline());
-    outline_->expandToDepth(0);
   }
   syncing_ = false;
-  nextThumb_ = 0;
-  thumbTimer_.start();
+  outlineStale_ = true;
+  if (currentWidget() == outline_) ensureOutline();
+  scheduleThumbnails();
   refreshComments();
   refreshAttachments();
   tagsStale_ = true;
@@ -151,8 +181,9 @@ void Sidebar::setPageActions(const QList<QAction*>& actions) { thumbs_->addActio
 
 void Sidebar::setNightMode(bool on) {
   night_ = on;
-  nextThumb_ = 0;
-  thumbTimer_.start();
+  for (uint8_t& st : thumbState_)
+    if (st) st = 1;  // re-rendered when next on screen; the old icon shows meanwhile
+  scheduleThumbnails();
 }
 
 void Sidebar::refreshTags() {
@@ -164,10 +195,11 @@ void Sidebar::refreshTags() {
     return;
   }
   // readTags gives a flat pre-order list with depths; rebuild the nesting.
+  const std::vector<char> loaded = loadedPages(*doc_);
   const std::vector<TagNode> nodes = readTags(*doc_);
-  // The walk loaded every page: keep only the one on screen cached.
-  for (int i = 0; i < doc_->pageCount(); ++i)
-    if (i != currentPage_) doc_->releasePage(i);
+  // The walk loaded every page: release the ones nobody had loaded.
+  for (int i = 0; i < int(loaded.size()); ++i)
+    if (!loaded[i]) doc_->releasePage(i);
   std::vector<QTreeWidgetItem*> stack;
   for (const TagNode& n : nodes) {
     stack.resize(std::min<size_t>(stack.size(), size_t(std::max(0, n.depth))));
@@ -301,7 +333,25 @@ static void collectOutline(QTreeWidgetItem* it, std::vector<OutlineItem>* out) {
   out->push_back(std::move(o));
 }
 
-std::vector<OutlineItem> Sidebar::outlineItems() const {
+QTreeWidget* Sidebar::bookmarkTree() {
+  ensureOutline();
+  return outline_;
+}
+
+void Sidebar::ensureOutline() {
+  if (!outlineStale_) return;
+  outlineStale_ = false;
+  if (!doc_) return;
+  addOutlineLevel(nullptr, nullptr);
+  if (outline_->topLevelItemCount() <= kExpandTopLevel)
+    for (int i = 0; i < outline_->topLevelItemCount(); ++i)
+      if (outline_->topLevelItem(i)->data(0, HandleRole).isValid())
+        outline_->topLevelItem(i)->setExpanded(true);  // loads the second level
+}
+
+std::vector<OutlineItem> Sidebar::outlineItems() {
+  ensureOutline();
+  loadAllBookmarks();
   std::vector<OutlineItem> out;
   for (int i = 0; i < outline_->topLevelItemCount(); ++i)
     collectOutline(outline_->topLevelItem(i), &out);
@@ -321,6 +371,7 @@ void Sidebar::recordEdit(OutlineEdit::Op op, QTreeWidgetItem* it) {
 }
 
 void Sidebar::addBookmark(const QString& title, int page, QTreeWidgetItem* after) {
+  ensureOutline();  // the new item's path counts the document's bookmarks
   QTreeWidgetItem* parent = after ? after->parent() : nullptr;
   auto* it = new QTreeWidgetItem;
   it->setText(0, title);
@@ -373,27 +424,156 @@ void Sidebar::outlineMenu(const QPoint& pos) {
   m.exec(outline_->viewport()->mapToGlobal(pos));
 }
 
-void Sidebar::buildOutline(QTreeWidgetItem* parent, const std::vector<OutlineItem>& items) {
-  for (const auto& o : items) {
-    auto* it = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(outline_);
-    it->setText(0, QString::fromStdString(o.title));
+// One level of the tree, read from the document on demand: files with 100 000 bookmarks open
+// at once. Items with unread children keep their bookmark handle and show an expand arrow.
+void Sidebar::addOutlineLevel(QTreeWidgetItem* parent, const void* handle) {
+  const std::vector<OutlineNode> nodes = doc_->outlineChildren(handle);
+  QList<QTreeWidgetItem*> items;
+  items.reserve(int(nodes.size()));
+  for (const OutlineNode& o : nodes) {
+    auto* it = new QTreeWidgetItem;  // no parent yet: no model signals per field
+    const QString title = QString::fromStdString(o.title);
+    it->setText(0, title);
+    it->setToolTip(0, title);
     it->setData(0, PageRole, o.page);
     if (o.top >= 0) it->setData(0, TopRole, o.top);
-    it->setToolTip(0, it->text(0));
-    buildOutline(it, o.children);
+    if (o.hasChildren && !loadedBookmarks_.count(o.handle)) {
+      it->setData(0, HandleRole, QVariant::fromValue(quintptr(o.handle)));
+      it->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    }
+    items.push_back(it);
+  }
+  if (parent)
+    parent->addChildren(items);
+  else
+    outline_->addTopLevelItems(items);
+}
+
+void Sidebar::loadBookmarkChildren(QTreeWidgetItem* it) {
+  const QVariant h = it ? it->data(0, HandleRole) : QVariant();
+  if (!h.isValid() || !doc_) return;
+  it->setData(0, HandleRole, QVariant());  // read once
+  it->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
+  const void* handle = reinterpret_cast<const void*>(h.value<quintptr>());
+  if (loadedBookmarks_.insert(handle).second) addOutlineLevel(it, handle);  // else: a loop
+}
+
+void Sidebar::loadAllBookmarks() {
+  // Explicit stack and depth limit: the tree comes from the file.
+  std::vector<std::pair<QTreeWidgetItem*, int>> stack;
+  for (int i = outline_->topLevelItemCount() - 1; i >= 0; --i)
+    stack.emplace_back(outline_->topLevelItem(i), 0);
+  while (!stack.empty()) {
+    const auto [it, depth] = stack.back();
+    stack.pop_back();
+    if (depth >= kMaxOutlineDepth) continue;
+    loadBookmarkChildren(it);
+    for (int c = it->childCount() - 1; c >= 0; --c) stack.emplace_back(it->child(c), depth + 1);
   }
 }
 
+// ---------------------------------------------------------------- thumbnails
+QIcon Sidebar::placeholderIcon(int page) {
+  // Same size as Document::renderThumbnail, so the rows do not move when the page arrives.
+  const SizeF s = doc_->pageSize(page);
+  const float m = std::max(s.width, s.height);
+  const float k = m > 0 ? kThumb / m : 1.f;
+  const int w = std::clamp(int(std::lround(s.width * k)), 1, 4 * kThumb);
+  const int h = std::clamp(int(std::lround(s.height * k)), 1, 4 * kThumb);
+  const quint32 key = quint32(w) << 16 | quint32(h);
+  auto it = placeholders_.constFind(key);
+  if (it != placeholders_.cend()) return *it;
+  QPixmap pm(w, h);
+  pm.fill(palette().color(QPalette::Base));
+  return *placeholders_.insert(key, QIcon(pm));
+}
+
+bool Sidebar::eventFilter(QObject* o, QEvent* e) {
+  if (o == thumbs_->viewport() && (e->type() == QEvent::Show || e->type() == QEvent::Resize))
+    scheduleThumbnails();
+  return QTabWidget::eventFilter(o, e);
+}
+
+void Sidebar::scheduleThumbnails() {
+  if (doc_ && !thumbState_.empty()) thumbTimer_.start(kThumbDebounceMs);  // restarts: debounce
+}
+
+// Rows in the viewport (binary search: rows are laid out top to bottom).
+bool Sidebar::visibleThumbRows(int* first, int* last) const {
+  const int n = thumbs_->count(), h = thumbs_->viewport()->height();
+  if (n == 0 || h <= 0) return false;
+  auto rect = [this](int r) { return thumbs_->visualRect(thumbs_->model()->index(r, 0)); };
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    const int mid = (lo + hi) / 2;
+    if (rect(mid).bottom() < 0) lo = mid + 1; else hi = mid;
+  }
+  if (lo >= n) return false;
+  *first = lo;
+  hi = n;
+  int end = lo;
+  while (end < hi) {
+    const int mid = (end + hi) / 2;
+    if (rect(mid).top() < h) end = mid + 1; else hi = mid;
+  }
+  *last = std::clamp(end - 1, lo, lo + kMaxThumbs / 2 - kThumbMargin);
+  return true;
+}
+
+void Sidebar::renderThumbnail(int row) {
+  const bool loaded = doc_->isPageLoaded(row);
+  QImage qi = PageView::toQImage(doc_->renderThumbnail(row, kThumb), night_);
+  if (!loaded) doc_->releasePage(row);  // a thumbnail does not keep a parsed page in memory
+  if (qi.isNull()) qi = QImage(1, 1, QImage::Format_RGB32);  // keep the row's size below
+  if (!thumbState_[size_t(row)]) ++thumbsRendered_;
+  thumbState_[size_t(row)] = 2;
+  if (qi.width() > 1) thumbs_->item(row)->setIcon(QIcon(QPixmap::fromImage(qi)));
+}
+
+// Keeps at most kMaxThumbs rendered icons: the ones farthest from `centre` go back to the
+// shared placeholder.
+void Sidebar::dropFarThumbnails(int centre) {
+  std::vector<int> rows;
+  rows.reserve(size_t(thumbsRendered_));
+  for (int r = 0; r < int(thumbState_.size()); ++r)
+    if (thumbState_[size_t(r)]) rows.push_back(r);
+  if (int(rows.size()) <= kMaxThumbs) return;
+  auto far = [centre](int a, int b) { return std::abs(a - centre) > std::abs(b - centre); };
+  const size_t drop = rows.size() - kMaxThumbs;
+  std::nth_element(rows.begin(), rows.begin() + std::ptrdiff_t(drop - 1), rows.end(), far);
+  for (size_t i = 0; i < drop; ++i) {
+    thumbState_[size_t(rows[i])] = 0;
+    thumbs_->item(rows[i])->setIcon(placeholderIcon(rows[i]));
+  }
+  thumbsRendered_ = int(rows.size() - drop);
+}
+
 void Sidebar::renderSomeThumbnails() {
-  if (!doc_ || nextThumb_ >= thumbs_->count()) {
-    thumbTimer_.stop();
+  thumbTimer_.setInterval(0);  // keep going until the rows on screen are done
+  int first = 0, last = -1;
+  const int n = thumbs_->count();
+  if (!doc_ || n != int(thumbState_.size()) || currentWidget() != thumbs_ ||
+      !thumbs_->isVisible() || !visibleThumbRows(&first, &last)) {
+    thumbTimer_.stop();  // the Show event of the tab or the sidebar starts it again
     return;
   }
-  // Render a few per event-loop turn so the UI stays responsive on big files.
-  for (int k = 0; k < 3 && nextThumb_ < thumbs_->count(); ++k, ++nextThumb_) {
-    QImage qi = PageView::toQImage(doc_->renderThumbnail(nextThumb_, kThumb), night_);
-    thumbs_->item(nextThumb_)->setIcon(QIcon(QPixmap::fromImage(qi)));
+  QElapsedTimer t;
+  t.start();
+  bool rendered = false;
+  // Visible rows top to bottom, then the margin, nearest first.
+  auto want = [&](int r) { return r >= 0 && r < n && thumbState_[size_t(r)] != 2; };
+  for (int k = 0; k <= last - first + 2 * kThumbMargin && t.elapsed() < kSliceMs; ++k) {
+    int r = first + k;
+    if (r > last) {
+      const int d = (r - last + 1) / 2;
+      r = (r - last) % 2 ? last + d : first - d;
+    }
+    if (!want(r)) continue;
+    renderThumbnail(r);
+    rendered = true;
   }
+  if (thumbsRendered_ > kMaxThumbs) dropFarThumbnails((first + last) / 2);
+  if (!rendered) thumbTimer_.stop();  // everything near the view is current
 }
 
 void Sidebar::refreshThumbnail(int page) {
@@ -402,26 +582,107 @@ void Sidebar::refreshThumbnail(int page) {
     setDocument(doc_);
     return;
   }
-  QImage qi = PageView::toQImage(doc_->renderThumbnail(page, kThumb), night_);
-  thumbs_->item(page)->setIcon(QIcon(QPixmap::fromImage(qi)));
+  if (page >= int(thumbState_.size())) return;
+  int first = 0, last = -1;
+  const bool near = thumbs_->isVisible() && visibleThumbRows(&first, &last) &&
+                    page >= first - kThumbMargin && page <= last + kThumbMargin;
+  if (thumbState_[size_t(page)] || near) renderThumbnail(page);  // otherwise rendered when seen
 }
 
-void Sidebar::refreshComments() {
-  comments_->clear();
-  if (!doc_) return;
-  for (int i = 0; i < doc_->pageCount(); ++i) {
-    for (const auto& a : doc_->annotations(i)) {
-      if (a.type == AnnotType::Widget || a.type == AnnotType::Link || a.type == AnnotType::Popup)
-        continue;
-      auto* it = new QTreeWidgetItem(comments_);
-      it->setText(0, QString::number(i + 1));
-      it->setText(1, QString::fromLatin1(annotTypeName(a.type)));
-      it->setText(2, QString::fromStdString(a.contents));
-      it->setData(0, Qt::UserRole, i);
-      it->setData(1, Qt::UserRole, std::max(a.rect.top, a.rect.bottom));
+// ---------------------------------------------------------------- comments
+bool Sidebar::commentsPending() const {
+  return doc_ && (commentsStale_ || nextCommentPage_ >= 0 || !staleCommentPages_.empty());
+}
+
+void Sidebar::refreshComments(int page) {
+  if (!doc_) {
+    comments_->clear();
+    commentTimer_.stop();
+    nextCommentPage_ = -1;
+    staleCommentPages_.clear();
+    commentsStale_ = false;
+    return;
+  }
+  if (page < 0 || page >= doc_->pageCount()) {
+    comments_->clear();  // rebuilt when the tab shows
+    commentTimer_.stop();
+    nextCommentPage_ = -1;
+    commentsStale_ = true;
+    staleCommentPages_.clear();
+  } else if (!commentsStale_ && (nextCommentPage_ < 0 || page < nextCommentPage_)) {
+    // Pages the running scan has not reached yet need nothing.
+    if (std::find(staleCommentPages_.begin(), staleCommentPages_.end(), page) == staleCommentPages_.end())
+      staleCommentPages_.push_back(page);
+    if (int(staleCommentPages_.size()) > kMaxStalePages) {
+      commentsStale_ = true;
+      staleCommentPages_.clear();
     }
   }
-  comments_->resizeColumnToContents(0);
+  if (currentWidget() == comments_) updateComments();
+}
+
+void Sidebar::updateComments() {
+  if (!doc_) return;
+  if (commentsStale_) {  // start over, a slice per event-loop turn
+    comments_->clear();
+    commentsStale_ = false;
+    staleCommentPages_.clear();
+    nextCommentPage_ = 0;
+  }
+  // Rows are in page order: replace the rows of each edited page in place.
+  for (int page : staleCommentPages_) {
+    int lo = 0, hi = comments_->topLevelItemCount();
+    auto pageOf = [this](int row) { return comments_->topLevelItem(row)->data(0, Qt::UserRole).toInt(); };
+    while (lo < hi) {
+      const int mid = (lo + hi) / 2;
+      if (pageOf(mid) < page) lo = mid + 1; else hi = mid;
+    }
+    while (lo < comments_->topLevelItemCount() && pageOf(lo) == page) delete comments_->takeTopLevelItem(lo);
+    addCommentRows(page, lo);
+  }
+  staleCommentPages_.clear();
+  if (nextCommentPage_ >= 0) {
+    scanSomeComments();
+    if (nextCommentPage_ >= 0) commentTimer_.start(0);
+  }
+}
+
+void Sidebar::scanSomeComments() {
+  if (!doc_ || nextCommentPage_ < 0 || currentWidget() != comments_) {
+    commentTimer_.stop();  // resumed when the tab shows again
+    return;
+  }
+  QElapsedTimer t;
+  t.start();
+  const int n = doc_->pageCount();
+  while (nextCommentPage_ < n && t.elapsed() < kSliceMs)
+    addCommentRows(nextCommentPage_++, comments_->topLevelItemCount());
+  if (nextCommentPage_ >= n) {
+    nextCommentPage_ = -1;
+    commentTimer_.stop();
+    comments_->resizeColumnToContents(0);
+  }
+}
+
+// Inserts the comment rows of `page` at row `at`; returns how many.
+int Sidebar::addCommentRows(int page, int at) {
+  const bool loaded = doc_->isPageLoaded(page);
+  const std::vector<AnnotInfo> annots = doc_->annotations(page);
+  if (!loaded) doc_->releasePage(page);
+  QList<QTreeWidgetItem*> rows;
+  for (const auto& a : annots) {
+    if (a.type == AnnotType::Widget || a.type == AnnotType::Link || a.type == AnnotType::Popup)
+      continue;
+    auto* it = new QTreeWidgetItem;
+    it->setText(0, QString::number(page + 1));
+    it->setText(1, QString::fromLatin1(annotTypeName(a.type)));
+    it->setText(2, QString::fromStdString(a.contents));
+    it->setData(0, Qt::UserRole, page);
+    it->setData(1, Qt::UserRole, std::max(a.rect.top, a.rect.bottom));
+    rows.push_back(it);
+  }
+  if (!rows.isEmpty()) comments_->insertTopLevelItems(at, rows);
+  return int(rows.size());
 }
 
 void Sidebar::setCurrentPage(int page) {

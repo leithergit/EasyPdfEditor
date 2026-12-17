@@ -824,7 +824,7 @@ void MainWindow::afterEdit(int page, DocumentTab* t) {
     return;
   }
   sidebar_->refreshThumbnail(page);
-  sidebar_->refreshComments();
+  sidebar_->refreshComments(page);
   updateTitle();
   updateActions();
 }

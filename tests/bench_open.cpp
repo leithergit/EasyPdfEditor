@@ -1,9 +1,12 @@
 // Times opening a (large) PDF in the real main window: easypdf-bench file.pdf [more.pdf ...]
-// Prints the time to open (synchronous part), to the first painted page, to show and expand the
-// bookmark tree, to jump to the middle page, and the resident memory. Not shipped.
+// Prints the time to open (synchronous part), to the first painted page, to show the bookmark
+// tree, open its first level and read all of it, to jump to the middle page, to list every
+// comment, and the resident memory before and after scrolling the thumbnails. Not shipped.
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QListWidget>
+#include <QScrollBar>
 #include <QTreeWidget>
 #include <cstdio>
 
@@ -34,6 +37,7 @@ int main(int argc, char** argv) {
     const QString path = QString::fromLocal8Bit(argv[i]);
     std::printf("== %s\n", argv[i]);
     {  // core alone
+      const long rss00 = rssKb();
       QElapsedTimer t;
       t.start();
       auto d = easypdf::Document::open(path.toStdString());
@@ -45,10 +49,12 @@ int main(int argc, char** argv) {
           [&](const std::vector<easypdf::OutlineItem>& v) { for (auto& o : v) { ++n; count(o.children); } };
       count(d->outline());
       const double tOutline = t.nsecsElapsed() / 1e6;
+      const long rssDoc = rssKb() - rss00;
       t.restart();
       for (int p = 0; p < d->pageCount(); ++p) d->pageSize(p);
-      std::printf("core: open %.1f ms, outline %.1f ms (%zu items), page sizes %.1f ms (%d pages)\n",
-                  tOpen, tOutline, n, t.nsecsElapsed() / 1e6, d->pageCount());
+      std::printf("core: open %.1f ms (+%.1f MB), outline %.1f ms (%zu items), page sizes %.1f ms "
+                  "(%d pages)\n", tOpen, rssDoc / 1024.0, tOutline, n, t.nsecsElapsed() / 1e6,
+                  d->pageCount());
     }
     const long rss0 = rssKb();
     MainWindow w;
@@ -66,25 +72,65 @@ int main(int argc, char** argv) {
     const double tPaint = t.nsecsElapsed() / 1e6;
     settle();
     const double tIdle = t.nsecsElapsed() / 1e6;
+    const long rssOpen = rssKb() - rss0;
     t.restart();
     side->setCurrentWidget(side->bookmarkTree());
     QApplication::processEvents();
     side->bookmarkTree()->repaint();
     const double tShow = t.nsecsElapsed() / 1e6;
     t.restart();
-    side->bookmarkTree()->expandAll();
-    side->bookmarkTree()->repaint();
-    const double tExpand = t.nsecsElapsed() / 1e6;
+    QTreeWidget* tree = side->bookmarkTree();
+    const int top = tree->topLevelItemCount();
+    const int opened = std::min(top, 20);  // what a person clicks open, one at a time
+    for (int k = 0; k < opened; ++k) {
+      tree->topLevelItem(k)->setExpanded(true);  // loads the next level
+      tree->repaint();
+    }
+    const double tExpand = t.nsecsElapsed() / 1e6 / std::max(1, opened);
+    t.restart();
+    size_t all = 0;
+    std::function<void(const std::vector<easypdf::OutlineItem>&)> count =
+        [&](const std::vector<easypdf::OutlineItem>& v) { for (auto& o : v) { ++all; count(o.children); } };
+    count(side->outlineItems());  // every level
+    const double tAll = t.nsecsElapsed() / 1e6;
     t.restart();
     view->goToPage(view->document()->pageCount() / 2);
     view->viewport()->repaint();
     const double tJump = t.nsecsElapsed() / 1e6;
+    t.restart();
+    side->setCurrentIndex(2);  // Comments (BENCH_NO_COMMENTS=1: skip, to see thumbnails alone)
+    while (!qEnvironmentVariableIsSet("BENCH_NO_COMMENTS") && side->commentsPending())
+      QApplication::processEvents();
+    const double tComments = t.nsecsElapsed() / 1e6;
+    const int nComments = qobject_cast<QTreeWidget*>(side->widget(2))->topLevelItemCount();
+    const long rssComments = rssKb() - rss0;
+    side->setCurrentIndex(0);  // Pages
     settle(300);  // let background work (thumbnails) run a little
+    const double mem = (rssKb() - rss0) / 1024.0;
+    auto* thumbs = qobject_cast<QListWidget*>(side->widget(0));
+    t.restart();
+    for (int k = 0; k < 40; ++k) {  // scroll through the whole thumbnail list
+      thumbs->verticalScrollBar()->setValue(thumbs->verticalScrollBar()->maximum() * k / 39);
+      settle(60);
+    }
+    const double tScroll = t.nsecsElapsed() / 1e6;
+    const int nThumbs = side->renderedThumbnailCount();
+    t.restart();
+    side->setDocument(nullptr);  // what a tab switch away and back does
+    side->setDocument(view->document());
+    const double tSwitch = t.nsecsElapsed() / 1e6;
     std::printf("gui:  open %.1f ms, first page painted %.1f ms, events idle %.1f ms\n", tOpen,
                 tPaint, tIdle);
-    std::printf("      bookmarks shown %.1f ms, expanded all %.1f ms, jump to middle %.1f ms\n",
-                tShow, tExpand, tJump);
-    std::printf("      memory +%.1f MB\n", (rssKb() - rss0) / 1024.0);
+    std::printf("      bookmarks shown %.1f ms (%d top level), opening one %.2f ms, "
+                "all read %.1f ms (%zu items)\n", tShow, top, tExpand, tAll, all);
+    std::printf("      jump to middle %.1f ms, comments listed %.1f ms (%d)\n", tJump, tComments,
+                nComments);
+    std::printf("      memory: opened +%.1f MB, comments listed +%.1f MB, pages tab +%.1f MB, "
+                "after scrolling all thumbnails (%.0f ms) +%.1f MB, %d thumbnails, %d pages "
+                "loaded\n", rssOpen / 1024.0, rssComments / 1024.0, mem, tScroll,
+                (rssKb() - rss0) / 1024.0, nThumbs, view->document()->loadedPageCount());
+    std::printf("      sidebar rebuilt (tab switch) %.1f ms; resident %.1f MB\n", tSwitch,
+                rssKb() / 1024.0);
     std::fflush(stdout);
   }
   return 0;

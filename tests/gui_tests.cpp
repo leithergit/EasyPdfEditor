@@ -578,6 +578,138 @@ TEST(gui_sidebar_tags_panel) {
   sb.setDocument(nullptr);
 }
 
+// Bookmarks load one level at a time: children appear when their parent is expanded, and
+// outlineItems() reads the whole tree first.
+TEST(gui_sidebar_lazy_bookmarks) {
+  if (!hasStructureSupport()) return;
+  auto base = makeTextDoc(3);
+  auto withOutline = [&](const std::vector<OutlineItem>& items) {
+    return applyTransform(*base, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+      return writeOutline(in, pw, items, out, e);
+    });
+  };
+  OutlineItem grandchild{"Section 1.1.1", 2, -1, {}};
+  OutlineItem first{"Chapter 1", 0, -1, {{"Section 1.1", 1, -1, {grandchild}}, {"Section 1.2", 2, -1, {}}}};
+  std::vector<OutlineItem> many{first};
+  for (int i = 2; i <= 40; ++i) many.push_back({"Chapter " + std::to_string(i), i % 3, -1, {}});
+  auto d = withOutline(many);
+  CHECK(d);
+  if (!d) return;
+  Sidebar sb;
+  sb.setDocument(d.get());
+  QTreeWidget* tree = sb.bookmarkTree();
+  CHECK(tree->topLevelItemCount() == 40);  // a long top level is not opened by itself
+  QTreeWidgetItem* ch1 = tree->topLevelItem(0);
+  CHECK(ch1->childCount() == 0 && ch1->childIndicatorPolicy() == QTreeWidgetItem::ShowIndicator);
+  CHECK(tree->topLevelItem(1)->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator);
+  ch1->setExpanded(true);
+  CHECK(ch1->childCount() == 2 && ch1->child(1)->text(0) == "Section 1.2");
+  CHECK(ch1->child(0)->childCount() == 0);  // the third level waits for its own expansion
+  ch1->setExpanded(false);
+  ch1->setExpanded(true);
+  CHECK(ch1->childCount() == 2);  // read once
+  // Editing a loaded level records the document's path.
+  sb.renameBookmark(ch1->child(1), "Part 1.2");
+  auto edits = sb.takeBookmarkEdits();
+  CHECK(edits.size() == 1 && edits[0].path == (std::vector<int>{0, 1}));
+  auto items = sb.outlineItems();  // everything, unexpanded levels included
+  CHECK(items.size() == 40 && items[0].children.size() == 2 &&
+        items[0].children[0].children.size() == 1 &&
+        items[0].children[0].children[0].title == "Section 1.1.1" &&
+        items[0].children[0].children[0].page == 2 && items[0].children[1].title == "Part 1.2");
+  // A short top level opens its first level, as before.
+  auto s = withOutline({first, {"Chapter 2", 1, -1, {}}});
+  CHECK(s);
+  if (s) {
+    sb.setDocument(s.get());
+    tree = sb.bookmarkTree();
+    CHECK(tree->topLevelItemCount() == 2 && tree->topLevelItem(0)->isExpanded() &&
+          tree->topLevelItem(0)->childCount() == 2 && tree->topLevelItem(0)->child(0)->childCount() == 0);
+  }
+  sb.setDocument(nullptr);
+}
+
+// Comments: listed when the tab shows, in page order; one page is updated after an edit, and
+// pages the scan loaded are released again.
+TEST(gui_sidebar_comments_on_demand) {
+  auto doc = makeTextDoc(4);
+  CHECK(doc->addNote(2, {300, 300}, "third page"));
+  CHECK(doc->addNote(0, {300, 300}, "first page"));
+  doc->closePages();
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  auto* list = qobject_cast<QTreeWidget*>(sb.widget(2));
+  CHECK(list && list->topLevelItemCount() == 0 && sb.commentsPending());
+  if (!list) return;
+  auto pagesShown = [&] {
+    QStringList p;
+    for (int i = 0; i < list->topLevelItemCount(); ++i) p << list->topLevelItem(i)->text(0);
+    return p.join(',');
+  };
+  sb.setCurrentWidget(list);
+  CHECK(QTest::qWaitFor([&] { return !sb.commentsPending(); }, 5000));
+  CHECK(pagesShown() == "1,3" && list->topLevelItem(1)->text(2) == "third page");
+  CHECK(doc->loadedPageCount() == 0);  // the scan kept nothing loaded
+  CHECK(doc->addNote(1, {300, 300}, "second page"));
+  sb.refreshComments(1);  // what the window does after an edit on page 2
+  CHECK(pagesShown() == "1,2,3" && list->topLevelItem(1)->text(2) == "second page");
+  // Hidden: only noted, brought up to date when shown again.
+  sb.setCurrentIndex(0);
+  CHECK(doc->addNote(3, {300, 300}, "last page"));
+  CHECK(doc->addNote(0, {200, 200}, "another"));
+  sb.refreshComments(3);
+  sb.refreshComments(0);
+  CHECK(pagesShown() == "1,2,3" && sb.commentsPending());
+  sb.setCurrentWidget(list);
+  CHECK(!sb.commentsPending() && pagesShown() == "1,1,2,3,4");
+  sb.setDocument(nullptr);
+}
+
+// Thumbnails: only rows near the view are rendered, at most 200 are kept, and none while the
+// Pages tab is hidden. Far rows share one placeholder icon.
+TEST(gui_sidebar_thumbnails_near_view) {
+  auto doc = makeTextDoc(260);
+  doc->closePages();
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  sb.resize(220, 600);
+  sb.setCurrentIndex(1);  // Bookmarks: thumbnails wait
+  sb.show();
+  QTest::qWait(150);
+  CHECK(sb.renderedThumbnailCount() == 0);
+  auto* list = qobject_cast<QListWidget*>(sb.widget(0));
+  CHECK(list && list->count() == 260);
+  if (!list) return;
+  auto settle = [&] {  // the debounce, then until no more rows get rendered
+    QTest::qWait(50);
+    for (int n = -1; n != sb.renderedThumbnailCount();) {
+      n = sb.renderedThumbnailCount();
+      QTest::qWait(30);
+    }
+  };
+  sb.setCurrentIndex(0);
+  settle();
+  const int near = sb.renderedThumbnailCount();
+  CHECK(near > 0 && near < 30);
+  CHECK(doc->loadedPageCount() == 0);  // rendered pages were released
+  const qint64 placeholder = list->item(200)->icon().cacheKey();
+  CHECK(list->item(150)->icon().cacheKey() == placeholder && list->item(0)->icon().cacheKey() != placeholder);
+  sb.setCurrentPage(230);
+  settle();
+  CHECK(list->item(230)->icon().cacheKey() != placeholder);
+  for (int p = 0; p < 260; p += 16) {  // scroll through everything
+    sb.setCurrentPage(p);
+    settle();
+  }
+  CHECK(sb.renderedThumbnailCount() <= 200 && sb.renderedThumbnailCount() > near);
+  CHECK(list->item(0)->icon().cacheKey() == list->item(1)->icon().cacheKey());  // dropped again
+  sb.setNightMode(true);  // re-rendered near the view
+  const qint64 before = list->item(256)->icon().cacheKey();
+  settle();
+  CHECK(list->item(256)->icon().cacheKey() != before);
+  sb.setDocument(nullptr);
+}
+
 // ---------------------------------------------------------------- tabs (MainWindow)
 // Three documents, one tab each; switching shows each one's own view, sidebar and title.
 TEST(gui_tabs_open_three_and_switch) {

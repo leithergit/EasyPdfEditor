@@ -260,7 +260,7 @@ void MainWindow::autoBookmarks() {
     QMessageBox::information(this, tr("Auto Bookmarks"), tr("No headings were found (all text has the same size)."));
     return;
   }
-  if (!cur_->doc->outline().empty() &&
+  if (!cur_->doc->outlineChildren().empty() &&
       QMessageBox::question(this, tr("Auto Bookmarks"), tr("Replace the existing bookmarks?")) != QMessageBox::Yes)
     return;
   if (runTransform(tr("Auto Bookmarks"), [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
