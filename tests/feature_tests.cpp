@@ -2094,6 +2094,11 @@ TEST(stamp_templates) {
   CHECK(set.count(uname) && set.count("_escape") && set.count("a_b_c_d") && set.count("hidden") &&
         set.count("_con") && set.count("bad_name"));
   CHECK(std::is_sorted(names.begin(), names.end()));
+  // The listed name of a saved name (the GUI asks before replacing that one); written via a
+  // temporary file that does not stay.
+  CHECK(stampTemplateName("a/b\\c:d") == "a_b_c_d" && stampTemplateName(" .. ").empty() &&
+        stampTemplateName(uname) == uname);
+  for (const auto& e : fs::directory_iterator(ds)) CHECK(e.path().extension() == ".stamp");
   int outside = 0;
   for (const auto& e : fs::directory_iterator(dir)) outside += e.is_regular_file();
   CHECK(outside == 0);

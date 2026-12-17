@@ -269,14 +269,7 @@ bool readFile(const std::string& path, std::vector<uint8_t>* out) {
 
 static bool writeFile(const std::string& path, const std::vector<uint8_t>& data) {
   // Write to a temp file then move it over, so a failed save never destroys the original.
-  std::string tmp = path + ".easypdf-tmp";
-  if (!fileio::writeAll(tmp, data)) {
-    fileio::remove(tmp);
-    return false;
-  }
-  if (fileio::replace(tmp, path)) return true;
-  fileio::remove(tmp);  // e.g. the target is open in another program (Windows)
-  return false;
+  return fileio::writeReplacing(path, data);
 }
 
 static std::string lastErrorString() {

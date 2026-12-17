@@ -119,5 +119,18 @@ inline bool replace(const std::string& from, const std::string& to) {
 #endif
 }
 
+// Writes `data` to "<path>.easypdf-tmp", then moves it over `path`: a failed or interrupted
+// write never leaves a truncated file at `path` (the core's counterpart of QSaveFile).
+inline bool writeReplacing(const std::string& path, const std::vector<uint8_t>& data) {
+  const std::string tmp = path + ".easypdf-tmp";
+  if (!writeAll(tmp, data)) {
+    remove(tmp);
+    return false;
+  }
+  if (replace(tmp, path)) return true;
+  remove(tmp);  // e.g. the target is open in another program (Windows)
+  return false;
+}
+
 }  // namespace fileio
 }  // namespace easypdf

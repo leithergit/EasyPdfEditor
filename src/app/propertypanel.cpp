@@ -680,11 +680,18 @@ void PropertyPanel::saveTemplate() {
                            .trimmed();
   if (!ok || name.isEmpty()) return;
   const std::string dir = templateDir_.toStdString();
-  for (const std::string& n : stampTemplateNames(dir))
-    if (QString::fromStdString(n) == name &&
-        QMessageBox::question(this, tr("Save Stamp Template"), tr("Replace the template “%1”?").arg(name)) !=
-            QMessageBox::Yes)
-      return;
+  // The name it is listed under: "a/b" is saved as "a_b", and on Windows and macOS "Paid"
+  // replaces "paid". Ask whenever a file of that name is there.
+  const QString listed = QString::fromStdString(stampTemplateName(name.toStdString()));
+  if (listed.isEmpty()) {
+    status_->setText(tr("Choose another name for the template."));
+    return;
+  }
+  AnnotProps existing;
+  if (loadStampTemplate(dir, name.toStdString(), &existing) &&
+      QMessageBox::question(this, tr("Save Stamp Template"), tr("Replace the template “%1”?").arg(listed)) !=
+          QMessageBox::Yes)
+    return;
   QDir().mkpath(templateDir_);
   AnnotProps p = props_;
   p.rect = {};
@@ -696,10 +703,12 @@ void PropertyPanel::saveTemplate() {
   reloadTemplates();
   const bool was = loading_;
   loading_ = true;
-  templates_->setCurrentIndex(std::max(0, templates_->findData(name)));
+  int at = templates_->findData(listed);
+  if (at < 0) at = templates_->findText(listed, Qt::MatchFixedString);  // kept the old case
+  templates_->setCurrentIndex(std::max(0, at));
   deleteTemplate_->setEnabled(templates_->currentIndex() > 0);
   loading_ = was;
-  status_->setText(tr("Saved the template “%1”.").arg(name));
+  status_->setText(tr("Saved the template “%1”.").arg(listed));
 }
 
 void PropertyPanel::deleteTemplate() {

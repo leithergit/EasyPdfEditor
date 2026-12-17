@@ -10,6 +10,8 @@ import re
 import sys
 
 ZH = {
+ # v0.5 review
+ 'Choose another name for the template.': '请为模板换一个名称。',
  'Split &Horizontally': '水平拆分(&H)', 'Split &Vertically': '垂直拆分(&V)', 'Re&move Split': '取消拆分(&M)',
  'Show the document twice, one pane above the other': '把文档分成上下两个窗格同时查看',
  'Show the document twice, the panes side by side': '把文档分成左右两个窗格同时查看',

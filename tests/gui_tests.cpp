@@ -2960,6 +2960,43 @@ TEST(gui_review_panel_edit_stops_reload) {
   w.currentTab()->dirty = false;
 }
 
+// Saving a template under a name that is listed differently ("a/b" is the file "a_b") asks
+// before it replaces that one; a name that cannot be a file name says so.
+TEST(gui_review_template_replace_asks_by_file_name) {
+  QTemporaryDir tmp;
+  PropertyPanel panel;
+  panel.setTemplateDir(tmp.path());
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  a.text = "PAID";
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  CHECK(saveStampTemplate(tmp.path().toStdString(), "a_b", a));
+  int asked = 0;
+  QTimer* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [&] {
+    if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+      ++asked;
+      m->button(QMessageBox::No) ? m->button(QMessageBox::No)->click() : m->reject();
+    }
+  });
+  t->start(20);
+  answerDialogs({"a/b"});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  CHECK(asked == 1);
+  answerDialogs({" .. "});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  CHECK(asked == 1 && !field<QLabel>(panel, "status")->text().isEmpty());
+  answerDialogs({"c/d"});
+  field<QToolButton>(panel, "saveTemplate")->click();
+  auto* list = field<QComboBox>(panel, "templates");
+  CHECK(asked == 1 && list->currentText() == "c_d");
+  t->stop();
+  delete t;
+}
+
 int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
   QSettings::setDefaultFormat(QSettings::IniFormat);

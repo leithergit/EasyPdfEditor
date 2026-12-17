@@ -1625,9 +1625,11 @@ bool saveStampTemplate(const std::string& dir, const std::string& name, const An
   size_t r = s.find("\nrect=");  // a template has no position
   if (r != std::string::npos) s.erase(r + 1, s.find('\n', r + 1) - r);
   std::vector<uint8_t> bytes(s.begin(), s.end());
-  if (!fileio::writeAll(path, bytes)) return fail(error, "cannot write " + path);
+  if (!fileio::writeReplacing(path, bytes)) return fail(error, "cannot write " + path);
   return true;
 }
+
+std::string stampTemplateName(const std::string& name) { return templateFile(name); }
 
 std::vector<std::string> stampTemplateNames(const std::string& dir) {
   std::vector<std::string> out;

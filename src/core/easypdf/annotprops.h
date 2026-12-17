@@ -73,6 +73,9 @@ bool annotPropsFromText(const std::string& text, AnnotProps* p);
 bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p,
                        std::string* error = nullptr);
 std::vector<std::string> stampTemplateNames(const std::string& dir);
+// The name a template saved as `name` is listed under (characters a file name cannot hold
+// replaced); empty when `name` cannot be a template name.
+std::string stampTemplateName(const std::string& name);
 bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out);
 bool removeStampTemplate(const std::string& dir, const std::string& name);
 
