@@ -564,6 +564,42 @@ static void walkOutline(FPDF_DOCUMENT doc, FPDF_BOOKMARK parent, std::vector<Out
   }
 }
 
+std::vector<OutlineNode> Document::outlineChildren(const void* parent) const {
+  std::vector<OutlineNode> out;
+  if (!doc_) return out;
+  auto* par = static_cast<FPDF_BOOKMARK>(const_cast<void*>(parent));
+  std::set<FPDF_BOOKMARK> seen;  // a sibling loop would never end
+  for (FPDF_BOOKMARK bm = FPDFBookmark_GetFirstChild(doc_, par); bm;
+       bm = FPDFBookmark_GetNextSibling(doc_, bm)) {
+    if (!seen.insert(bm).second || bm == par) break;
+    OutlineNode n;
+    n.title = readUtf8([&](unsigned short* b, unsigned long len) { return FPDFBookmark_GetTitle(bm, b, len); });
+    FPDF_DEST dest = FPDFBookmark_GetDest(doc_, bm);
+    if (!dest) {
+      FPDF_ACTION act = FPDFBookmark_GetAction(bm);
+      if (act && FPDFAction_GetType(act) == PDFACTION_GOTO) dest = FPDFAction_GetDest(doc_, act);
+    }
+    if (dest) {
+      n.page = FPDFDest_GetDestPageIndex(doc_, dest);
+      FPDF_BOOL hasX = 0, hasY = 0, hasZ = 0;
+      FS_FLOAT x = 0, y = 0, z = 0;
+      if (FPDFDest_GetLocationInPage(dest, &hasX, &hasY, &hasZ, &x, &y, &z) && hasY) n.top = y;
+    }
+    FPDF_BOOKMARK first = FPDFBookmark_GetFirstChild(doc_, bm);
+    n.hasChildren = first && first != bm;
+    n.handle = bm;
+    out.push_back(std::move(n));
+  }
+  return out;
+}
+
+void Document::releasePagesExcept(const std::vector<int>& keep) {
+  std::vector<int> drop;
+  for (const auto& kv : pages_)
+    if (std::find(keep.begin(), keep.end(), kv.first) == keep.end()) drop.push_back(kv.first);
+  for (int i : drop) releasePage(i);
+}
+
 std::vector<OutlineItem> Document::outline() const {
   std::vector<OutlineItem> out;
   std::set<FPDF_BOOKMARK> seen;

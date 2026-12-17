@@ -54,6 +54,16 @@ struct OutlineItem {
   std::vector<OutlineItem> children;
 };
 
+// One level of the bookmark tree, read on demand (big files can have 100 000 bookmarks).
+// `handle` is valid while the document lives; pass it to outlineChildren() for the next level.
+struct OutlineNode {
+  std::string title;
+  int page = -1;
+  float top = -1;
+  const void* handle = nullptr;
+  bool hasChildren = false;
+};
+
 struct AttachmentInfo {
   std::string name;
   size_t size = 0;
@@ -149,7 +159,8 @@ class Document {
   SizeF pageSize(int page) const;  // displayed size (rotation applied)
   int pageRotation(int page) const;  // quarter turns clockwise, 0..3
   std::string metadata(const std::string& key) const;  // Title, Author, Subject, Keywords, Creator, Producer
-  std::vector<OutlineItem> outline() const;
+  std::vector<OutlineItem> outline() const;  // the whole tree (reads every bookmark)
+  std::vector<OutlineNode> outlineChildren(const void* parent = nullptr) const;  // nullptr = top
   int fileVersion() const;
   bool isEncrypted() const { return encrypted_; }
   const std::string& password() const { return password_; }
@@ -294,6 +305,10 @@ class Document {
   // Drop one cached page (and its text page), e.g. after a bulk scan visited it. Edits are
   // already written by every editing call, so nothing is lost.
   void releasePage(int index);
+  bool isPageLoaded(int index) const { return pages_.count(index) != 0; }
+  int loadedPageCount() const { return int(pages_.size()); }
+  // Drops every cached page not in `keep` (sorted or not); bounds memory on long documents.
+  void releasePagesExcept(const std::vector<int>& keep);
 
   bool modified() const { return modified_; }
   void setModified(bool m) { modified_ = m; }
