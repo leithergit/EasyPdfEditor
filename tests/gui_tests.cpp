@@ -5,6 +5,8 @@
 #include <QContextMenuEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QListWidget>
+#include <QToolButton>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDialog>
@@ -526,6 +528,67 @@ TEST(gui_sidebar_attachment_duplicate_name) {
   sb.setDocument(nullptr);
 }
 
+// "Save attachment as" over the PDF the document streams from: the document keeps reading
+// its pages (the file is replaced, not rewritten under it).
+TEST(gui_sidebar_save_attachment_over_open_pdf) {
+  const QString path = QDir(tabsDir()).filePath("att_self.pdf");
+  {
+    auto src = makeTextDoc(20);  // over 4 KB: read past the block cache below
+    CHECK(src->addAttachment("notes.txt", {'H', 'e', 'l', 'l', 'o'}));
+    CHECK(src->save(path.toStdString()));
+  }
+  QByteArray original;
+  {
+    QFile f(path);
+    CHECK(f.open(QIODevice::ReadOnly));
+    original = f.readAll();
+  }
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  auto doc = Document::open(path.toStdString());
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  CHECK(doc && doc->isStreamed() && doc->attachments().size() == 1);
+  if (!doc) return;
+  doc->closePages();
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  QListWidget* files = nullptr;
+  for (auto* l : sb.findChildren<QListWidget*>())
+    if (l->count() == 1 && l->item(0)->text().contains("notes.txt")) files = l;
+  QToolButton* save = nullptr;
+  for (auto* b : sb.findChildren<QToolButton*>())
+    if (b->toolTip() == "Save attachment as...") save = b;
+  CHECK(files && save);
+  if (!files || !save) return;
+  files->setCurrentRow(0);
+  // The file dialog gets the PDF's own name; its "replace?" question gets Yes.
+  QTimer answer;
+  bool named = false;
+  QObject::connect(&answer, &QTimer::timeout, [&] {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      if (auto* b = qobject_cast<QMessageBox*>(w); b && b->isVisible() && b->button(QMessageBox::Yes))
+        return b->button(QMessageBox::Yes)->click();
+      if (auto* d = qobject_cast<QFileDialog*>(w); d && d->isVisible() && !named) {
+        named = true;
+        d->setDirectory(QFileInfo(path).absolutePath());
+        if (auto* name = d->findChild<QLineEdit*>("fileNameEdit")) name->setText(QFileInfo(path).fileName());
+        // Queued: accept() asks "replace?" in a nested loop, which this timer must answer.
+        QMetaObject::invokeMethod(d, [d] { static_cast<QDialog*>(d)->accept(); }, Qt::QueuedConnection);
+        return;
+      }
+    }
+  });
+  answer.start(20);
+  save->click();
+  answer.stop();
+  QFile f(path);
+  CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == "Hello");
+  CHECK(doc->pageCount() == 20 && doc->pageText(2).find("Hello World page 3") != std::string::npos);
+  // Every byte of the file it was opened from is still there (an incremental save needs them).
+  const std::vector<uint8_t> src = doc->sourceBytes();
+  CHECK(QByteArray(reinterpret_cast<const char*>(src.data()), qsizetype(src.size())) == original);
+  sb.setDocument(nullptr);
+}
+
 // Search & Redact cancelled: exactly the marks of that search go, earlier marks stay.
 TEST(gui_search_redact_cancel_keeps_other_marks) {
   Fixture f(makeTextDoc(2));
@@ -873,6 +936,35 @@ TEST(gui_tabs_close_modified_asks) {
   auto da = Document::open(a.toStdString()), db = Document::open(b.toStdString());
   CHECK(da && da->annotations(0).empty());       // not saved
   CHECK(db && db->annotations(0).size() == 1);   // saved
+}
+
+// Closing a tab while a form field has focus: closing the document's pages repaints the field,
+// which must not reach the tab's view (deleted first).
+TEST(gui_tabs_close_with_focused_field) {
+  QDir dir(tabsDir());
+  const QString form = dir.filePath("cl_form.pdf");
+  CHECK(makeFormDoc()->save(form.toStdString()));
+  const QString other = writeDoc(dir, "cl_other");
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFiles({other, form});
+  QTest::qWait(50);
+  CHECK(w.tabCount() == 2 && w.currentIndex() == 1);
+  PageView* v = w.currentTab()->view;
+  const QPoint p = v->toViewport(0, PointF{150, 710}).toPoint();  // text field "name"
+  QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);
+  QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+  int repaints = 0;
+  w.currentDoc()->onFormInvalidate = [&](int) { ++repaints; };
+  w.currentDoc()->releasePage(0);  // as the page cache does: the field loses focus
+  CHECK(repaints > 0);
+  w.currentDoc()->onFormInvalidate = [v](int page) { v->invalidatePage(page); };
+  QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);  // focus it again
+  QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+  w.currentTab()->dirty = false;  // nothing typed: no question
+  CHECK(w.closeTab(1));
+  CHECK(w.tabCount() == 1 && w.currentTab()->path == other);
 }
 
 // Closing the window asks once for all modified documents.
