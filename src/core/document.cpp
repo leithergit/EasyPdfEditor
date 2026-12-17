@@ -421,6 +421,9 @@ struct Document::FileSource : FPDF_FILEACCESS {
   mutable Block blocks[kBlocks];
   mutable unsigned clock = 0;
   uint64_t delivered = 0;  // bytes handed to PDFium since the document was (re)opened
+#ifndef _WIN32
+  int64_t mtimeNs = 0;  // at open: see unchanged()
+#endif
 
   ~FileSource() { closeFile(); }
   bool isOpen() const {
@@ -448,8 +451,30 @@ struct Document::FileSource : FPDF_FILEACCESS {
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return closeFile(), false;
     size = uint64_t(st.st_size);
+    mtimeNs = mtimeOf(st);
 #endif
     return true;
+  }
+#ifndef _WIN32
+  static int64_t mtimeOf(const struct stat& st) {
+#ifdef __APPLE__
+    return int64_t(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+#else
+    return int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+#endif
+  }
+#endif
+  // 0.5: the bytes PDFium reads are still the ones it opened. On Windows a streamed file
+  // cannot be changed while open (see openFile); elsewhere another program may rewrite it in
+  // place (a file replaced by rename keeps our old one open, unchanged).
+  bool unchanged() const {
+#ifdef _WIN32
+    return true;
+#else
+    struct stat st;
+    return mem || (fd >= 0 && fstat(fd, &st) == 0 && uint64_t(st.st_size) == size &&
+                   mtimeOf(st) == mtimeNs);
+#endif
   }
   void closeFile() {
     for (Block& b : blocks) b = Block();
@@ -778,7 +803,8 @@ uint64_t Document::parseBudget() { return g_parseBudget; }
 uint64_t Document::parsedBytes() const { return src_ ? src_->delivered : 0; }
 
 bool Document::canReload() const {
-  return doc_ && (src_ || !data_.empty()) && !modified_ && !edited_ && !formUsed_;
+  return doc_ && (src_ ? src_->unchanged() : !data_.empty()) && !modified_ && !edited_ &&
+         !formUsed_;
 }
 
 bool Document::overParseBudget() const {
@@ -810,7 +836,8 @@ bool Document::reload(std::string* error) {
   doc_ = nd;
   initForm();
   ++reloads_;
-  releaseFreeMemory();  // the freed objects are small blocks: the allocator would keep them
+  // No releaseFreeMemory() here: during a scan the next pages reuse the freed blocks; handing
+  // them back at once made a comment scan of a 545 MB file 25% slower (fresh pages fault in).
   return true;
 }
 

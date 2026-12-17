@@ -1341,6 +1341,18 @@ TEST(gui_reload_on_parse_budget) {
     QApplication::processEvents();
   }
   CHECK(doc->reloadCount() == n && doc->annotations(30).size() == 2);  // its note and the stamp
+  // The first snapshot was the file itself (a copy, not a rewrite): undo gives it back as is.
+  QFile file(path);
+  CHECK(file.open(QIODevice::ReadOnly));
+  const QByteArray original = file.readAll();
+  QAction* undo = findAction(w, "&Undo");
+  CHECK(undo && undo->isEnabled());
+  if (undo) undo->trigger();
+  Document* back = w.currentDoc();
+  CHECK(back && back->annotations(30).size() == 1);
+  const std::vector<uint8_t> bytes = back ? back->sourceBytes() : std::vector<uint8_t>();
+  CHECK(QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())) ==
+        original);
   Document::setParseBudget(budget);
 }
 

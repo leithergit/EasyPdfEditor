@@ -131,6 +131,10 @@ class PageView : public QAbstractScrollArea {
   // keeping the visible ones +-2 and those holding a selection, form focus or search hit.
   static constexpr int kMaxLoadedPages = 32;
   void trimLoadedPages();
+  // 0.5: Document::reloadIfOverBudget, then easypdf::releaseFreeMemory() once nothing has been
+  // reloaded for a second (at once, the next pages of a scan would fault in fresh memory).
+  static bool reloadIfOverBudget(easypdf::Document* doc);
+  static void scheduleMemoryRelease();
 
  signals:
   void currentPageChanged(int page);

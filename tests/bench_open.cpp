@@ -10,19 +10,22 @@
 #include <QScrollBar>
 #include <QTreeWidget>
 #include <cstdio>
+#include <cstring>
 
 #include "../src/app/mainwindow.h"
 #include "../src/app/pageview.h"
 #include "../src/app/sidebar.h"
 #include "easypdf/document.h"
 
-static long rssKb() {
+static long statusKb(const char* key) {
   QFile f("/proc/self/status");
   if (!f.open(QIODevice::ReadOnly)) return -1;
+  const int n = int(std::strlen(key));
   for (const QByteArray& l : f.readAll().split('\n'))
-    if (l.startsWith("VmRSS:")) return l.mid(6).trimmed().split(' ').value(0).toLong();
+    if (l.startsWith(key)) return l.mid(n).trimmed().split(' ').value(0).toLong();
   return -1;
 }
+static long rssKb() { return statusKb("VmRSS:"); }
 
 static long pssKb() {  // proportional set size: shared library pages split between processes
   QFile f("/proc/self/smaps_rollup");
@@ -168,9 +171,18 @@ int main(int argc, char** argv) {
     std::printf("      50 page jumps %.1f ms: memory +%.1f MB (resident %.1f MB, Pss %.1f MB)\n",
                 t.nsecsElapsed() / 1e6, (rssKb() - rss0) / 1024.0, rssKb() / 1024.0,
                 pssKb() / 1024.0);
+    settle(1300);  // idle: freed memory goes back to the system
+    std::printf("      idle 1.3 s: memory +%.1f MB (resident %.1f MB, peak %.1f MB)\n",
+                (rssKb() - rss0) / 1024.0, rssKb() / 1024.0, statusKb("VmHWM:") / 1024.0);
     std::fflush(stdout);
     if (qEnvironmentVariableIsSet("BENCH_NO_SNAPSHOT")) continue;
-    t.restart();  // what an undo snapshot costs (MainWindow::snapshot)
+    if (view->document()->canReload()) {  // 0.5: the first snapshot of an untouched document
+      t.restart();
+      const size_t copy = view->document()->sourceBytes().size();
+      std::printf("      first undo snapshot (file copy) %.1f ms (%.1f MB)\n",
+                  t.nsecsElapsed() / 1e6, copy / 1048576.0);
+    }
+    t.restart();  // what a later undo snapshot costs (a rewrite)
     const size_t snap = view->document()->saveToMemory().size();
     std::printf("      undo snapshot %.1f ms (%.1f MB)\n", t.nsecsElapsed() / 1e6, snap / 1048576.0);
     std::fflush(stdout);

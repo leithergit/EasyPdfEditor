@@ -743,6 +743,20 @@ TEST(reload_refused_after_any_change) {
   CHECK(form && form->canReload());
   if (form) form->formMouseDown(0, {200, 710});
   CHECK(form && !form->canReload() && !form->reload());
+#ifndef _WIN32
+  // Another program rewrites the streamed file in place (same inode): not reopened, since the
+  // file no longer holds what the bookmarks and pages shown came from. (Windows: it cannot.)
+  writeText("t_reload4.pdf", outlinePdf());
+  setStreamMinMb("0");
+  auto r = Document::open("t_reload4.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(r && r->isStreamed() && r->canReload());
+  if (!r) return;
+  r->pageText(0);
+  writeText("t_reload4.pdf", outlinePdf() + "\n% rewritten\n");
+  CHECK(!r->canReload() && !r->reload() && r->reloadCount() == 0);
+  CHECK(r->pageCount() == 3);  // goes on as it was
+#endif
 }
 
 TEST(reload_budget) {

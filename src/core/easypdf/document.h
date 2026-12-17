@@ -351,7 +351,7 @@ class Document {
   // keeps parsed (counted for opened files; 0 for openMemory / createNew documents).
   uint64_t parsedBytes() const;
   // Opened from a file or bytes and not touched since: no editing call, no form input, no
-  // markEdited(), not modified.
+  // markEdited(), not modified; and a streamed file not rewritten since by another program.
   bool canReload() const;
   bool reload(std::string* error = nullptr);  // false (nothing changed) when !canReload()
   int reloadCount() const { return reloads_; }
@@ -364,7 +364,8 @@ class Document {
   static uint64_t parseBudget();
   bool overParseBudget() const;  // parsedBytes() above the budget and canReload()
   // Reloads when overParseBudget(). Call only where no page or text-page handle is in use
-  // (between the pages of a scan, after a paint). True when it reloaded.
+  // (between the pages of a scan, after a paint). True when it reloaded. The freed memory
+  // stays with the allocator (the next pages reuse it): call releaseFreeMemory() once idle.
   bool reloadIfOverBudget();
   // Handles of the bookmarks under `parent` (nullptr = top level), in order, without reading
   // titles or destinations: re-finds bookmark handles after a reload.

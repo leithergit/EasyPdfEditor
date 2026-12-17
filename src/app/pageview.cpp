@@ -10,7 +10,9 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QScrollBar>
+#include <QTimer>
 #include <QWheelEvent>
 #include <QtMath>
 
@@ -241,6 +243,23 @@ QRectF PageView::toViewport(int page, const RectF& rr) {
   QPointF a = toViewport(page, PointF{rr.left, rr.top});
   QPointF b = toViewport(page, PointF{rr.right, rr.bottom});
   return QRectF(a, b).normalized();
+}
+
+bool PageView::reloadIfOverBudget(Document* doc) {
+  if (!doc || !doc->reloadIfOverBudget()) return false;
+  scheduleMemoryRelease();
+  return true;
+}
+
+void PageView::scheduleMemoryRelease() {
+  static QPointer<QTimer> timer;
+  if (!timer) {
+    timer = new QTimer(QCoreApplication::instance());
+    timer->setSingleShot(true);
+    timer->setInterval(1000);
+    QObject::connect(timer, &QTimer::timeout, [] { releaseFreeMemory(); });
+  }
+  timer->start();  // restarts: once the scan or the scrolling pauses
 }
 
 qint64 PageView::cachedBytes() const {
@@ -483,7 +502,7 @@ void PageView::paintEvent(QPaintEvent*) {
     reloadQueued_ = true;
     QMetaObject::invokeMethod(this, [this] {
       reloadQueued_ = false;
-      if (doc_) doc_->reloadIfOverBudget();
+      reloadIfOverBudget(doc_);
     }, Qt::QueuedConnection);
   }
   int cp = currentPage();
@@ -587,7 +606,9 @@ void PageView::setSearchHits(const std::vector<SearchHit>& hits, int current) {
 int TextSearch::step(Document& doc, const QString& q, bool forward, int fromPage) {
   if (q != query) {
     query = q;
+    const int reloads = doc.reloadCount();
     hits = doc.search(q.toStdString());
+    if (doc.reloadCount() != reloads) PageView::scheduleMemoryRelease();  // the search reloaded
     index = -1;
     for (int i = 0; i < int(hits.size()); ++i)
       if (hits[i].page >= fromPage) {

@@ -201,7 +201,7 @@ void Sidebar::refreshTags() {
   // The walk loaded every page: release the ones nobody had loaded.
   for (int i = 0; i < int(loaded.size()); ++i)
     if (!loaded[i]) doc_->releasePage(i);
-  doc_->reloadIfOverBudget();  // 0.5: frees what the walk parsed (an untouched document)
+  PageView::reloadIfOverBudget(doc_);  // 0.5: frees what the walk parsed (an untouched document)
   std::vector<QTreeWidgetItem*> stack;
   for (const TagNode& n : nodes) {
     stack.resize(std::min<size_t>(stack.size(), size_t(std::max(0, n.depth))));
@@ -607,7 +607,7 @@ void Sidebar::renderSomeThumbnails() {
     rendered = true;
   }
   if (thumbsRendered_ > kMaxThumbs) dropFarThumbnails((first + last) / 2);
-  doc_->reloadIfOverBudget();  // 0.5: between batches no page handle is in use
+  PageView::reloadIfOverBudget(doc_);  // 0.5: between batches no page handle is in use
   if (!rendered) thumbTimer_.stop();  // everything near the view is current
 }
 
@@ -692,7 +692,7 @@ void Sidebar::scanSomeComments() {
   const int n = doc_->pageCount();
   while (nextCommentPage_ < n && t.elapsed() < kSliceMs)
     addCommentRows(nextCommentPage_++, comments_->topLevelItemCount());
-  doc_->reloadIfOverBudget();  // 0.5: frees the pages this scan parsed (an untouched document)
+  PageView::reloadIfOverBudget(doc_);  // 0.5: frees the pages this scan parsed (if untouched)
   if (nextCommentPage_ >= n) {
     nextCommentPage_ = -1;
     commentTimer_.stop();
