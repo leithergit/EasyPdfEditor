@@ -1,10 +1,12 @@
 // Times opening a (large) PDF in the real main window: easypdf-bench file.pdf [more.pdf ...]
 // Prints the time to open (synchronous part), to the first painted page, to show and expand the
-// bookmark tree, to jump to the middle page, and the resident memory. Not shipped.
+// bookmark tree, to jump to the middle page, the resident memory, memory after scrolling 500
+// pages and the time of one undo snapshot. Not shipped.
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cstdio>
 
 #include "../src/app/mainwindow.h"
@@ -84,7 +86,23 @@ int main(int argc, char** argv) {
                 tPaint, tIdle);
     std::printf("      bookmarks shown %.1f ms, expanded all %.1f ms, jump to middle %.1f ms\n",
                 tShow, tExpand, tJump);
-    std::printf("      memory +%.1f MB\n", (rssKb() - rss0) / 1024.0);
+    std::printf("      memory +%.1f MB, %d pages parsed\n", (rssKb() - rss0) / 1024.0,
+                view->document()->loadedPageCount());
+    // Scroll through up to 500 pages from the middle, one screen per step.
+    t.restart();
+    const int from = view->document()->pageCount() / 2;
+    const int to = std::min(view->document()->pageCount(), from + 500);
+    for (int p = from; p < to; ++p) {
+      view->goToPage(p);
+      view->viewport()->repaint();
+      QApplication::processEvents();
+    }
+    settle(50);
+    std::printf("      scrolled %d pages %.1f ms: memory +%.1f MB, %d pages parsed\n", to - from,
+                t.nsecsElapsed() / 1e6, (rssKb() - rss0) / 1024.0, view->document()->loadedPageCount());
+    t.restart();  // what an undo snapshot costs (MainWindow::snapshot)
+    const size_t snap = view->document()->saveToMemory().size();
+    std::printf("      undo snapshot %.1f ms (%.1f MB)\n", t.nsecsElapsed() / 1e6, snap / 1048576.0);
     std::fflush(stdout);
   }
   return 0;

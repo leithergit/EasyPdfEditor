@@ -950,6 +950,54 @@ TEST(gui_xfa_notice) {
   if (d) CHECK(xfaNotice(*d).contains("dynamic XFA"));
 }
 
+// A long streamed document: scrolling through it keeps only a few pages parsed (the visible
+// ones and the one with the current search hit); saving over the open file works.
+TEST(gui_streamed_page_cache_bounded) {
+  QDir dir(tabsDir());
+  const QString path = writeDoc(dir, "long_streamed", 150);
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFiles({path});
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  Document* doc = w.currentDoc();
+  CHECK(doc && doc->isStreamed());
+  if (!doc) return;
+  PageView* view = w.currentTab()->view;
+  std::vector<SearchHit> hits;  // "page 3" on the third page (not "page 30" or "page 130")
+  for (const SearchHit& h : doc->search("Hello World page 3"))
+    if (h.page == 2) hits.push_back(h);
+  CHECK(hits.size() == 1);
+  view->setSearchHits(hits, 0);
+  view->viewport()->repaint();
+  QApplication::processEvents();  // the first trim: opening (the comments list) parsed every page
+  int most = 0;
+  for (int p = 0; p < doc->pageCount(); p += 2) {
+    view->goToPage(p);
+    view->viewport()->repaint();
+    QApplication::processEvents();
+    most = std::max(most, doc->loadedPageCount());
+  }
+  QTest::qWait(20);
+  std::printf("  150 pages scrolled: at most %d parsed, %d now\n", most, doc->loadedPageCount());
+  CHECK(most <= PageView::kMaxLoadedPages + 4);
+  CHECK(doc->isPageLoaded(2));                     // the current search hit
+  CHECK(doc->isPageLoaded(view->currentPage()));  // what is shown
+  // Edit and save over the file the document is streamed from.
+  const int page = view->currentPage();
+  CHECK(view->addStamp(page, {300, 400}, "APPROVED"));
+  QAction* save = findAction(w, "&Save");
+  CHECK(save);
+  if (!save) return;
+  save->trigger();
+  CHECK(!w.tabAt(0)->dirty);
+  view->viewport()->repaint();
+  CHECK(doc->pageText(0).find("Hello World page 1") != std::string::npos);
+  auto back = Document::open(path.toStdString());
+  CHECK(back && back->pageCount() == 150 && back->annotations(page).size() == 1);
+}
+
 int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
   QSettings::setDefaultFormat(QSettings::IniFormat);

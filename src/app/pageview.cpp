@@ -13,6 +13,8 @@
 #include <QWheelEvent>
 #include <QtMath>
 
+#include <algorithm>
+
 using namespace easypdf;
 
 namespace {
@@ -154,10 +156,34 @@ void PageView::relayout() {
     y += rowH + kSpacing;
   }
   contentSize_ = QSize(contentW, y - kSpacing + kMargin);
+  maxPageH_ = int(std::lround(maxH * zoom_)) + 1;
   verticalScrollBar()->setPageStep(vh);
   horizontalScrollBar()->setPageStep(vw);
   verticalScrollBar()->setRange(0, std::max(0, contentSize_.height() - vh));
   horizontalScrollBar()->setRange(0, std::max(0, contentSize_.width() - vw));
+}
+
+void PageView::pagesInRows(int top, int bottom, int* first, int* last) const {
+  // layout_ is in reading order, tops never decrease: a page starting more than one page
+  // height above `top` ends above it.
+  auto b = std::partition_point(layout_.begin(), layout_.end(),
+                                [&](const QRect& r) { return r.top() + maxPageH_ < top; });
+  auto e = std::partition_point(b, layout_.end(), [&](const QRect& r) { return r.top() < bottom; });
+  *first = int(b - layout_.begin());
+  *last = int(e - layout_.begin());
+}
+
+void PageView::trimLoadedPages() {
+  if (!doc_ || doc_->loadedPageCount() <= kMaxLoadedPages) return;
+  const int v = verticalScrollBar()->value();
+  int first, last;
+  pagesInRows(v, v + viewport()->height(), &first, &last);
+  std::vector<int> keep;
+  for (int i = std::max(0, first - 2); i < std::min(int(layout_.size()), last + 2); ++i) keep.push_back(i);
+  keep.insert(keep.end(), {selPage_, selAnnotPage_, selObjPage_, formActive_ ? formPage_ : -1,
+                           pressPage_});
+  if (currentHit_ >= 0 && currentHit_ < int(hits_.size())) keep.push_back(hits_[size_t(currentHit_)].page);
+  doc_->releasePagesExcept(keep);
 }
 
 QRect PageView::pageRectInViewport(int page) const {
@@ -166,7 +192,10 @@ QRect PageView::pageRectInViewport(int page) const {
 }
 
 int PageView::pageAt(const QPoint& pos) const {
-  for (int i = 0; i < layout_.size(); ++i)
+  const int y = pos.y() + verticalScrollBar()->value();
+  int first, last;
+  pagesInRows(y, y + 1, &first, &last);
+  for (int i = first; i < last; ++i)
     if (pageRectInViewport(i).contains(pos)) return i;
   return -1;
 }
@@ -174,7 +203,9 @@ int PageView::pageAt(const QPoint& pos) const {
 int PageView::currentPage() const {
   if (layout_.isEmpty()) return -1;
   int y = verticalScrollBar()->value() + viewport()->height() / 3;
-  for (int i = 0; i < layout_.size(); ++i)
+  int first, last;  // pages before `first` end more than kSpacing above y
+  pagesInRows(y - kSpacing, y, &first, &last);
+  for (int i = first; i < layout_.size(); ++i)
     if (layout_[i].bottom() + kSpacing >= y) return i;
   return int(layout_.size()) - 1;
 }
@@ -305,7 +336,9 @@ void PageView::paintEvent(QPaintEvent*) {
     return;
   }
   const QRect vr = viewport()->rect();
-  for (int i = 0; i < layout_.size(); ++i) {
+  int first, last;
+  pagesInRows(verticalScrollBar()->value(), verticalScrollBar()->value() + vr.height(), &first, &last);
+  for (int i = first; i < last; ++i) {
     QRect r = pageRectInViewport(i);
     if (!r.intersects(vr)) continue;
     // Soft, Apple-like page shadow.
@@ -399,6 +432,15 @@ void PageView::paintEvent(QPaintEvent*) {
       p.setPen(QPen(accent, 1.5, Qt::DashLine));
       p.drawRect(QRectF(pressPos_, lastPos_).normalized());
     }
+  }
+  // Bound PDFium's page memory on long documents; not from inside the paint (closing a page
+  // can call back into the view), and once per batch of paints.
+  if (doc_->loadedPageCount() > kMaxLoadedPages && !trimQueued_) {
+    trimQueued_ = true;
+    QMetaObject::invokeMethod(this, [this] {
+      trimQueued_ = false;
+      trimLoadedPages();
+    }, Qt::QueuedConnection);
   }
   int cp = currentPage();
   if (cp != lastReportedPage_) {

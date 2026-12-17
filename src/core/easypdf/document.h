@@ -130,7 +130,10 @@ class Document {
   Document& operator=(const Document&) = delete;
 
   // Opening ----------------------------------------------------------------
-  // The whole file is read into memory so the original can be overwritten on save.
+  // Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read into memory. Bigger
+  // ones are streamed: the file stays open (on Windows other programs may read it but not
+  // change it) and PDFium reads the parts it needs. Saving over it works on every platform
+  // (see releaseFile).
   static std::unique_ptr<Document> open(const std::string& path,
                                         const std::string& password = {},
                                         std::string* error = nullptr,
@@ -151,8 +154,21 @@ class Document {
   void requireFullSave() { fullSaveOnly_ = true; }  // set by redact(); for other destructive ops
   std::unique_ptr<Document> clone();  // via save+reload (used for undo snapshots)
   // The bytes the document was opened from (unchanged by later edits). Signatures are
-  // checked against these; saveToMemory() would rewrite the file.
-  const std::vector<uint8_t>& sourceBytes() const { return data_; }
+  // checked against these; saveToMemory() would rewrite the file. A copy: for a streamed
+  // document the file is read.
+  std::vector<uint8_t> sourceBytes() const;
+  // The file open() was given ("" for openMemory / createNew).
+  const std::string& sourcePath() const { return sourcePath_; }
+  bool isStreamed() const;  // still reads from its file (not detached)
+  bool streamsFrom(const std::string& path) const;  // same file (by identity, not name)
+  // Reads the rest of the file into memory and closes it; later reads come from memory.
+  // Idempotent; false (and still streamed) when the file cannot be read.
+  bool detachFromFile();
+  // Call before anything writes `path`: every open document streamed from that file is
+  // detached first. Needed on Windows (the open file cannot be replaced) and, everywhere,
+  // when the file is rewritten in place (`inPlace`); a replace-by-rename on POSIX leaves the
+  // open file intact and costs nothing. Document::save and saveWithQpdf call it themselves.
+  static void releaseFile(const std::string& path, bool inPlace = false);
 
   // Info -------------------------------------------------------------------
   int pageCount() const;
@@ -170,7 +186,7 @@ class Document {
 
   // Rendering --------------------------------------------------------------
   Image renderPage(int page, float scale, bool annotations = true, bool forms = true);
-  Image renderThumbnail(int page, int maxSide);
+  Image renderThumbnail(int page, int maxSide);  // leaves the page cache as it was
   // Device <-> page coordinates for a page rendered at `scale` with its top-left at (0,0).
   PointF deviceToPage(int page, float scale, float dx, float dy);
   void pageToDevice(int page, float scale, PointF p, float* dx, float* dy);
@@ -299,7 +315,8 @@ class Document {
 
   // Low-level access
   fpdf_document_t__* handle() const { return doc_; }
-  fpdf_page_t__* page(int index);  // cached; valid until a page-structure change
+  fpdf_page_t__* page(int index);  // cached; valid until a page-structure change or release
+  int loadedPageIndex(const fpdf_page_t__* p) const;  // index of a cached page, -1 = none
   fpdf_textpage_t__* textPage(int index);  // cached text page
   void closePages();               // drop cached page handles
   // Drop one cached page (and its text page), e.g. after a bulk scan visited it. Edits are
@@ -314,7 +331,8 @@ class Document {
   void setModified(bool m) { modified_ = m; }
 
  private:
-  Document() = default;
+  struct FileSource;  // FPDF_FILEACCESS over an open file (document.cpp)
+  Document();
   bool commitPage(int page);   // FPDFPage_GenerateContent
   void initForm();
   void destroyForm();
@@ -322,7 +340,9 @@ class Document {
   fpdf_document_t__* doc_ = nullptr;
   fpdf_form_handle_t__* form_ = nullptr;
   void* formInfo_ = nullptr;  // FPDF_FORMFILLINFO*
-  std::vector<uint8_t> data_;  // backing memory for loaded doc
+  std::vector<uint8_t> data_;  // backing memory for loaded doc (empty while streamed)
+  std::unique_ptr<FileSource> src_;  // streamed file; also reads data_ once detached
+  std::string sourcePath_;
   std::map<int, fpdf_page_t__*> pages_;
   std::map<int, fpdf_textpage_t__*> textPages_;
   bool encrypted_ = false;
@@ -331,20 +351,25 @@ class Document {
   std::string password_;
 };
 
-// Snapshot-based undo/redo history.
+// Snapshot-based undo/redo history, bounded by steps and by bytes (oldest dropped first; the
+// newest undo step and the next redo step are always kept, however big).
 class History {
  public:
-  explicit History(size_t maxSteps = 50) : max_(maxSteps) {}
+  explicit History(size_t maxSteps = 50, size_t maxBytes = size_t(1) << 30)
+      : max_(maxSteps), maxBytes_(maxBytes) {}
   void push(std::vector<uint8_t> snapshot);  // state *before* an edit
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }
   // `current` is the present state; returns the state to restore.
   std::vector<uint8_t> undo(std::vector<uint8_t> current);
   std::vector<uint8_t> redo(std::vector<uint8_t> current);
-  void clear() { undo_.clear(); redo_.clear(); }
+  void clear() { undo_.clear(); redo_.clear(); bytes_ = 0; }
+  size_t undoSteps() const { return undo_.size(); }
+  size_t bytes() const { return bytes_; }  // held by undo and redo steps
 
  private:
-  size_t max_;
+  void trim();
+  size_t max_, maxBytes_, bytes_ = 0;
   std::vector<std::vector<uint8_t>> undo_, redo_;
 };
 

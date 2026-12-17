@@ -947,6 +947,7 @@ bool MainWindow::save() {
     Bytes synced;
     if (syncXfaData(out, d.password(), &synced)) out = std::move(synced);
   }
+  Document::releaseFile(cur_->path.toStdString());  // Windows: the open file cannot be replaced
   QSaveFile f(cur_->path);  // a failed write leaves the old file as it was
   if (out.empty() || !f.open(QIODevice::WriteOnly) ||
       f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) != qint64(out.size()) || !f.commit()) {
