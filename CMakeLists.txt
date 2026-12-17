@@ -72,7 +72,7 @@ endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
   src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
   src/core/signature.cpp src/core/ocr.cpp
-  src/core/convert.cpp src/core/xfa.cpp)
+  src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 if(NOT MSVC)
   # Rarely used, never on a hot path: optimise these for size.

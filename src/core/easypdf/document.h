@@ -18,6 +18,7 @@ struct fpdf_textpage_t__;
 namespace easypdf {
 
 // All geometry is in PDF user space: points (1/72 in), origin bottom-left.
+struct AnnotProps;  // annotprops.h
 struct PointF { float x = 0, y = 0; };
 struct SizeF { float width = 0, height = 0; };
 struct RectF {
@@ -253,6 +254,11 @@ class Document {
                 const std::string& fontFile = {}, float fontSize = 22,
                 std::string* error = nullptr);
   bool removeAnnotation(int page, int index);
+  // Editable properties (0.5, see annotprops.h). annotProps returns false for annotations
+  // EasyPdf can't edit; setAnnotProps rebuilds the appearance and keeps the index.
+  bool annotProps(int page, int index, AnnotProps* out);
+  bool setAnnotProps(int page, int index, const AnnotProps& p, std::string* error = nullptr);
+  int addAnnot(int page, const AnnotProps& p, std::string* error = nullptr);
 
   // Content (written into the page content stream) -------------------------
   // fontFile empty: standard Helvetica (Latin only). Otherwise a .ttf/.otf font is embedded.
