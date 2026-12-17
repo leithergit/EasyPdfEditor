@@ -45,6 +45,15 @@ struct SignOptions {
   std::vector<std::string> appearanceLines;  // empty = name, date, reason, location with these labels:
   std::string dateLabel = "Date: ", reasonLabel = "Reason: ", locationLabel = "Location: ";
   size_t reserve = 0;               // bytes kept for the CMS; 0 = automatic
+  // Seal (stamp and sign, 0.6): sealAnnot >= 0 turns that stamp annotation (its index in the
+  // /Annots of `page`, a /Stamp with a normal appearance stream) into the visible signature:
+  // the widget gets the stamp's /Rect and /AP /N (so it looks exactly the same, rotation
+  // included) and takes the stamp's place in /Annots in the same update, so the seal is drawn
+  // once. visible, rect, imagePath and appearanceLines are ignored then.
+  int sealAnnot = -1;
+  // Usage record, written (and signed) as /EasyPdfSeal in the signature dictionary; empty
+  // values are left out. sealHost only when the user chose to record it.
+  std::string sealTemplate, sealText, sealUser, sealHost;
 };
 // Signs `in` (the bytes of a saved, unencrypted PDF) and appends the signature as an
 // incremental update. *out = in + update.
@@ -71,7 +80,8 @@ const char* signatureStatusName(SignatureStatus s);  // "valid", "invalid", ...
 // the AcroForm gaining /Fields entries, /SigFlags, /DR entries or a /DA it lacked; page /Annots
 // gaining such widgets; /DSS (and VRI) data, /Perms, /Extensions, /Metadata and /Info; cross-
 // reference and object streams. Anything else, a removed object, or a reference in the signed
-// revision to an object number only defined later, is "Other".
+// revision to an object number only defined later, is "Other". New objects that nothing
+// reachable from the trailer refers to (e.g. a replaced appearance left behind) are ignored.
 enum class LaterChanges {
   None,        // the signature covers the whole file
   Signatures,  // later updates only add signatures (and their fields, appearances, DSS)
@@ -100,6 +110,10 @@ struct SignatureInfo {
   SignatureStatus status = SignatureStatus::NotChecked;
   bool signatureValid = false, certTrusted = false, certExpired = false;
   std::string signer, signingTime, message;
+
+  // /EasyPdfSeal of a seal (stamp and sign); seal is false when the signature has none.
+  bool seal = false;
+  std::string sealTemplate, sealText, sealUser, sealHost;
 };
 
 // Lists the signature fields that hold a signature, in the order of the form's field tree.

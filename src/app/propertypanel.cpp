@@ -1,8 +1,11 @@
 #include "propertypanel.h"
 
+#include <QAbstractItemView>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDial>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -22,11 +25,13 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QToolTip>
 #include <QVBoxLayout>
+#include <map>
 
 #include "dialogs.h"
 #include "icons.h"
@@ -126,6 +131,105 @@ QIcon preview(int kind, int value, bool start, const QColor& ink) {
     }
   }
   return QIcon(pm);
+}
+
+// The lock beside a template that needs a password (drawn, no image): closed, or open once
+// its password was given in this session.
+QIcon padlock(bool open, const QColor& ink) {
+  QPixmap pm(QSize(14, 14) * 2);
+  pm.setDevicePixelRatio(2);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap));
+  QPainterPath shackle;
+  const qreal x0 = open ? 5.5 : 4, x1 = open ? 12.5 : 10;
+  shackle.moveTo(x0, open ? 4.5 : 6.5);
+  shackle.arcTo(QRectF(x0, 1.2, x1 - x0, x1 - x0), 180, -180);
+  shackle.lineTo(x1, open ? 4.2 : 6.5);
+  if (open) shackle.moveTo(x0, 4.5), shackle.lineTo(x0, 6.5);
+  p.drawPath(shackle);
+  p.setPen(Qt::NoPen);
+  p.setBrush(ink);
+  p.drawRoundedRect(QRectF(2.5, 6.5, 9, 6.5), 1.6, 1.6);
+  p.setCompositionMode(QPainter::CompositionMode_Clear);
+  p.setBrush(Qt::black);
+  p.drawEllipse(QPointF(7, 9.4), 1.05, 1.05);
+  return QIcon(pm);
+}
+
+// Name and/or password fields for saving a template or changing its password. Empty new
+// password: none. OK only when the two new passwords match.
+struct TemplateDialog {
+  QDialog dlg;
+  QLineEdit *name = nullptr, *old = nullptr, *pw, *again;
+  TemplateDialog(QWidget* parent, const QString& title, const QString& nameText, bool askName, bool askOld)
+      : dlg(parent) {
+    dlg.setObjectName("templateDialog");
+    dlg.setWindowTitle(title);
+    auto* form = new QFormLayout(&dlg);
+    auto edit = [&](const char* id, bool secret) {
+      auto* e = new QLineEdit(&dlg);
+      e->setObjectName(QLatin1String(id));
+      if (secret) e->setEchoMode(QLineEdit::Password);
+      return e;
+    };
+    if (askName) {
+      name = edit("templateName", false);
+      name->setText(nameText);
+      name->selectAll();
+      form->addRow(PropertyPanel::tr("Template name:"), name);
+    }
+    if (askOld) form->addRow(PropertyPanel::tr("Current password:"), old = edit("templateOldPassword", true));
+    pw = edit("templatePassword", true);
+    pw->setPlaceholderText(PropertyPanel::tr("Optional"));
+    again = edit("templatePasswordAgain", true);
+    form->addRow(askOld ? PropertyPanel::tr("New password:") : PropertyPanel::tr("Password:"), pw);
+    form->addRow(PropertyPanel::tr("Confirm password:"), again);
+    auto* note = new QLabel(PropertyPanel::tr("Templates open only on this computer. With a password, it is "
+                                              "asked once each time EasyPdf Editor starts."),
+                            &dlg);
+    note->setWordWrap(true);
+    note->setForegroundRole(QPalette::PlaceholderText);
+    form->addRow(note);
+    auto* mismatch = new QLabel(PropertyPanel::tr("The passwords do not match."), &dlg);
+    mismatch->setObjectName("templatePasswordMismatch");
+    mismatch->setStyleSheet("color: #ff3b30");
+    form->addRow(mismatch);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText(PropertyPanel::tr("OK"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(PropertyPanel::tr("Cancel"));
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto check = [this, buttons, mismatch] {
+      const bool same = pw->text() == again->text();
+      mismatch->setVisible(!same);
+      buttons->button(QDialogButtonBox::Ok)->setEnabled(same && (!name || !name->text().trimmed().isEmpty()));
+    };
+    for (QLineEdit* e : {name, pw, again})
+      if (e) QObject::connect(e, &QLineEdit::textChanged, &dlg, check);
+    check();
+  }
+  ~TemplateDialog() {  // do not leave the passwords in the widgets' memory longer than needed
+    for (QLineEdit* e : {old, pw, again})
+      if (e) e->setText(QString(e->text().size(), QChar(' '))), e->clear();
+  }
+  static std::string text(QLineEdit* e) { return e ? e->text().toStdString() : std::string(); }
+};
+
+// Defaults that came from a stamp template stay in memory for this session only: the settings
+// file is plain text and would let the template's look be used without the template (another
+// computer, no password). Locking the templates drops them.
+std::map<int, AnnotProps>& templateDefaults() {
+  static std::map<int, AnnotProps> m;
+  return m;
+}
+
+void wipeString(std::string& s) {
+  volatile char* p = s.empty() ? nullptr : &s[0];
+  for (size_t i = 0; i < s.size(); ++i) p[i] = 0;
+  s.clear();
 }
 
 // A few common fonts, when installed (checked once, when the panel is built).
@@ -494,11 +598,26 @@ void PropertyPanel::build() {
   deleteTemplate_ = new QToolButton(templateRow_);
   deleteTemplate_->setText(QString::fromUtf8("−"));
   deleteTemplate_->setToolTip(tr("Delete Template"));
+  templateMenu_ = new QToolButton(templateRow_);
+  templateMenu_->setText(QString::fromUtf8("⋯"));
+  templateMenu_->setToolTip(tr("More Template Actions"));
+  templateMenu_->setPopupMode(QToolButton::InstantPopup);
+  templateMenu_->setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }");
+  auto* more = new QMenu(templateMenu_);
+  lockTemplates_ = more->addAction(tr("Lock Templates"), this, &PropertyPanel::lockTemplates);
+  lockTemplates_->setObjectName("lockTemplates");
+  lockTemplates_->setToolTip(tr("Ask again for the passwords of protected templates"));
+  changePassword_ = more->addAction(tr("Change Template Password..."), this, &PropertyPanel::changeTemplatePassword);
+  changePassword_->setObjectName("changeTemplatePassword");
+  templateMenu_->setMenu(more);
+  connect(more, &QMenu::aboutToShow, this, &PropertyPanel::updateTemplateActions);
   tl->addWidget(saveTemplate_);
   tl->addWidget(deleteTemplate_);
+  tl->addWidget(templateMenu_);
   row(kFieldStamp, tr("Templates"), templateRow_);
   connect(templates_, &QComboBox::currentIndexChanged, this, [this](int i) {
     deleteTemplate_->setEnabled(i > 0);
+    updateTemplateActions();
     if (!loading_ && i > 0) applyTemplate(templates_->itemData(i).toString());
   });
   connect(saveTemplate_, &QToolButton::clicked, this, &PropertyPanel::saveTemplate);
@@ -508,7 +627,8 @@ void PropertyPanel::build() {
       {lineStyle_, "lineStyle"}, {startEnd_, "startEnd"}, {endEnd_, "endEnd"}, {text_, "text"},
       {font_, "font"}, {fontSize_, "fontSize"}, {rotation_, "rotation"}, {dial_, "dial"},
       {shape_, "shape"}, {ringText_, "ringText"}, {subText_, "subText"}, {templates_, "templates"},
-      {saveTemplate_, "saveTemplate"}, {deleteTemplate_, "deleteTemplate"}, {status_, "status"}};
+      {saveTemplate_, "saveTemplate"}, {deleteTemplate_, "deleteTemplate"}, {templateMenu_, "templateMenu"},
+      {status_, "status"}};
   for (const auto& [w, n] : names) w->setObjectName(QLatin1String(n));  // tests find them by name
 }
 
@@ -664,28 +784,108 @@ void PropertyPanel::commit(uint32_t field, uint32_t key) {
 }
 
 // ------------------------------------------------------------------------------- templates
+// Templates are encrypted and bound to this computer (0.6); a protected one also needs its
+// password, asked once per session (the core remembers it until lockStampTemplates or exit).
 void PropertyPanel::reloadTemplates() {
   const bool was = loading_;
   loading_ = true;
   templates_->clear();
   templates_->addItem(tr("Apply template..."), QString());
-  for (const std::string& n : stampTemplateNames(templateDir_.toStdString()))
-    templates_->addItem(QString::fromStdString(n), QString::fromStdString(n));
+  const std::string dir = templateDir_.toStdString();
+  const QColor ink = palette().color(QPalette::Text);
+  std::vector<std::pair<QString, StampTemplateInfo>> items;
+  bool anyLocked = false;
+  for (const std::string& n : stampTemplateNames(dir)) {
+    items.emplace_back(QString::fromStdString(n), stampTemplateInfo(dir, n));
+    anyLocked |= items.back().second.hasPassword;
+  }
+  QPixmap blank(QSize(14, 14) * 2);  // keeps the names lined up beside the locks
+  blank.setDevicePixelRatio(2);
+  blank.fill(Qt::transparent);
+  for (const auto& [name, info] : items) {
+    if (!info.hasPassword) {
+      if (anyLocked) templates_->addItem(QIcon(blank), name, name);
+      else templates_->addItem(name, name);
+      continue;
+    }
+    templates_->addItem(padlock(info.unlocked, ink), name, name);
+    const QString tip = info.unlocked ? tr("Protected by a password (unlocked until you lock the templates or quit)")
+                                      : tr("Protected by a password");
+    templates_->setItemData(templates_->count() - 1, tip, Qt::ToolTipRole);
+    templates_->setItemData(templates_->count() - 1, tip, Qt::AccessibleDescriptionRole);
+  }
+  // The list can be wider than the narrow box beside the buttons: whole names, not "合…章".
+  int wide = 0;
+  for (int i = 0; i < templates_->count(); ++i)
+    wide = std::max(wide, templates_->fontMetrics().horizontalAdvance(templates_->itemText(i)));
+  templates_->view()->setTextElideMode(Qt::ElideNone);
+  templates_->view()->setMinimumWidth(wide + (anyLocked ? 14 + 12 : 0) + 36);
   templates_->setCurrentIndex(0);
   deleteTemplate_->setEnabled(false);
+  updateTemplateActions();
   loading_ = was;
+}
+
+void PropertyPanel::updateTemplateActions() {
+  lockTemplates_->setEnabled(unlockedStampTemplateCount() > 0);
+  changePassword_->setEnabled(templates_->currentIndex() > 0);
+}
+
+QString PropertyPanel::templateProblem(TemplateStatus s, const QString& name) {
+  switch (s) {
+    case TemplateStatus::WrongMachine:
+      return tr("The template “%1” was made on another computer or by another user account, so it "
+                "cannot be used here.").arg(name);
+    case TemplateStatus::Damaged:
+      return tr("The template “%1” is damaged or was changed, so it cannot be used.").arg(name);
+    case TemplateStatus::Unsupported:
+      return tr("The template “%1” needs a newer version of EasyPdf Editor.").arg(name);
+    case TemplateStatus::WrongPassword: return tr("Wrong password for the template “%1”.").arg(name);
+    case TemplateStatus::NeedsPassword: return tr("The template “%1” needs its password.").arg(name);
+    default: return tr("Cannot read the template “%1”.").arg(name);
+  }
 }
 
 void PropertyPanel::applyTemplate(const QString& name) {
   AnnotProps t;
-  if (!loadStampTemplate(templateDir_.toStdString(), name.toStdString(), &t)) {
-    status_->setText(tr("Cannot read the template “%1”.").arg(name));
+  const std::string dir = templateDir_.toStdString(), n = name.toStdString();
+  TemplateStatus st = loadStampTemplate(dir, n, &t, std::string());
+  QString ask = tr("The template “%1” is protected. Password:").arg(name);
+  while (st == TemplateStatus::NeedsPassword || st == TemplateStatus::WrongPassword) {
+    if (st == TemplateStatus::WrongPassword) ask = tr("Wrong password. Password for “%1”:").arg(name);
+    bool ok = false;
+    QInputDialog dlg(this);
+    dlg.setWindowTitle(tr("Template Password"));
+    dlg.setLabelText(ask);
+    dlg.setTextEchoMode(QLineEdit::Password);
+    dlg.setOkButtonText(tr("OK"));
+    dlg.setCancelButtonText(tr("Cancel"));
+    ok = dlg.exec() == QDialog::Accepted;
+    QString pw = dlg.textValue();
+    dlg.setTextValue(QString(pw.size(), QChar(' ')));
+    if (!ok) {
+      st = TemplateStatus::NeedsPassword;
+      break;
+    }
+    std::string p = pw.toStdString();
+    pw.fill(QChar(' '));
+    st = loadStampTemplate(dir, n, &t, p);
+    wipeString(p);
+  }
+  if (st != TemplateStatus::Ok) {
+    status_->setText(templateProblem(st, name));
+    const bool was = loading_;
+    loading_ = true;
+    templates_->setCurrentIndex(0);
+    deleteTemplate_->setEnabled(false);
+    loading_ = was;
     return;
   }
   AnnotProps p = props_;
   mergeStyle(&p, t, ~0u, true);
+  p.templateId = t.templateId;  // the stamp remembers which template it came from
   const int keep = templates_->currentIndex();
-  setProps(p);
+  setProps(p);  // also refreshes the list (the lock now shows open)
   {
     const bool was = loading_;
     loading_ = true;
@@ -693,35 +893,41 @@ void PropertyPanel::applyTemplate(const QString& name) {
     deleteTemplate_->setEnabled(keep > 0);
     loading_ = was;
   }
+  updateTemplateActions();
   endBurst();  // a template is one undo step of its own
   commit(kFieldStamp, kKeyTemplate);
   endBurst();
 }
 
 void PropertyPanel::saveTemplate() {
-  bool ok = false;
-  const QString name = QInputDialog::getText(this, tr("Save Stamp Template"), tr("Template name:"),
-                                             QLineEdit::Normal, QString::fromStdString(props_.text), &ok)
-                           .trimmed();
-  if (!ok || name.isEmpty()) return;
+  TemplateDialog d(this, tr("Save Stamp Template"), QString::fromStdString(props_.text), true, false);
+  if (d.dlg.exec() != QDialog::Accepted) return;
+  const QString name = d.name->text().trimmed();
+  if (name.isEmpty()) return;
+  std::string password = TemplateDialog::text(d.pw);
   const std::string dir = templateDir_.toStdString();
   // The name it is listed under: "a/b" is saved as "a_b", and on Windows and macOS "Paid"
   // replaces "paid". Ask whenever a file of that name is there.
   const QString listed = QString::fromStdString(stampTemplateName(name.toStdString()));
   if (listed.isEmpty()) {
+    wipeString(password);
     status_->setText(tr("Choose another name for the template."));
     return;
   }
-  AnnotProps existing;
-  if (loadStampTemplate(dir, name.toStdString(), &existing) &&
+  if (stampTemplateInfo(dir, name.toStdString()).exists &&
       QMessageBox::question(this, tr("Save Stamp Template"), tr("Replace the template “%1”?").arg(listed)) !=
-          QMessageBox::Yes)
+          QMessageBox::Yes) {
+    wipeString(password);
     return;
+  }
   QDir().mkpath(templateDir_);
   AnnotProps p = props_;
   p.rect = {};
   std::string err;
-  if (!saveStampTemplate(dir, name.toStdString(), p, &err)) {
+  const bool saved = saveStampTemplate(dir, name.toStdString(), p, password, &err);
+  const bool locked = !password.empty();
+  wipeString(password);
+  if (!saved) {
     status_->setText(err.empty() ? tr("Cannot save the template.") : QString::fromStdString(err));
     return;
   }
@@ -732,8 +938,54 @@ void PropertyPanel::saveTemplate() {
   if (at < 0) at = templates_->findText(listed, Qt::MatchFixedString);  // kept the old case
   templates_->setCurrentIndex(std::max(0, at));
   deleteTemplate_->setEnabled(templates_->currentIndex() > 0);
+  updateTemplateActions();
   loading_ = was;
-  status_->setText(tr("Saved the template “%1”.").arg(listed));
+  status_->setText(locked ? tr("Saved the template “%1” with a password.").arg(listed)
+                          : tr("Saved the template “%1”.").arg(listed));
+}
+
+void PropertyPanel::changeTemplatePassword() {
+  const QString name = templates_->currentData().toString();
+  if (name.isEmpty()) return;
+  const std::string dir = templateDir_.toStdString(), n = name.toStdString();
+  const bool had = stampTemplateInfo(dir, n).hasPassword;
+  TemplateDialog d(this, tr("Template Password"), QString(), false, had);
+  d.pw->setPlaceholderText(had ? tr("Leave empty to remove the password") : tr("Optional"));
+  if (d.dlg.exec() != QDialog::Accepted) return;
+  std::string oldPw = TemplateDialog::text(d.old), newPw = TemplateDialog::text(d.pw);
+  const bool locked = !newPw.empty();
+  const TemplateStatus st = changeStampTemplatePassword(dir, n, oldPw, newPw);
+  wipeString(oldPw);
+  wipeString(newPw);
+  const int keep = templates_->currentIndex();
+  reloadTemplates();
+  const bool was = loading_;
+  loading_ = true;
+  templates_->setCurrentIndex(keep < templates_->count() ? keep : 0);
+  deleteTemplate_->setEnabled(templates_->currentIndex() > 0);
+  updateTemplateActions();
+  loading_ = was;
+  if (st != TemplateStatus::Ok) status_->setText(templateProblem(st, name));
+  else status_->setText(locked ? tr("The template “%1” now has a new password.").arg(name)
+                               : tr("The template “%1” no longer has a password.").arg(name));
+}
+
+void PropertyPanel::lockTemplates() {
+  lockStampTemplates();
+  templateDefaults().clear();
+  if (mode_ == Mode::Defaults) {  // the panel shows them: back to the saved defaults
+    showToolDefaults(tool_);
+    if (hooks_.defaultsChanged) hooks_.defaultsChanged(tool_, props_);
+  }
+  const int keep = templates_->currentIndex();
+  reloadTemplates();
+  const bool was = loading_;
+  loading_ = true;
+  templates_->setCurrentIndex(keep < templates_->count() ? keep : 0);
+  deleteTemplate_->setEnabled(templates_->currentIndex() > 0);
+  updateTemplateActions();
+  loading_ = was;
+  status_->setText(tr("Templates locked: protected templates ask for their passwords again."));
 }
 
 void PropertyPanel::deleteTemplate() {
@@ -769,6 +1021,7 @@ uint32_t PropertyPanel::toolFields(T t) {
 }
 
 AnnotProps PropertyPanel::toolDefaults(T t) {
+  if (auto it = templateDefaults().find(int(t)); it != templateDefaults().end()) return it->second;
   AnnotProps p;
   p.fields = toolFields(t);
   if (!p.fields) return p;
@@ -840,6 +1093,13 @@ AnnotProps PropertyPanel::toolDefaults(T t) {
 void PropertyPanel::saveToolDefaults(T t, const AnnotProps& p) {
   const uint32_t f = toolFields(t);
   if (!f) return;
+  if (!p.templateId.empty()) {
+    AnnotProps& d = templateDefaults()[int(t)];
+    d = p;
+    d.fields = f;
+    return;
+  }
+  templateDefaults().erase(int(t));
   const AnnotProps builtIn = [&] {
     QSettings s;
     s.remove("annotDefaults/" + toolKey(t));

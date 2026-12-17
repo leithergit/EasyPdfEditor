@@ -19,11 +19,12 @@
 
 | 文件 | 类型 | 函数 | 简介 |
 |---|---|---|---|
-| `src/core/easypdf/annotprops.h` | 5 | 7 | Editable properties of an annotation EasyPdf can create (0.5). |
+| `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
 | `src/core/easypdf/document.h` | 19 | 146 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
+| `src/core/easypdf/seallog.h` | 1 | 4 | EasyPdf Editor - local seal usage log (who used which stamp, when, on which fil… |
 | `src/core/easypdf/signature.h` | 5 | 7 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
 | `src/core/easypdf/structure.h` | 14 | 15 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
 | `src/core/easypdf/xfa.h` | 4 | 10 | EasyPdf Editor - XFA forms without an XFA engine (no V8). |
@@ -36,17 +37,17 @@
 | `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
 | `src/app/pageview.h` | 4 | 102 |  |
-| `src/app/propertypanel.h` | 3 | 25 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
+| `src/app/propertypanel.h` | 3 | 26 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
 | `src/app/sidebar.h` | 1 | 25 |  |
-| `src/app/signdialogs.h` | 0 | 3 | Digital signature dialogs (sign, list/verify). |
+| `src/app/signdialogs.h` | 1 | 5 | Digital signature dialogs (sign, list/verify). |
 | `src/app/splitview.h` | 0 | 2 |  |
 | `src/app/starttrace.h` | 0 | 6 | Opt-in start-up trace (EASYPDF_STARTUP_TRACE=1 or --startup-trace). |
 | `src/app/theme.h` | 0 | 4 |  |
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
-| `src/cli/main.cpp` | — | 75 个命令 | easypdf-cli 命令行命令 |
+| `src/cli/main.cpp` | — | 77 个命令 | easypdf-cli 命令行命令 |
 
-合计：70 个类型，475 个函数，75 个命令行命令。
+合计：74 个类型，489 个函数，77 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -58,14 +59,23 @@
 | `LineEnd` | easypdf | `enum class LineEnd : uint8_t { None, OpenArrow, ClosedArrow, Circle, Square, Diamond }` |  |
 | `StampShape` | easypdf | `enum class StampShape : uint8_t { Rect, RoundRect, Circle, Ellipse, Triangle }` |  |
 | `AnnotField` | easypdf | `enum AnnotField : uint32_t { kFieldColor, kFieldFill, kFieldOpacity, kFieldWidth, kFieldLineStyle, kFieldLineEnds, kFieldText, kFieldFont, kFieldRotation, kFieldStamp }` | Which fields apply to an annotation (AnnotProps::fields). |
-| `AnnotProps` | easypdf | `struct AnnotProps { type, isTextBox, isArrow, fields, rect, color, fill, opacity, width, lineStyle, startEnd, endEnd, text, fontFile, fontSize, rotation, shape, ringText, subText, strokes, quads }` |  |
+| `AnnotProps` | easypdf | `struct AnnotProps { type, isTextBox, isArrow, fields, rect, color, fill, opacity, width, lineStyle, startEnd, endEnd, text, fontFile, fontSize, rotation, shape, ringText, subText, strokes, quads, templateId }` |  |
 | `annotPropsToText` | easypdf | `std::string annotPropsToText(const AnnotProps& p)` | The props as "key=value" lines (the template and /EasyPdfProps format; also what the CLI prints): kind, color/fill (RRGGBBAA), opacity, width, style, ends, size, font, rotation, shape, text, ring, sub, rect. Only the keys of the kind's fields are written. |
 | `annotPropsFromText` | easypdf | `bool annotPropsFromText(const std::string& text, AnnotProps* p)` | Applies "key=value" lines onto *p (other keys keep their values). False when a line is not understood (the other lines are still applied). |
-| `saveStampTemplate` | easypdf | `bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p, std::string* error = nullptr)` | Stamp templates: one file per template, plain "key=value" lines (UTF-8), so users can copy them between computers. dir is chosen by the app (settings folder/stamps). |
+| `TemplateStatus` | easypdf | `enum class TemplateStatus : uint8_t { Ok, NotFound, NeedsPassword, WrongPassword, WrongMachine, Damaged, Unsupported, WriteFailed }` | Stamp templates (0.6): one file per template in `dir` (the app's settings folder/stamps), "<name>.stamp". The file is encrypted and bound to this computer and user account, and can also need a password (see src/core/stampvault.cpp for the format). A template copied to another computer cannot be opened. Plain 0.5 templates are read and re-saved encrypted. |
+| `templateStatusText` | easypdf | `const char* templateStatusText(TemplateStatus s)` | The status as a short English message (for the CLI and logs). |
+| `saveStampTemplate` | easypdf | `bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p, std::string* error = nullptr)` | Saves (replaces) a template with a new id; `password` empty: no password. A template with a password needs both this computer and the password. The password is remembered for this session (see lockStampTemplates). |
+| `saveStampTemplate` | easypdf | `bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p, const std::string& password, std::string* error = nullptr)` | （同上） |
 | `stampTemplateNames` | easypdf | `std::vector<std::string> stampTemplateNames(const std::string& dir)` | （同上） |
 | `stampTemplateName` | easypdf | `std::string stampTemplateName(const std::string& name)` | The name a template saved as `name` is listed under (characters a file name cannot hold replaced); empty when `name` cannot be a template name. |
-| `loadStampTemplate` | easypdf | `bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out)` | （同上） |
+| `loadStampTemplate` | easypdf | `TemplateStatus loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out, const std::string& password, std::string* error = nullptr)` | Loads a template. `password` is needed once per session for a protected template (empty: use what this session remembers); after it opens, the template stays unlocked until lockStampTemplates. out->templateId is the template's id. |
+| `loadStampTemplate` | easypdf | `bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out)` | Same, true only for TemplateStatus::Ok (protected templates: only when already unlocked). |
 | `removeStampTemplate` | easypdf | `bool removeStampTemplate(const std::string& dir, const std::string& name)` | （同上） |
+| `StampTemplateInfo` | easypdf | `struct StampTemplateInfo { exists, hasPassword, unlocked, plain, id }` | What a template's file says without opening it (not authenticated: for display only). |
+| `stampTemplateInfo` | easypdf | `StampTemplateInfo stampTemplateInfo(const std::string& dir, const std::string& name)` | （同上） |
+| `changeStampTemplatePassword` | easypdf | `TemplateStatus changeStampTemplatePassword(const std::string& dir, const std::string& name, const std::string& oldPassword, const std::string& newPassword, std::string* error = nullptr)` | Sets, changes (`oldPassword` must be right, even when unlocked) or, with `newPassword` empty, removes a template's password. The template keeps its id. |
+| `lockStampTemplates` | easypdf | `void lockStampTemplates()` | Forgets every password given in this session (also done at exit). |
+| `unlockedStampTemplateCount` | easypdf | `int unlockedStampTemplateCount()` | （同上） |
 
 ## src/core/easypdf/convert.h
 
@@ -351,6 +361,18 @@
 | `pluginHost` | easypdf | `EpHost* pluginHost(const std::string& id)` | Host block handed to the plugin (log/progress may be set by the caller before use; they are read on every call). |
 | `executableDir` | easypdf | `std::string executableDir()` | Path of the running executable's folder (UTF-8). |
 
+## src/core/easypdf/seallog.h
+
+> EasyPdf Editor - local seal usage log (who used which stamp, when, on which file). One UTF-8 line per use, appended to <settings folder>/stamps/usage.log by the app (the CLI only with --log). Lines are never changed or removed by the program. Each line ends with an HMAC-SHA256 chained over the previous line ("m1:"), keyed by this computer and account (the key sits beside the log: <folder>/.key on Linux/macOS, DPAPI-protected <folder>/.logkey on Windows), so an edited, removed or reordered line is found, and the chain cannot be rebuilt on another computer or account. Older "h1:" lines (plain SHA-256) are still read before the first keyed line. Cutting lines off the end is not detected; the signed /EasyPdfSeal record in the PDF itself is the proof that counts.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `SealLogEntry` | easypdf | `struct SealLogEntry { time, file, page, templateId, text, cert, user, result }` |  |
+| `appendSealLog` | easypdf | `bool appendSealLog(const std::string& path, SealLogEntry e, std::string* error = nullptr)` | Appends one line. Creates the file, not its folder. |
+| `readSealLog` | easypdf | `bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* firstBad, std::string* error = nullptr)` | Reads every line (oldest first) and checks the chain: *firstBad = index of the first entry whose line was changed, or that follows a removed or reordered line; -1 when all check. A missing file is an empty log. |
+| `osUserName` | easypdf | `std::string osUserName()` | the signed-in user's name ("" if unknown) |
+| `hostName` | easypdf | `std::string hostName()` | this computer's name ("" if unknown) |
+
 ## src/core/easypdf/signature.h
 
 > EasyPdf Editor - PDF digital signatures (read, verify, sign). Reading needs only qpdf. Signing and verifying need the optional "sign" plugin (plugins/sign: Windows CryptoAPI, or Mbed TLS on Linux/macOS), loaded on first use. A new signature is written as an incremental update appended to the original bytes, so signatures that are already in the file stay valid.
@@ -361,11 +383,11 @@
 | `SigningCert` | easypdf | `struct SigningCert { id, subject, issuer, notBefore, notAfter, hasPrivateKey, onHardware }` |  |
 | `listSigningCerts` | easypdf | `bool listSigningCerts(std::vector<SigningCert>* out, std::string* error = nullptr)` | Certificates the plugin can sign with (Windows certificate store "MY", PKCS#11 tokens). |
 | `commonName` | easypdf | `std::string commonName(const std::string& subject)` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice 123"); the whole string when it has no CN. |
-| `SignOptions` | easypdf | `struct SignOptions { certId, pfxPath, password, reason, location, contactInfo, name, fieldName, visible, page, rect, imagePath, fontFile, appearanceLines, dateLabel, reasonLabel, locationLabel, reserve }` |  |
+| `SignOptions` | easypdf | `struct SignOptions { certId, pfxPath, password, reason, location, contactInfo, name, fieldName, visible, page, rect, imagePath, fontFile, appearanceLines, dateLabel, reasonLabel, locationLabel, reserve, sealAnnot, sealTemplate, sealText, sealUser, sealHost }` |  |
 | `signPdf` | easypdf | `bool signPdf(const std::vector<uint8_t>& in, const SignOptions& opt, std::vector<uint8_t>* out, std::string* error = nullptr)` | Signs `in` (the bytes of a saved, unencrypted PDF) and appends the signature as an incremental update. *out = in + update. |
 | `SignatureStatus` | easypdf | `enum class SignatureStatus { NotChecked, Valid, Invalid, UnknownSigner, ModifiedAfterSigning, CannotCheck }` |  |
 | `signatureStatusName` | easypdf | `const char* signatureStatusName(SignatureStatus s)` | "valid", "invalid", ... |
-| `LaterChanges` | easypdf | `enum class LaterChanges { None, Signatures, Other }` | Every object that a later incremental update adds or changes is examined. Accepted ("Signatures"): the same catalog object and /Encrypt in the trailer (/Info and /ID may change, as tools update dates and the file identifier); new signature value dictionaries; new signature widgets/fields whose OWN /FT is /Sig (a widget kid only under a new top-level signature field), in the form's /Fields, without actions, holding a new signature value if they have an appearance, with their /AP streams and the new fonts, images and XObjects these use; an empty signature field of the signed revision gaining /V, /AP, /AS; the AcroForm gaining /Fields entries, /SigFlags, /DR entries or a /DA it lacked; page /Annots gaining such widgets; /DSS (and VRI) data, /Perms, /Extensions, /Metadata and /Info; cross- reference and object streams. Anything else, a removed object, or a reference in the signed revision to an object number only defined later, is "Other". |
+| `LaterChanges` | easypdf | `enum class LaterChanges { None, Signatures, Other }` | Every object that a later incremental update adds or changes is examined. Accepted ("Signatures"): the same catalog object and /Encrypt in the trailer (/Info and /ID may change, as tools update dates and the file identifier); new signature value dictionaries; new signature widgets/fields whose OWN /FT is /Sig (a widget kid only under a new top-level signature field), in the form's /Fields, without actions, holding a new signature value if they have an appearance, with their /AP streams and the new fonts, images and XObjects these use; an empty signature field of the signed revision gaining /V, /AP, /AS; the AcroForm gaining /Fields entries, /SigFlags, /DR entries or a /DA it lacked; page /Annots gaining such widgets; /DSS (and VRI) data, /Perms, /Extensions, /Metadata and /Info; cross- reference and object streams. Anything else, a removed object, or a reference in the signed revision to an object number only defined later, is "Other". New objects that nothing reachable from the trailer refers to (e.g. a replaced appearance left behind) are ignored. |
 | `SignatureInfo` | easypdf | `struct SignatureInfo { fieldName, page, rect, visible, name, time, reason, location, contactInfo, filter, subFilter, type, byteRange, byteRangeValid, coversRevision, coversWholeFile, signedLength, revision, revisions, laterChanges, changes, contents, status, signatureValid, … }` |  |
 | `readSignatures` | easypdf | `std::vector<SignatureInfo> readSignatures(const std::vector<uint8_t>& pdf, std::string* error = nullptr)` | Lists the signature fields that hold a signature, in the order of the form's field tree. |
 | `verifySignatures` | easypdf | `bool verifySignatures(const std::vector<uint8_t>& pdf, std::vector<SignatureInfo>* sigs, std::string* error = nullptr)` | readSignatures + cryptographic check through the plugin; fills status and details. Returns false (error set) when the plugin is missing; sigs are still listed then. |
@@ -728,6 +750,7 @@
 | `defaultTemplateDir` | PropertyPanel | `static QString defaultTemplateDir()` | settings folder + "/stamps" |
 | `isTrueTypeFont` | PropertyPanel | `static bool isTrueTypeFont(const QString& path)` | a font file the core can embed |
 | `kindName` | PropertyPanel | `static QString kindName(const easypdf::AnnotProps& p)` |  |
+| `templateProblem` | PropertyPanel | `static QString templateProblem(easypdf::TemplateStatus s, const QString& name)` | A template that did not open, in words for the user (0.6). |
 | `applied` | PropertyPanel | `void applied(uint32_t field)` | [信号] an edit reached the annotation (or the defaults) |
 
 ## src/app/ruler.h
@@ -799,7 +822,10 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `signDocumentDialog` | (全局) | `bool signDocumentDialog(QWidget* parent, easypdf::Document& doc, const QString& path, QString* signedPath, int page = 0, const easypdf::RectF* rect = nullptr, const QString& cjkFont = {})` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 file), reason, location and an optional visible signature, then where to save, and writes a signed copy. The signed bytes are the file at `path` when the document has no unsaved changes; otherwise the document is saved first (incrementally when it is already signed, so the earlier signatures stay checkable). `page` (0-based) and `rect` (page space) preset a visible signature, e.g. from a rectangle drawn on the page; rect == nullptr places it in a page corner. `cjkFont`: .ttf/.ttc for Chinese text in the visible signature. Returns true when a signed copy was written; *signedPath is its path. |
+| `SealRequest` | (全局) | `struct SealRequest { page, annot, text, templateId }` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 file), reason, location and an optional visible signature, then where to save, and writes a signed copy. The signed bytes are the file at `path` when the document has no unsaved changes; otherwise the document is saved first (incrementally when it is already signed, so the earlier signatures stay checkable). `page` (0-based) and `rect` (page space) preset a visible signature, e.g. from a rectangle drawn on the page; rect == nullptr places it in a page corner. `cjkFont`: .ttf/.ttc for Chinese text in the visible signature. Returns true when a signed copy was written; *signedPath is its path. A seal (stamp and sign): the stamp annotation `annot` (index as in Document::annotations) on `page` becomes the visible signature with the same look, and its use is recorded. |
+| `signDocumentDialog` | (全局) | `bool signDocumentDialog(QWidget* parent, easypdf::Document& doc, const QString& path, QString* signedPath, int page = 0, const easypdf::RectF* rect = nullptr, const QString& cjkFont = {}, const SealRequest* seal = nullptr)` | seal != nullptr: stamp and sign (no appearance options; page and rect are ignored). Every attempt that gets past the dialogs (signed or failed) is added to the seal usage log. |
+| `sealLogPath` | (全局) | `QString sealLogPath()` | settings folder>/stamps/usage.log |
+| `showSealLogDialog` | (全局) | `void showSealLogDialog(QWidget* parent)` | Lists the seal usage log (read only) and says whether its chain is intact. |
 | `showSignaturesDialog` | (全局) | `void showSignaturesDialog(QWidget* parent, easypdf::Document& doc, const QString& path = {})` | Lists the signatures of the saved file (`path`, or the bytes the document was opened from) with their status, and shows the details of the selected one. |
 | `signingAvailable` | (全局) | `bool signingAvailable()` | True when the "sign" plugin is installed (cheap: looks for the file, does not load it). |
 
@@ -935,6 +961,8 @@
 | `sanitize` | easypdf-cli | `sanitize IN OUT [--comments] [--bookmarks] [--forms] [--keep-metadata] [--keep-attachments]` |  |
 | `certs` | easypdf-cli | `certs` | certificates available for signing (store, tokens) |
 | `sign` | easypdf-cli | `sign IN OUT (--pfx F.p12 --password PW \| --cert ID [--password PIN]) [--reason R]` |  |
+| `stamp-sign` | easypdf-cli | `stamp-sign IN OUT --page N [--annot I \| --rect PAGE X1 Y1 X2 Y2] (--pfx F.p12 --password PW \| --cert ID)` |  |
+| `seal-log` | easypdf-cli | `seal-log FILE` | list a usage log and check its chain (exit 3: changed) |
 | `verify` | easypdf-cli | `verify IN` | check every signature; exit 0 when all are valid |
 | `ocr` | easypdf-cli | `ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force]` |  |
 | `formats` | easypdf-cli | `formats` | conversions available on this machine |
@@ -1063,7 +1091,7 @@
 | `xfaImportDataDialog` | (全局) | `app/convertdialogs.h` | Loads XFA form data from an XML file into a copy of the PDF; returns… |
 | `XfaImportReport` | easypdf | `core/easypdf/xfa.h` |  |
 
-### 批注（64）
+### 批注（71）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1104,15 +1132,19 @@
 | `ink` | easypdf-cli | `cli/main.cpp` | freehand ink stroke |
 | `link` | easypdf-cli | `cli/main.cpp` | web link over a rectangle |
 | `linkAt` | Document | `core/easypdf/document.h` | Link under p: its index in annotations() (for removeAnnotation), or -… |
-| `loadStampTemplate` | easypdf | `core/easypdf/annotprops.h` | The name a template saved as `name` is listed under (characters a fil… |
+| `loadStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Loads a template. `password` is needed once per session for a protect… |
+| `loadStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Same, true only for TemplateStatus::Ok (protected templates: only whe… |
+| `lockStampTemplates` | easypdf | `core/easypdf/annotprops.h` | Forgets every password given in this session (also done at exit). |
 | `markupSelection` | PageView | `app/pageview.h` | Marks up the selected text (Highlight / Underline / StrikeOut / Squig… |
 | `newProps` | PageView | `app/pageview.h` | Properties of a new annotation made with tool `t`: the Properties pan… |
 | `note` | easypdf-cli | `cli/main.cpp` | sticky-note annotation |
 | `rect` | easypdf-cli | `cli/main.cpp` |  |
 | `refreshComments` | Sidebar | `app/sidebar.h` | Comments of one page after an edit (-1 = all). |
 | `removeAnnotation` | Document | `core/easypdf/document.h` |  |
-| `removeStampTemplate` | easypdf | `core/easypdf/annotprops.h` | The name a template saved as `name` is listed under (characters a fil… |
-| `saveStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Stamp templates: one file per template, plain "key=value" lines (UTF-… |
+| `removeStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Same, true only for TemplateStatus::Ok (protected templates: only whe… |
+| `saveStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Saves (replaces) a template with a new id; `password` empty: no passw… |
+| `saveStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Saves (replaces) a template with a new id; `password` empty: no passw… |
+| `SealRequest` | (全局) | `app/signdialogs.h` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 fi… |
 | `selectAnnotation` | PageView | `app/pageview.h` | index from Document::annotationAt |
 | `selectedAnnotIndex` | PageView | `app/pageview.h` | ---- Annotation selection (0.5, Properties panel). |
 | `selectedAnnotPage` | PageView | `app/pageview.h` | ---- Annotation selection (0.5, Properties panel). |
@@ -1128,11 +1160,14 @@
 | `showToolDefaults` | PropertyPanel | `app/propertypanel.h` | Targets. showAnnotation reads the properties through Hooks::get. |
 | `stamp` | easypdf-cli | `cli/main.cpp` |  |
 | `StampShape` | easypdf | `core/easypdf/annotprops.h` |  |
+| `StampTemplateInfo` | easypdf | `core/easypdf/annotprops.h` | What a template's file says without opening it (not authenticated: fo… |
+| `stampTemplateInfo` | easypdf | `core/easypdf/annotprops.h` | What a template's file says without opening it (not authenticated: fo… |
 | `stampTemplateName` | easypdf | `core/easypdf/annotprops.h` | The name a template saved as `name` is listed under (characters a fil… |
-| `stampTemplateNames` | easypdf | `core/easypdf/annotprops.h` | Stamp templates: one file per template, plain "key=value" lines (UTF-… |
+| `stampTemplateNames` | easypdf | `core/easypdf/annotprops.h` | Saves (replaces) a template with a new id; `password` empty: no passw… |
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
+| `unlockedStampTemplateCount` | easypdf | `core/easypdf/annotprops.h` | Forgets every password given in this session (also done at exit). |
 
-### 文字（62）
+### 文字（63）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1187,6 +1222,7 @@
 | `setSelectedObjectText` | PageView | `app/pageview.h` | Edit Object tool: the selected page object. |
 | `setTextObjectText` | Document | `core/easypdf/document.h` | Replace the text of a text object. |
 | `step` | TextSearch | `app/pageview.h` | A new search starts at the first hit on or after `fromPage`. |
+| `templateStatusText` | easypdf | `core/easypdf/annotprops.h` | The status as a short English message (for the CLI and logs). |
 | `text` | easypdf-cli | `cli/main.cpp` | extract text |
 | `TextDiffLine` | easypdf | `core/easypdf/document.h` | Line-based text comparison of two documents. |
 | `TextLayerPage` | easypdf | `core/easypdf/structure.h` |  |
@@ -1296,13 +1332,14 @@
 | `takeBookmarkEdits` | Sidebar | `app/sidebar.h` | Edits made since the last call, oldest first, for easypdf::editOutlin… |
 | `writeOutline` | easypdf | `core/easypdf/structure.h` | Replace the outline; an empty list removes it. |
 
-### 安全/加密（31）
+### 安全/加密（34）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
 | `addRedactMark` | PageView | `app/pageview.h` | Redaction marks: collected with the Redact tool (or search), applied… |
 | `addRedactMarks` | PageView | `app/pageview.h` | Redaction marks: collected with the Redact tool (or search), applied… |
 | `applyRedactions` | PageView | `app/pageview.h` | objects removed or changed, -1 on failure |
+| `changeStampTemplatePassword` | easypdf | `core/easypdf/annotprops.h` | Sets, changes (`oldPassword` must be right, even when unlocked) or, w… |
 | `clearRedactions` | PageView | `app/pageview.h` |  |
 | `decrypt` | easypdf-cli | `cli/main.cpp` | remove password |
 | `encrypt` | easypdf-cli | `cli/main.cpp` |  |
@@ -1325,10 +1362,12 @@
 | `SignatureInfo` | easypdf | `core/easypdf/signature.h` |  |
 | `SignatureStatus` | easypdf | `core/easypdf/signature.h` |  |
 | `signatureStatusName` | easypdf | `core/easypdf/signature.h` | "valid", "invalid", ... |
-| `signDocumentDialog` | (全局) | `app/signdialogs.h` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 fi… |
+| `signDocumentDialog` | (全局) | `app/signdialogs.h` | seal != nullptr: stamp and sign (no appearance options; page and rect… |
 | `SignOptions` | easypdf | `core/easypdf/signature.h` |  |
 | `signPdf` | easypdf | `core/easypdf/signature.h` | Signs `in` (the bytes of a saved, unencrypted PDF) and appends the si… |
 | `signPluginAvailable` | easypdf | `core/easypdf/signature.h` | True when the "sign" plugin is present (does not load it). |
+| `stamp-sign` | easypdf-cli | `cli/main.cpp` |  |
+| `TemplateStatus` | easypdf | `core/easypdf/annotprops.h` | Stamp templates (0.6): one file per template in `dir` (the app's sett… |
 | `total` | SanitizeReport | `core/easypdf/structure.h` |  |
 | `xfaInfo` | easypdf | `core/easypdf/xfa.h` | Full report (qpdf). |
 
@@ -1386,13 +1425,14 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（176）
+### 其他（185）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
 | `aboutToModify` | PageView | `app/pageview.h` | [信号] take an undo snapshot now |
 | `activate` | ToolsPanel | `app/toolspanel.h` | what a click on the row does |
 | `addUnitActions` | ruler | `app/ruler.h` | The unit choices as radio items (the ruler's context menu, View > Rul… |
+| `appendSealLog` | easypdf | `core/easypdf/seallog.h` | Appends one line. |
 | `apply` | ruler | `app/ruler.h` |  |
 | `apply` | theme | `app/theme.h` | Apply (or re-apply at runtime) the light or dark look. |
 | `attach` | easypdf-cli | `cli/main.cpp` | embed a file |
@@ -1445,6 +1485,7 @@
 | `help` | easypdf-cli | `cli/main.cpp` |  |
 | `History` | easypdf | `core/easypdf/document.h` | Snapshot-based undo/redo history, bounded by steps and by bytes (olde… |
 | `Hooks` | PropertyPanel | `app/propertypanel.h` |  |
+| `hostName` | easypdf | `core/easypdf/seallog.h` | this computer's name ("" if unknown) |
 | `hoveredTab` | DocTabBar | `app/doctabs.h` | -1 = none |
 | `iconDarkMode` | (全局) | `app/icons.h` |  |
 | `iconNames` | (全局) | `app/icons.h` | Every icon name makeIcon() knows (handy for tests / icon sheets). |
@@ -1484,6 +1525,7 @@
 | `openFiles` | MainWindow | `app/mainwindow.h` | one tab each; waits while a dialog is open |
 | `openTool` | ToolsPanel | `app/toolspanel.h` | -1 = the list of all tools |
 | `orientation` | Ruler | `app/ruler.h` |  |
+| `osUserName` | easypdf | `core/easypdf/seallog.h` | the signed-in user's name ("" if unknown) |
 | `overParseBudget` | Document | `core/easypdf/document.h` | parsedBytes() above the budget and canReload() |
 | `parseBudget` | Document | `core/easypdf/document.h` | Process-wide budget for parsedBytes() (0 = never reload, the default;… |
 | `pluginAvailable` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
@@ -1496,6 +1538,7 @@
 | `PropertyPanel` | (全局) | `app/propertypanel.h` |  |
 | `props` | PropertyPanel | `app/propertypanel.h` | Fills the widgets; only the fields in p.fields are shown. |
 | `push` | History | `core/easypdf/document.h` | state *before* an edit |
+| `readSealLog` | easypdf | `core/easypdf/seallog.h` | Reads every line (oldest first) and checks the chain: *firstBad = ind… |
 | `RectF` | easypdf | `core/easypdf/document.h` |  |
 | `redo` | History | `core/easypdf/document.h` |  |
 | `reload` | Document | `core/easypdf/document.h` | false (nothing changed) when !canReload() |
@@ -1503,6 +1546,9 @@
 | `rowCount` | ToolsPanel | `app/toolspanel.h` | The rows shown now: the tools, or the actions of the open tool. |
 | `Ruler` | ruler | `app/ruler.h` | One strip. Paints from its view's layout (never the document), so it… |
 | `savePng` | Image | `core/easypdf/document.h` |  |
+| `seal-log` | easypdf-cli | `cli/main.cpp` | list a usage log and check its chain (exit 3: changed) |
+| `SealLogEntry` | easypdf | `core/easypdf/seallog.h` |  |
+| `sealLogPath` | (全局) | `app/signdialogs.h` | settings folder>/stamps/usage.log |
 | `setCurrentIndex` | MainWindow | `app/mainwindow.h` |  |
 | `setDocument` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
 | `setDocument` | Sidebar | `app/sidebar.h` |  |
@@ -1523,6 +1569,7 @@
 | `setTools` | ToolsPanel | `app/toolspanel.h` |  |
 | `setUnit` | ruler | `app/ruler.h` | Unit of all rulers and of the Measure readout ("rulerUnit" in the set… |
 | `showAll` | ToolsPanel | `app/toolspanel.h` | back to the list of all tools |
+| `showSealLogDialog` | (全局) | `app/signdialogs.h` | Lists the seal usage log (read only) and says whether its chain is in… |
 | `showSignaturesDialog` | (全局) | `app/signdialogs.h` | Lists the signatures of the saved file (`path`, or the bytes the docu… |
 | `shutdownLibrary` | easypdf | `core/easypdf/document.h` | Initialises PDFium once for the process. |
 | `Sidebar` | (全局) | `app/sidebar.h` | Left panel: page thumbnails (drag to reorder), bookmarks (editable),… |
@@ -1539,6 +1586,7 @@
 | `targetIndex` | PropertyPanel | `app/propertypanel.h` |  |
 | `targetTool` | PropertyPanel | `app/propertypanel.h` |  |
 | `templateDir` | PropertyPanel | `app/propertypanel.h` |  |
+| `templateProblem` | PropertyPanel | `app/propertypanel.h` | A template that did not open, in words for the user (0.6). |
 | `Tick` | ruler | `app/ruler.h` |  |
 | `toColor` | (全局) | `app/dialogs.h` |  |
 | `Tool` | PageView | `app/pageview.h` |  |

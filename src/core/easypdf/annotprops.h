@@ -51,6 +51,9 @@ struct AnnotProps {
   // Highlight/Underline/StrikeOut/Squiggly: one rect per text run (from Document::textRects).
   // Fixed once created (rect is their union and cannot move them).
   std::vector<RectF> quads;
+  // Added in 0.6: the id of the stamp template the look came from (32 hex digits, "id=" in the
+  // key=value text; empty: none). Keep new fields at the end.
+  std::string templateId;
 };
 
 // Notes on rect (page space, top > bottom):
@@ -68,16 +71,60 @@ std::string annotPropsToText(const AnnotProps& p);
 // understood (the other lines are still applied).
 bool annotPropsFromText(const std::string& text, AnnotProps* p);
 
-// Stamp templates: one file per template, plain "key=value" lines (UTF-8), so users can copy
-// them between computers. dir is chosen by the app (settings folder/stamps).
+// Stamp templates (0.6): one file per template in `dir` (the app's settings folder/stamps),
+// "<name>.stamp". The file is encrypted and bound to this computer and user account, and can
+// also need a password (see src/core/stampvault.cpp for the format). A template copied to
+// another computer cannot be opened. Plain 0.5 templates are read and re-saved encrypted.
+enum class TemplateStatus : uint8_t {
+  Ok,
+  NotFound,       // no such template (or an invalid name)
+  NeedsPassword,  // protected and not unlocked in this session: ask, then load with it
+  WrongPassword,
+  WrongMachine,   // made on another computer or by another user account
+  Damaged,        // changed or broken file (fails its integrity check)
+  Unsupported,    // made by a newer version, or this build has no encryption (no qpdf)
+  WriteFailed,
+};
+// The status as a short English message (for the CLI and logs).
+const char* templateStatusText(TemplateStatus s);
+
+// Saves (replaces) a template with a new id; `password` empty: no password. A template with a
+// password needs both this computer and the password. The password is remembered for this
+// session (see lockStampTemplates).
 bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p,
                        std::string* error = nullptr);
+bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p,
+                       const std::string& password, std::string* error = nullptr);
 std::vector<std::string> stampTemplateNames(const std::string& dir);
 // The name a template saved as `name` is listed under (characters a file name cannot hold
 // replaced); empty when `name` cannot be a template name.
 std::string stampTemplateName(const std::string& name);
+// Loads a template. `password` is needed once per session for a protected template (empty:
+// use what this session remembers); after it opens, the template stays unlocked until
+// lockStampTemplates. out->templateId is the template's id.
+TemplateStatus loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out,
+                                 const std::string& password, std::string* error = nullptr);
+// Same, true only for TemplateStatus::Ok (protected templates: only when already unlocked).
 bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out);
 bool removeStampTemplate(const std::string& dir, const std::string& name);
+
+// What a template's file says without opening it (not authenticated: for display only).
+struct StampTemplateInfo {
+  bool exists = false;
+  bool hasPassword = false;
+  bool unlocked = false;  // its password was given (or it was saved) in this session
+  bool plain = false;     // a 0.5 template, not yet encrypted
+  std::string id;         // 32 hex digits (empty for plain templates)
+};
+StampTemplateInfo stampTemplateInfo(const std::string& dir, const std::string& name);
+// Sets, changes (`oldPassword` must be right, even when unlocked) or, with `newPassword`
+// empty, removes a template's password. The template keeps its id.
+TemplateStatus changeStampTemplatePassword(const std::string& dir, const std::string& name,
+                                           const std::string& oldPassword,
+                                           const std::string& newPassword, std::string* error = nullptr);
+// Forgets every password given in this session (also done at exit).
+void lockStampTemplates();
+int unlockedStampTemplateCount();
 
 }  // namespace easypdf
 

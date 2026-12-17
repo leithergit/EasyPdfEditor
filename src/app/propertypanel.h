@@ -12,6 +12,7 @@
 #include "easypdf/annotprops.h"
 #include "pageview.h"
 
+class QAction;
 class QComboBox;
 class QDial;
 class QDoubleSpinBox;
@@ -70,6 +71,8 @@ class PropertyPanel : public QWidget {
   static QString defaultTemplateDir();  // settings folder + "/stamps"
   static bool isTrueTypeFont(const QString& path);  // a font file the core can embed
   static QString kindName(const easypdf::AnnotProps& p);
+  // A template that did not open, in words for the user (0.6).
+  static QString templateProblem(easypdf::TemplateStatus s, const QString& name);
 
  signals:
   void applied(uint32_t field);  // an edit reached the annotation (or the defaults)
@@ -83,6 +86,9 @@ class PropertyPanel : public QWidget {
   void applyTemplate(const QString& name);
   void saveTemplate();
   void deleteTemplate();
+  void changeTemplatePassword();
+  void lockTemplates();
+  void updateTemplateActions();
   void setFontCombo(const std::string& file);
 
   Hooks hooks_;
@@ -108,7 +114,8 @@ class PropertyPanel : public QWidget {
   QDial* dial_;
   QSpinBox* rotation_;
   QLineEdit *ringText_, *subText_;
-  QToolButton *saveTemplate_, *deleteTemplate_;
+  QToolButton *saveTemplate_, *deleteTemplate_, *templateMenu_;
+  QAction *lockTemplates_, *changePassword_;
   QWidget *rotationRow_, *templateRow_;
   std::vector<std::pair<uint32_t, QWidget*>> rows_;  // form rows by field
   uint32_t shown_ = 0;

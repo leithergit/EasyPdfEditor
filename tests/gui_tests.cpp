@@ -9,12 +9,19 @@
 #include <QPlainTextEdit>
 #include <QSpinBox>
 #include <QLineEdit>
+#include <QLocale>
+#include <QPainter>
+#include <QPushButton>
 #include <QMenu>
 #include <QListWidget>
 #include <QToolButton>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QPushButton>
+#include <QAbstractItemView>
+#include <QPainter>
 #include <QDir>
 #include <QFileDialog>
 #include <QFile>
@@ -55,7 +62,10 @@
 #include "../src/app/theme.h"
 #include "../src/app/propertypanel.h"
 #include "easypdf/annotprops.h"
+#include "stampvault.h"  // not fileio.h: <windows.h> defines near
 #include "../src/app/sidebar.h"
+#include "../src/app/signdialogs.h"
+#include "easypdf/seallog.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
@@ -2413,6 +2423,28 @@ W* field(PropertyPanel& p, const char* name) {
   return p.findChild<W*>(QLatin1String(name));
 }
 void clearToolDefaults() { QSettings().remove("annotDefaults"); }
+
+// Fills the next template dialog (save / change password) by field name and presses OK, or
+// Cancel when OK is disabled; *okEnabled says whether OK could be pressed.
+void answerTemplateDialog(std::map<QString, QString> values,
+                          std::shared_ptr<bool> okEnabled = std::make_shared<bool>(false)) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, values, okEnabled] {
+    QDialog* d = nullptr;
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* x = qobject_cast<QDialog*>(w); x && x->isVisible() && x->objectName() == "templateDialog") d = x;
+    if (!d) return;
+    t->stop();
+    t->deleteLater();
+    for (const auto& [name, value] : values)
+      if (auto* e = d->findChild<QLineEdit*>(name)) e->setText(value);
+    auto* box = d->findChild<QDialogButtonBox*>();
+    *okEnabled = box && box->button(QDialogButtonBox::Ok)->isEnabled();
+    if (*okEnabled) box->button(QDialogButtonBox::Ok)->click();
+    else d->reject();
+  });
+  t->start(20);
+}
 }  // namespace
 
 // The panel shows exactly the rows AnnotProps.fields asks for.
@@ -2698,7 +2730,7 @@ TEST(gui_panel_stamp_templates) {
   a.ringText = "ACCOUNTS";
   fake.props[std::make_pair(0, 0)] = a;
   panel.showAnnotation(0, 0);
-  answerDialogs({"Blue paid"});
+  answerTemplateDialog({{"templateName", "Blue paid"}});
   field<QToolButton>(panel, "saveTemplate")->click();
   auto* list = field<QComboBox>(panel, "templates");
   CHECK(list->count() == 2 && list->findData("Blue paid") == 1);
@@ -2722,6 +2754,179 @@ TEST(gui_panel_stamp_templates) {
   answerMessageBoxes(QMessageBox::Yes);
   field<QToolButton>(panel, "deleteTemplate")->click();
   CHECK(list->count() == 1 && stampTemplateNames(tmp.path().toStdString() + "/stamps").empty());
+}
+
+// Encrypted templates (0.6): a password is asked once per session; "Lock Templates" asks again.
+TEST(gui_panel_template_password_once_and_lock) {
+  QTemporaryDir tmp;
+  easypdf::vault::setTestHooks("", 2000);
+  lockStampTemplates();
+  PropertyPanel panel;
+  panel.resize(300, 700);
+  panel.show();
+  panel.setTemplateDir(tmp.path() + "/stamps");
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  a.text = "SEAL";
+  a.shape = StampShape::Circle;
+  a.ringText = "EXAMPLE OFFICE";
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  // The two passwords must match before OK can be pressed.
+  auto ok = std::make_shared<bool>(true);
+  answerTemplateDialog({{"templateName", "Office seal"}, {"templatePassword", "pw1"}, {"templatePasswordAgain", "pw2"}}, ok);
+  field<QToolButton>(panel, "saveTemplate")->click();
+  auto* list = field<QComboBox>(panel, "templates");
+  CHECK(!*ok && list->count() == 1);
+  answerTemplateDialog({{"templateName", "Office seal"}, {"templatePassword", "pw1"}, {"templatePasswordAgain", "pw1"}}, ok);
+  field<QToolButton>(panel, "saveTemplate")->click();
+  CHECK(*ok && list->count() == 2 && list->findData("Office seal") == 1);
+  const std::string dir = (tmp.path() + "/stamps").toStdString();
+  CHECK(stampTemplateInfo(dir, "Office seal").hasPassword);
+  CHECK(!list->itemIcon(1).isNull() && list->itemData(1, Qt::ToolTipRole).toString().contains("password"));
+  auto* lock = panel.findChild<QAction*>("lockTemplates");
+  CHECK(lock && lock->isEnabled());  // saving unlocks it for this session
+  lock->trigger();
+  CHECK(!lock->isEnabled() && unlockedStampTemplateCount() == 0);
+
+  // Another stamp: picking the template asks for the password (a wrong one asks again).
+  AnnotProps b = a;
+  b.text = "DRAFT";
+  b.shape = StampShape::Rect;
+  b.ringText.clear();
+  fake.props[std::make_pair(0, 1)] = b;
+  panel.showAnnotation(0, 1);
+  int prompts = 0;
+  QTimer counter;
+  QObject::connect(&counter, &QTimer::timeout, [&] {
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* d = qobject_cast<QInputDialog*>(w); d && d->isVisible() && d->textEchoMode() == QLineEdit::Password &&
+                                                    !d->property("counted").toBool())
+        ++prompts, d->setProperty("counted", true);
+  });
+  counter.start(5);
+  answerDialogs({"wrong", "pw1"});
+  list->setCurrentIndex(1);
+  CHECK(prompts == 2);
+  AnnotProps got = fake.props[std::make_pair(0, 1)];
+  CHECK(got.text == "SEAL" && got.ringText == "EXAMPLE OFFICE" && got.templateId == stampTemplateInfo(dir, "Office seal").id);
+  CHECK(stampTemplateInfo(dir, "Office seal").unlocked && lock->isEnabled());
+  // A third stamp: no prompt this session.
+  fake.props[std::make_pair(0, 2)] = b;
+  panel.showAnnotation(0, 2);
+  list->setCurrentIndex(1);
+  CHECK(prompts == 2 && fake.props[std::make_pair(0, 2)].text == "SEAL");
+  // Locked again: asked again; cancelling leaves the stamp as it was.
+  lock->trigger();
+  fake.props[std::make_pair(0, 3)] = b;
+  panel.showAnnotation(0, 3);
+  auto* cancel = new QTimer;
+  QObject::connect(cancel, &QTimer::timeout, [cancel] {
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* d = qobject_cast<QInputDialog*>(w); d && d->isVisible()) {
+        cancel->stop();
+        cancel->deleteLater();
+        d->reject();
+        return;
+      }
+  });
+  cancel->start(20);
+  list->setCurrentIndex(1);
+  CHECK(prompts == 3 && fake.props[std::make_pair(0, 3)].text == "DRAFT" && list->currentIndex() == 0);
+  CHECK(field<QLabel>(panel, "status")->text().contains("password"));
+  counter.stop();
+  // Change the password (needs the current one), then remove it. Selecting without applying:
+  // as if the list was opened and closed again on the same entry.
+  auto select = [list](int i) {
+    const bool was = list->blockSignals(true);
+    list->setCurrentIndex(i);
+    list->blockSignals(was);
+  };
+  QMenu* more = field<QToolButton>(panel, "templateMenu")->menu();
+  auto* change = panel.findChild<QAction*>("changeTemplatePassword");
+  select(1);
+  emit more->aboutToShow();  // the menu updates what it offers
+  CHECK(change->isEnabled() && !lock->isEnabled());
+  answerTemplateDialog({{"templateOldPassword", "nope"}, {"templatePassword", "pw2"}, {"templatePasswordAgain", "pw2"}});
+  change->trigger();
+  CHECK(field<QLabel>(panel, "status")->text().contains("Wrong password"));
+  select(1);
+  emit more->aboutToShow();
+  answerTemplateDialog({{"templateOldPassword", "pw1"}, {"templatePassword", ""}, {"templatePasswordAgain", ""}});
+  change->trigger();
+  CHECK(!stampTemplateInfo(dir, "Office seal").hasPassword && list->itemIcon(1).isNull());
+  AnnotProps plain;
+  CHECK(loadStampTemplate(dir, "Office seal", &plain, "") == TemplateStatus::Ok);
+  easypdf::vault::setTestHooks("", 0);
+  lockStampTemplates();
+}
+
+// A template from another computer, or a changed file, says so in words.
+TEST(gui_panel_template_wrong_machine_and_damaged) {
+  QTemporaryDir tmp;
+  easypdf::vault::setTestHooks("", 2000);
+  PropertyPanel panel;
+  panel.setTemplateDir(tmp.path());
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  a.text = "PAID";
+  const std::string dir = tmp.path().toStdString();
+  CHECK(saveStampTemplate(dir, "copied", a) && saveStampTemplate(dir, "broken", a));
+  QFile broken(tmp.path() + "/broken.stamp");
+  CHECK(broken.open(QIODevice::ReadWrite));
+  QByteArray f = broken.readAll();
+  f[f.size() - 40] = char(f[f.size() - 40] ^ 1);
+  broken.seek(0);
+  CHECK(broken.write(f) == f.size());
+  broken.close();
+  a.text = "DRAFT";
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  auto* list = field<QComboBox>(panel, "templates");
+  auto* status = field<QLabel>(panel, "status");
+  easypdf::vault::setTestHooks("another computer", 2000);
+  list->setCurrentIndex(list->findData("copied"));
+  CHECK(status->text().contains("another computer") && fake.props[std::make_pair(0, 0)].text == "DRAFT");
+  easypdf::vault::setTestHooks("", 2000);
+  list->setCurrentIndex(list->findData("broken"));
+  CHECK(status->text().contains("damaged") && fake.props[std::make_pair(0, 0)].text == "DRAFT");
+  list->setCurrentIndex(list->findData("copied"));
+  CHECK(fake.props[std::make_pair(0, 0)].text == "PAID");
+  easypdf::vault::setTestHooks("", 0);
+}
+
+// Tool defaults taken from a template are not written to the (plain text) settings file, and
+// locking the templates drops them.
+TEST(gui_panel_template_defaults_stay_in_memory) {
+  clearToolDefaults();
+  QTemporaryDir tmp;
+  easypdf::vault::setTestHooks("", 2000);
+  PropertyPanel panel;
+  panel.setTemplateDir(tmp.path());
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = PropertyPanel::toolDefaults(PageView::Tool::Stamp);
+  a.text = "CONFIDENTIAL SEAL";
+  a.ringText = "EXAMPLE RING";
+  const std::string dir = tmp.path().toStdString();
+  CHECK(saveStampTemplate(dir, "seal", a, "pw"));
+  panel.showToolDefaults(PageView::Tool::Stamp);
+  auto* list = field<QComboBox>(panel, "templates");
+  list->setCurrentIndex(list->findData("seal"));  // unlocked: just saved
+  CHECK(PropertyPanel::toolDefaults(PageView::Tool::Stamp).text == "CONFIDENTIAL SEAL");
+  QSettings().sync();
+  QFile ini(QSettings().fileName());
+  CHECK(ini.open(QIODevice::ReadOnly));
+  CHECK(!ini.readAll().contains("CONFIDENTIAL"));
+  panel.findChild<QAction*>("lockTemplates")->trigger();
+  CHECK(PropertyPanel::toolDefaults(PageView::Tool::Stamp).text != "CONFIDENTIAL SEAL");
+  CHECK(panel.props().text != "CONFIDENTIAL SEAL");
+  easypdf::vault::setTestHooks("", 0);
+  clearToolDefaults();
 }
 
 // End to end with the real core: edits reach the PDF, one undo step per burst, drag to move.
@@ -2984,13 +3189,13 @@ TEST(gui_review_template_replace_asks_by_file_name) {
     }
   });
   t->start(20);
-  answerDialogs({"a/b"});
+  answerTemplateDialog({{"templateName", "a/b"}});
   field<QToolButton>(panel, "saveTemplate")->click();
   CHECK(asked == 1);
-  answerDialogs({" .. "});
+  answerTemplateDialog({{"templateName", " .. "}});
   field<QToolButton>(panel, "saveTemplate")->click();
   CHECK(asked == 1 && !field<QLabel>(panel, "status")->text().isEmpty());
-  answerDialogs({"c/d"});
+  answerTemplateDialog({{"templateName", "c/d"}});
   field<QToolButton>(panel, "saveTemplate")->click();
   auto* list = field<QComboBox>(panel, "templates");
   CHECK(asked == 1 && list->currentText() == "c_d");
@@ -3080,6 +3285,151 @@ TEST(gui_review_panel_burst_per_tab) {
   rotation->setValue(20);
   CHECK(tb->history.undoSteps() == steps + 1);
   ta->dirty = tb->dirty = false;
+}
+
+// The Properties panel keeps a stamp's template id through tilt and colour edits and drops it
+// once the stamp's wording changes, so a changed seal is not recorded as the template.
+TEST(gui_panel_template_id_follows_wording) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("tplid.pdf");
+  {
+    auto d = makeTextDoc(1);
+    AnnotProps p;
+    p.type = AnnotType::Stamp;
+    p.shape = StampShape::Circle;
+    p.ringText = "EXAMPLE TRADING CO LTD";
+    p.text = "APPROVED";
+    p.templateId = "0123456789abcdef0123456789abcdef";
+    p.rect = RectF{300, 400, 300, 400};
+    CHECK(d->addAnnot(0, p) == 0);
+    CHECK(d->save(path.toStdString(), false));
+  }
+  MainWindow w;
+  PageView* v = showDoc(w, path);
+  if (!v) return;
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel);
+  if (!panel) return;
+  auto id = [&] {
+    AnnotProps q;
+    return w.currentTab()->doc->annotProps(0, 0, &q) ? q.templateId : std::string("?");
+  };
+  field<QSpinBox>(*panel, "rotation")->setValue(15);
+  CHECK(id() == "0123456789abcdef0123456789abcdef");
+  auto* ring = field<QLineEdit>(*panel, "ringText");
+  CHECK(ring);
+  if (!ring) return;
+  ring->setText("OTHER CO");
+  emit ring->textEdited(ring->text());
+  CHECK(id().empty());
+  w.currentTab()->dirty = false;
+}
+
+// EASYPDF_TEMPLATE_SHOT=<png> (EASYPDF_SHOT_QM=<easypdf_zh_CN.qm> for the Chinese UI): the
+// template list with protected templates and the password prompt, for the docs (0.6). Does
+// nothing without the variable.
+TEST(gui_template_lock_screenshot) {
+  const QString out = qEnvironmentVariable("EASYPDF_TEMPLATE_SHOT");
+  if (out.isEmpty()) return;
+  QTranslator tr;
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  theme::apply(*g_app, false);
+  clearToolDefaults();
+  QSettings().setValue("toolsPanel", false);
+  easypdf::vault::setTestHooks("", 2000);
+  lockStampTemplates();
+  QTemporaryDir tmp;
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  d->addText(0, {72, 712}, "\xE7\x94\xA8\xE5\x8D\xB0\xE7\x94\xB3\xE8\xAF\xB7\xE5\x8D\x95", 24, {0, 0, 0, 255}, cjk);  // 用印申请单
+  for (int l = 0; l < 14; ++l)
+    d->addText(0, {72, float(660 - l * 20)}, l % 2 ? "Templates open only on the computer that saved them."
+                                                   : "A protected template asks for its password once per session.",
+               12, {60, 60, 66, 255});
+  AnnotProps st = PropertyPanel::toolDefaults(PageView::Tool::Stamp);
+  st.shape = StampShape::Circle;
+  st.text = "\xE5\xBE\x85\xE7\x9B\x96\xE7\xAB\xA0";  // 待盖章
+  st.fontFile = cjk;
+  st.color = {120, 120, 128, 255};
+  st.rect = {420, 300, 420, 300};
+  CHECK(d->addAnnot(0, st) == 0);
+  const QString pdf = tmp.filePath("seal.pdf");
+  CHECK(d->save(pdf.toUtf8().toStdString(), false));
+  const std::string dir = tmp.filePath("stamps").toStdString();
+  QDir().mkpath(tmp.filePath("stamps"));
+  AnnotProps t = st;
+  t.color = {220, 38, 38, 255};
+  t.ringText = "EXAMPLE CO. LTD";
+  const char* contract = "\xE5\x90\x88\xE5\x90\x8C\xE4\xB8\x93\xE7\x94\xA8\xE7\xAB\xA0";  // 合同专用章
+  const char* finance = "\xE8\xB4\xA2\xE5\x8A\xA1\xE4\xB8\x93\xE7\x94\xA8\xE7\xAB\xA0";   // 财务专用章
+  const char* paid = "\xE5\xB7\xB2\xE4\xBB\x98\xE6\xAC\xBE";                                // 已付款
+  t.text = contract;
+  CHECK(saveStampTemplate(dir, contract, t, "example"));
+  t.text = finance;
+  CHECK(saveStampTemplate(dir, finance, t, "example"));
+  t.text = paid, t.shape = StampShape::RoundRect, t.ringText.clear();
+  CHECK(saveStampTemplate(dir, paid, t));
+  lockStampTemplates();
+  AnnotProps probe;
+  CHECK(loadStampTemplate(dir, finance, &probe, "example") == TemplateStatus::Ok);  // one unlocked
+  MainWindow w;
+  w.resize(1080, 700);
+  w.show();
+  w.openFile(pdf);
+  PageView* v = w.currentTab()->view;
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel);
+  if (!panel) return;
+  panel->setTemplateDir(tmp.filePath("stamps"));
+  v->selectAnnotation(0, -1);
+  v->selectAnnotation(0, 0);
+  QTest::qWait(150);
+  auto* list = panel->findChild<QComboBox*>("templates");
+  CHECK(list && list->count() == 4);
+  QImage img = w.grab().toImage();
+  list->showPopup();
+  QTest::qWait(200);
+  QWidget* popup = list->view()->window();
+  const QImage pop = popup->grab().toImage();
+  // Under the box, as the desktop shows it (the offscreen platform places popups anywhere).
+  const QPoint below = list->mapTo(&w, QPoint(0, list->height() + 2));
+  const QPoint popAt(std::min(below.x(), img.width() - pop.width() - 6), below.y());
+  list->hidePopup();
+  QImage prompt;
+  auto* grab = new QTimer;
+  QObject::connect(grab, &QTimer::timeout, [&prompt, grab] {
+    for (QWidget* x : QApplication::topLevelWidgets())
+      if (auto* dlg = qobject_cast<QInputDialog*>(x); dlg && dlg->isVisible()) {
+        grab->stop();
+        grab->deleteLater();
+        dlg->setTextValue("example");
+        QTest::qWait(50);
+        prompt = dlg->grab().toImage();
+        dlg->reject();
+        return;
+      }
+  });
+  grab->start(20);
+  list->setCurrentIndex(list->findData(QString::fromUtf8(contract)));
+  CHECK(!prompt.isNull());
+  {
+    QPainter p(&img);
+    p.drawImage(popAt, pop);
+    const QPoint at(int(img.width() * 0.16), int(img.height() * 0.36));
+    p.setPen(QColor(0, 0, 0, 40));
+    p.drawRect(QRect(at, prompt.size()).adjusted(-1, -1, 0, 0));
+    p.drawImage(at, prompt);
+  }
+  CHECK(img.save(out));
+  w.currentTab()->dirty = false;
+  QSettings().setValue("toolsPanel", true);
+  easypdf::vault::setTestHooks("", 0);
+  lockStampTemplates();
 }
 
 // Screenshots of the merged 0.5 window for the docs: EASYPDF_REVIEW_SHOTS=<folder>, and
@@ -3275,6 +3625,272 @@ TEST(gui_review_font_list_truetype_only) {
   }
   const QString noto = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
   if (QFileInfo::exists(noto)) CHECK(fonts && fonts->findData(noto) < 0 && !PropertyPanel::isTrueTypeFont(noto));
+}
+
+
+// ---------------------------------------------------------------- seals (stamp and sign, 0.6)
+namespace {
+// A one-page file with a round seal (index 0 on page 1).
+QString sealSource(const QString& path, const std::string& ring, const std::string& text, const std::string& font = {}) {
+  auto d = makeTextDoc(1);
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = ring;
+  p.text = text;
+  p.fontFile = font;
+  p.color = Color{208, 0, 0, 255};
+  p.width = 2.5f;
+  p.fontSize = 18;
+  p.rotation = 8;
+  p.rect = RectF{420, 300, 420, 300};
+  CHECK(d->addAnnot(0, p) == 0);
+  d->renderPage(0, 0.25f);  // as shown in the app (annotations as indirect objects)
+  CHECK(d->save(path.toStdString(), false));
+  return path;
+}
+
+// Answers the Stamp and Sign dialog with the test certificate file, then the save dialog.
+void answerSealDialog(const QString& out) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, out] {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      auto* d = qobject_cast<QDialog*>(w);
+      if (!d || !d->isVisible() || d->windowTitle() != QCoreApplication::translate("SignDialogs", "Stamp and Sign")) continue;
+      t->stop();
+      t->deleteLater();
+      for (QComboBox* c : d->findChildren<QComboBox*>())
+        if (c->count() > 0 && c->itemData(c->count() - 1).toString().isEmpty() && c->itemText(0) != "Bottom right")
+          c->setCurrentIndex(c->count() - 1);
+      bool pfxSet = false;
+      for (QLineEdit* e : d->findChildren<QLineEdit*>()) {
+        if (e->echoMode() == QLineEdit::Password) e->setText("test123");
+        else if (!pfxSet && e->parentWidget() != d && e->parentWidget()->findChild<QPushButton*>())
+          e->setText(QString(EASYPDF_SIGN_TEST_DATA) + "/alice.p12"), pfxSet = true;
+      }
+      answerFileDialog(out);
+      d->accept();
+      return;
+    }
+  });
+  t->start(20);
+}
+}  // namespace
+
+// Stamp and Sign from the Document menu: the stamp becomes a signature with the same look,
+// /EasyPdfSeal records the use, the usage log gets a line, the sealed copy opens.
+TEST(gui_stamp_and_sign) {
+  if (!signPluginAvailable()) return;
+  QDir dir(tabsDir());
+  const QString src = sealSource(dir.filePath("seal_src.pdf"), "EXAMPLE TRADING CO LTD", "CONTRACT");
+  const QString out = dir.filePath("seal_src-sealed.pdf");
+  QFile::remove(out);
+  QFile::remove(sealLogPath());
+  MainWindow w;
+  w.openFiles({src});
+  CHECK(w.tabCount() == 1);
+  if (w.tabCount() != 1) return;
+  PageView* v = w.tabAt(0)->view;
+  // nothing selected: a note, no dialog
+  answerMessageBoxes(QMessageBox::Ok);
+  QAction* a = findAction(w, "Stamp and Sig&n...");
+  CHECK(a && a->isEnabled());
+  if (!a) return;
+  a->trigger();
+  CHECK(!QFileInfo::exists(out));
+  v->selectAnnotation(0, 0);
+  answerSealDialog(out);
+  a->trigger();
+  CHECK(QFileInfo::exists(out));
+  CHECK(w.tabCount() == 2);  // the sealed copy, in a tab of its own
+  QFile f(out);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray b = f.readAll();
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(b.begin(), b.end()), &sigs));
+  CHECK(sigs.size() == 1);
+  if (sigs.size() != 1) return;
+  CHECK(sigs[0].signatureValid && sigs[0].visible && sigs[0].seal);
+  CHECK(sigs[0].sealText == "EXAMPLE TRADING CO LTD CONTRACT" && sigs[0].sealUser == osUserName());
+  CHECK(sigs[0].reason == "Seal: EXAMPLE TRADING CO LTD CONTRACT");
+  CHECK(sigs[0].sealHost.empty());  // only when chosen
+  std::vector<SealLogEntry> log;
+  int bad = 0;
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad));
+  CHECK(log.size() == 1 && bad == -1);
+  if (log.size() == 1) {
+    CHECK(log[0].result == "signed" && log[0].page == 1 && log[0].file == "seal_src-sealed.pdf");
+    CHECK(log[0].cert.find("CN=Alice 123") == 0 && log[0].text == sigs[0].sealText);
+  }
+  // the right-click menu offers it on a stamp, not on the seal it became
+  const QPoint at = w.tabAt(1)->view->toViewport(0, PointF{420, 300}).toPoint();
+  std::unique_ptr<QMenu> m(w.contextMenu(at));
+  CHECK(!menuAction(m.get(), "Stamp and Sign..."));
+  w.setCurrentIndex(0);
+  m.reset(w.contextMenu(v->toViewport(0, PointF{420, 300}).toPoint()));
+  CHECK(menuAction(m.get(), "Stamp and Sign..."));
+  m.reset();
+  w.tabAt(0)->dirty = w.tabAt(1)->dirty = false;
+  QFile::remove(sealLogPath());
+}
+
+// A stamp placed from a saved (encrypted, password-protected) template keeps the template's
+// id, and Stamp and Sign records that id in the signature and in the usage log.
+TEST(gui_stamp_and_sign_records_template) {
+  if (!signPluginAvailable()) return;
+  QDir dir(tabsDir());
+  const QString tdir = dir.filePath("seal_tpl");
+  QDir(tdir).removeRecursively();
+  QDir().mkpath(tdir);
+  AnnotProps t;
+  t.type = AnnotType::Stamp;
+  t.shape = StampShape::Circle;
+  t.ringText = "EXAMPLE TRADING CO LTD";
+  t.text = "APPROVED";
+  t.color = Color{208, 0, 0, 255};
+  t.width = 2.5f;
+  t.fontSize = 18;
+  CHECK(saveStampTemplate(tdir.toStdString(), "Contract seal", t, "pw-123"));
+  lockStampTemplates();
+  AnnotProps p;
+  CHECK(loadStampTemplate(tdir.toStdString(), "Contract seal", &p, "pw-123") == TemplateStatus::Ok);
+  const std::string id = p.templateId;
+  CHECK(id.size() == 32);
+  p.rect = RectF{420, 300, 420, 300};
+  const QString src = dir.filePath("seal_tpl_src.pdf"), out = dir.filePath("seal_tpl_src-sealed.pdf");
+  {
+    auto d = makeTextDoc(1);
+    CHECK(d->addAnnot(0, p) == 0);
+    AnnotProps back;
+    CHECK(d->annotProps(0, 0, &back) && back.templateId == id);
+    d->renderPage(0, 0.25f);
+    CHECK(d->save(src.toStdString(), false));
+  }
+  QFile::remove(out);
+  QFile::remove(sealLogPath());
+  MainWindow w;
+  w.openFiles({src});
+  CHECK(w.tabCount() == 1);
+  if (w.tabCount() != 1) return;
+  w.tabAt(0)->view->selectAnnotation(0, 0);
+  answerSealDialog(out);
+  QAction* a = findAction(w, "Stamp and Sig&n...");
+  CHECK(a);
+  if (!a) return;
+  a->trigger();
+  QFile f(out);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray b = f.readAll();
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(b.begin(), b.end()), &sigs));
+  CHECK(sigs.size() == 1 && sigs[0].seal && sigs[0].signatureValid);
+  if (sigs.size() == 1) CHECK(sigs[0].sealTemplate == id);
+  std::vector<SealLogEntry> log;
+  int bad = 0;
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad));
+  CHECK(log.size() == 1 && bad == -1);
+  if (log.size() == 1) CHECK(log[0].templateId == id);
+  for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+  QFile::remove(sealLogPath());
+  lockStampTemplates();
+  QDir(tdir).removeRecursively();
+}
+
+// EASYPDF_SEAL_SHOT=<png> (and EASYPDF_SHOT_QM=<easypdf_zh_CN.qm>): a sealed contract with
+// the Signatures dialog showing the seal as valid, for the docs.
+TEST(gui_seal_screenshot) {
+  const QString shotPath = qEnvironmentVariable("EASYPDF_SEAL_SHOT");
+  if (shotPath.isEmpty() || !signPluginAvailable()) return;
+  QTranslator tr;
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  theme::apply(*g_app, false);
+  QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+  // run with EASYPDF_SIGN_TRUST=tests/data/sign/ca.pem so the test certificate counts as trusted
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  QDir dir(QDir::temp().filePath("easypdf_seal_shot"));
+  dir.mkpath(".");
+  // a short contract page
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  const Color ink{30, 30, 34, 255};
+  d->addText(0, {72, 712}, "\xE6\x9C\x8D\xE5\x8A\xA1\xE5\x90\x88\xE5\x90\x8C", 26, {0, 0, 0, 255}, cjk);  // 服务合同
+  d->addText(0, {72, 684}, "Service Agreement No. 2026-0042", 12, {110, 110, 115, 255});
+  const char* lines[] = {
+      "\xE7\x94\xB2\xE6\x96\xB9\xE5\x92\x8C\xE4\xB9\x99\xE6\x96\xB9\xE5\xB0\xB1\xE8\xBD\xAF\xE4\xBB\xB6\xE7\xBB\xB4\xE6\x8A\xA4\xE6\x9C\x8D\xE5\x8A\xA1\xE8\xBE\xBE\xE6\x88\x90\xE5\xA6\x82\xE4\xB8\x8B\xE5\x8D\x8F\xE8\xAE\xAE\xE3\x80\x82",
+      "The parties agree on the software maintenance service described below.",
+      "\xE6\x9C\x8D\xE5\x8A\xA1\xE6\x9C\x9F\xE9\x99\x90\xE4\xB8\xBA\xE4\xB8\x80\xE5\xB9\xB4\xEF\xBC\x8C\xE8\x87\xAA\xE5\x8F\x8C\xE6\x96\xB9\xE7\x9B\x96\xE7\xAB\xA0\xE4\xB9\x8B\xE6\x97\xA5\xE8\xB5\xB7\xE7\x94\x9F\xE6\x95\x88\xE3\x80\x82",
+      "The term is one year from the date both parties seal this agreement."};
+  for (int l = 0; l < 16; ++l)
+    d->addText(0, {72, float(640 - l * 22)}, lines[l % 4], 12, ink, l % 2 == 0 ? cjk : std::string());
+  d->addText(0, {330, 250}, "\xE7\x94\xB2\xE6\x96\xB9\xEF\xBC\x88\xE7\x9B\x96\xE7\xAB\xA0\xEF\xBC\x89", 14, ink, cjk);  // 甲方（盖章）
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = "\xE7\xA4\xBA\xE4\xBE\x8B\xE7\xA7\x91\xE6\x8A\x80\xE6\x9C\x89\xE9\x99\x90\xE5\x85\xAC\xE5\x8F\xB8";  // 示例科技有限公司
+  p.text = "\xE5\x90\x88\xE5\x90\x8C\xE4\xB8\x93\xE7\x94\xA8\xE7\xAB\xA0";  // 合同专用章
+  p.fontFile = cjk;
+  p.color = Color{208, 0, 0, 255};
+  p.width = 3;
+  p.fontSize = 16;
+  p.rotation = 6;
+  p.rect = RectF{420, 200, 420, 200};
+  const int idx = d->addAnnot(0, p);
+  CHECK(idx == 0);
+  d->renderPage(0, 0.25f);
+  std::vector<uint8_t> in = d->saveToMemory(false), out;
+  SignOptions o;
+  o.pfxPath = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12";
+  o.password = "test123";
+  o.page = 0;
+  o.sealAnnot = idx;
+  o.sealText = p.ringText + " " + p.text;
+  o.reason = QCoreApplication::translate("SignDialogs", "Seal: %1").arg(QString::fromStdString(o.sealText)).toStdString();
+  o.sealTemplate = "contract-seal";
+  o.sealUser = "operator";
+  std::string err;
+  CHECK(signPdf(in, o, &out, &err));
+  const QString path = dir.filePath("contract-sealed.pdf");
+  QFile f(path);
+  CHECK(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) > 0);
+  f.close();
+  MainWindow w;
+  w.resize(1180, 800);
+  w.show();
+  w.openFile(path);
+  QTest::qWait(150);
+  w.tabAt(0)->view->setZoom(0.9f);
+  w.tabAt(0)->view->goToPage(0, 300);
+  QTest::qWait(150);
+  QPixmap win = w.grab();
+  bool done = false;
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [&, t] {
+    for (QWidget* x : QApplication::topLevelWidgets()) {
+      auto* dl = qobject_cast<QDialog*>(x);
+      if (!dl || !dl->isVisible() || dl->windowTitle() != QCoreApplication::translate("SignDialogs", "Signatures")) continue;
+      t->stop();
+      t->deleteLater();
+      QTest::qWait(100);
+      QPixmap dp = dl->grab();
+      QPainter pt(&win);
+      const QRect at(24, win.height() - dp.height() - 40, dp.width(), dp.height());
+      pt.fillRect(at.adjusted(-1, -1, 1, 1), QColor(0, 0, 0, 60));
+      pt.drawPixmap(at.topLeft(), dp);
+      pt.end();
+      done = true;
+      dl->reject();
+      return;
+    }
+  });
+  t->start(20);
+  QAction* show = findAction(w, QCoreApplication::translate("MainWindow", "Show Si&gnatures..."));
+  CHECK(show);
+  if (show) show->trigger();
+  CHECK(done);
+  CHECK(win.toImage().convertToFormat(QImage::Format_Indexed8, Qt::ThresholdDither).save(shotPath));
+  QCoreApplication::removeTranslator(&tr);
+  QLocale::setDefault(QLocale::c());
 }
 
 int main(int argc, char** argv) {
