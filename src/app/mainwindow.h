@@ -29,7 +29,12 @@ struct DocumentTab {
   PageView* view = nullptr;   // owned by the window's page stack; keeps position, zoom, marks
   TextSearch search;          // the last find in this document
   QString findText;           // what the find field showed for it
-  ~DocumentTab() { delete view; }  // the view holds a raw pointer to doc: it goes first
+  // The view holds a raw pointer to doc: it goes first. Closing the document's pages can still
+  // report form repaints (a focused field), which must not reach the deleted view.
+  ~DocumentTab() {
+    if (doc) doc->onFormInvalidate = nullptr;
+    delete view;
+  }
   QString name() const;       // file name, or "Untitled"
 };
 
