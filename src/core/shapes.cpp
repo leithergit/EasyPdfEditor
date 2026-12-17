@@ -1400,7 +1400,8 @@ void applyFields(uint32_t mask, const AnnotProps& in, AnnotProps* p) {
   if (mask & kFieldText) p->text = in.text;
   if (mask & kFieldFont) p->fontFile = in.fontFile, p->fontSize = in.fontSize > 0 ? in.fontSize : p->fontSize;
   if (mask & kFieldRotation) p->rotation = std::isfinite(in.rotation) ? std::fmod(in.rotation, 360.f) : 0;
-  if (mask & kFieldStamp) p->shape = in.shape, p->ringText = in.ringText, p->subText = in.subText;
+  if (mask & kFieldStamp)
+    p->shape = in.shape, p->ringText = in.ringText, p->subText = in.subText, p->templateId = in.templateId;
   if (p->type == AnnotType::Line) p->isArrow = in.isArrow;
 }
 
@@ -1546,6 +1547,12 @@ bool Document::setAnnotProps(int index, int annotIndex, const AnnotProps& in, st
   } else {
     AnnotProps p = cur;
     applyFields(sh->fields(), in, &p);
+    // The template a stamp came from: an empty id leaves it as it is; it is dropped once the
+    // stamp's wording or shape no longer is the template's (colour, size, place, tilt keep it).
+    if (p.templateId.empty()) p.templateId = cur.templateId;
+    if (p.templateId == cur.templateId &&
+        (p.text != cur.text || p.ringText != cur.ringText || p.subText != cur.subText || p.shape != cur.shape))
+      p.templateId.clear();
     sh->place(&cur, in, &p);
     ShapeCtx x{doc_, pg, a};
     ok = sh->build(x, p, &cur, error);

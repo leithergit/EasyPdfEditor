@@ -3287,6 +3287,46 @@ TEST(gui_review_panel_burst_per_tab) {
   ta->dirty = tb->dirty = false;
 }
 
+// The Properties panel keeps a stamp's template id through tilt and colour edits and drops it
+// once the stamp's wording changes, so a changed seal is not recorded as the template.
+TEST(gui_panel_template_id_follows_wording) {
+  clearToolDefaults();
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("tplid.pdf");
+  {
+    auto d = makeTextDoc(1);
+    AnnotProps p;
+    p.type = AnnotType::Stamp;
+    p.shape = StampShape::Circle;
+    p.ringText = "EXAMPLE TRADING CO LTD";
+    p.text = "APPROVED";
+    p.templateId = "0123456789abcdef0123456789abcdef";
+    p.rect = RectF{300, 400, 300, 400};
+    CHECK(d->addAnnot(0, p) == 0);
+    CHECK(d->save(path.toStdString(), false));
+  }
+  MainWindow w;
+  PageView* v = showDoc(w, path);
+  if (!v) return;
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel);
+  if (!panel) return;
+  auto id = [&] {
+    AnnotProps q;
+    return w.currentTab()->doc->annotProps(0, 0, &q) ? q.templateId : std::string("?");
+  };
+  field<QSpinBox>(*panel, "rotation")->setValue(15);
+  CHECK(id() == "0123456789abcdef0123456789abcdef");
+  auto* ring = field<QLineEdit>(*panel, "ringText");
+  CHECK(ring);
+  if (!ring) return;
+  ring->setText("OTHER CO");
+  emit ring->textEdited(ring->text());
+  CHECK(id().empty());
+  w.currentTab()->dirty = false;
+}
+
 // EASYPDF_TEMPLATE_SHOT=<png> (EASYPDF_SHOT_QM=<easypdf_zh_CN.qm> for the Chinese UI): the
 // template list with protected templates and the password prompt, for the docs (0.6). Does
 // nothing without the variable.
@@ -3692,6 +3732,68 @@ TEST(gui_stamp_and_sign) {
   m.reset();
   w.tabAt(0)->dirty = w.tabAt(1)->dirty = false;
   QFile::remove(sealLogPath());
+}
+
+// A stamp placed from a saved (encrypted, password-protected) template keeps the template's
+// id, and Stamp and Sign records that id in the signature and in the usage log.
+TEST(gui_stamp_and_sign_records_template) {
+  if (!signPluginAvailable()) return;
+  QDir dir(tabsDir());
+  const QString tdir = dir.filePath("seal_tpl");
+  QDir(tdir).removeRecursively();
+  QDir().mkpath(tdir);
+  AnnotProps t;
+  t.type = AnnotType::Stamp;
+  t.shape = StampShape::Circle;
+  t.ringText = "EXAMPLE TRADING CO LTD";
+  t.text = "APPROVED";
+  t.color = Color{208, 0, 0, 255};
+  t.width = 2.5f;
+  t.fontSize = 18;
+  CHECK(saveStampTemplate(tdir.toStdString(), "Contract seal", t, "pw-123"));
+  lockStampTemplates();
+  AnnotProps p;
+  CHECK(loadStampTemplate(tdir.toStdString(), "Contract seal", &p, "pw-123") == TemplateStatus::Ok);
+  const std::string id = p.templateId;
+  CHECK(id.size() == 32);
+  p.rect = RectF{420, 300, 420, 300};
+  const QString src = dir.filePath("seal_tpl_src.pdf"), out = dir.filePath("seal_tpl_src-sealed.pdf");
+  {
+    auto d = makeTextDoc(1);
+    CHECK(d->addAnnot(0, p) == 0);
+    AnnotProps back;
+    CHECK(d->annotProps(0, 0, &back) && back.templateId == id);
+    d->renderPage(0, 0.25f);
+    CHECK(d->save(src.toStdString(), false));
+  }
+  QFile::remove(out);
+  QFile::remove(sealLogPath());
+  MainWindow w;
+  w.openFiles({src});
+  CHECK(w.tabCount() == 1);
+  if (w.tabCount() != 1) return;
+  w.tabAt(0)->view->selectAnnotation(0, 0);
+  answerSealDialog(out);
+  QAction* a = findAction(w, "Stamp and Sig&n...");
+  CHECK(a);
+  if (!a) return;
+  a->trigger();
+  QFile f(out);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray b = f.readAll();
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(b.begin(), b.end()), &sigs));
+  CHECK(sigs.size() == 1 && sigs[0].seal && sigs[0].signatureValid);
+  if (sigs.size() == 1) CHECK(sigs[0].sealTemplate == id);
+  std::vector<SealLogEntry> log;
+  int bad = 0;
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad));
+  CHECK(log.size() == 1 && bad == -1);
+  if (log.size() == 1) CHECK(log[0].templateId == id);
+  for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+  QFile::remove(sealLogPath());
+  lockStampTemplates();
+  QDir(tdir).removeRecursively();
 }
 
 // EASYPDF_SEAL_SHOT=<png> (and EASYPDF_SHOT_QM=<easypdf_zh_CN.qm>): a sealed contract with

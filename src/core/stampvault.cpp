@@ -920,4 +920,30 @@ TemplateStatus changeStampTemplatePassword(const std::string& dir, const std::st
 void lockStampTemplates() { unlocked().clear(); }
 int unlockedStampTemplateCount() { return unlocked().size(); }
 
+bool vault::sealLogKey(const std::string& dir, uint8_t key[32]) {
+  if (!available()) return false;
+#ifdef _WIN32
+  // A random key kept in <dir>/.logkey, protected by DPAPI for this user.
+  static const uint8_t kId[16] = {'s', 'e', 'a', 'l', '-', 'l', 'o', 'g', 0, 0, 0, 0, 0, 0, 0, 1};
+  const std::string path = dir + "/.logkey";
+  std::vector<uint8_t> w, k;
+  if (fileio::readAll(path, &w)) {
+    if (!dpapi(false, kId, w, &k) || k.size() != 32) return wipe(k.data(), k.size()), false;
+  } else {
+    k.resize(32);
+    if (!randomBytes(k.data(), 32) || !dpapi(true, kId, k, &w) || !fileio::writeReplacing(path, w))
+      return wipe(k.data(), k.size()), false;
+  }
+  std::memcpy(key, k.data(), 32);
+  wipe(k.data(), k.size());
+  return true;
+#else
+  uint8_t secret[32], kid[8];
+  if (!machineSecret(dir, true, secret, kid, nullptr)) return false;
+  hmacSha256(secret, 32, "seal-log", 8, key);
+  wipe(secret, sizeof secret);
+  return true;
+#endif
+}
+
 }  // namespace easypdf

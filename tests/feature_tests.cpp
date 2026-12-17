@@ -2082,6 +2082,49 @@ TEST(markup_geometry_latin_cjk) {
 }
 
 // Templates: save / list / load / remove; names cannot leave the folder.
+// A stamp keeps the id of the template it was placed from through colour, tilt, size and
+// place changes, and drops it once its wording or shape changes.
+TEST(stamp_keeps_template_id) {
+  auto d = makeTextDoc(1);
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = "EXAMPLE TRADING CO LTD";
+  p.text = "APPROVED";
+  p.templateId = "0123456789abcdef0123456789abcdef";
+  p.rect = RectF{300, 400, 300, 400};
+  CHECK(d->addAnnot(0, p) == 0);
+  AnnotProps q;
+  CHECK(d->annotProps(0, 0, &q) && q.templateId == p.templateId);
+  q.color = Color{0, 0, 200, 255};
+  q.rotation = 12;
+  q.rect = RectF{q.rect.left + 20, q.rect.top + 20, q.rect.right + 40, q.rect.bottom};
+  CHECK(d->setAnnotProps(0, 0, q));
+  AnnotProps r;
+  CHECK(d->annotProps(0, 0, &r) && r.templateId == p.templateId);
+  AnnotProps noId = r;
+  noId.templateId.clear();  // a caller that does not know about ids leaves it alone
+  noId.opacity = 0.8f;
+  CHECK(d->setAnnotProps(0, 0, noId));
+  CHECK(d->annotProps(0, 0, &r) && r.templateId == p.templateId);
+  for (int what = 0; what < 4; ++what) {
+    AnnotProps e = r;
+    if (what == 0) e.text = "CHANGED";
+    if (what == 1) e.ringText = "OTHER CO";
+    if (what == 2) e.subText = "2026";
+    if (what == 3) e.shape = StampShape::Ellipse;
+    CHECK(d->setAnnotProps(0, 0, e));
+    AnnotProps after;
+    CHECK(d->annotProps(0, 0, &after) && after.templateId.empty());
+    // applying a template again (new wording with its id) records that template
+    AnnotProps again = r;
+    again.templateId = "fedcba9876543210fedcba9876543210";
+    CHECK(d->setAnnotProps(0, 0, again));
+    CHECK(d->annotProps(0, 0, &after) && after.templateId == again.templateId);
+    r = after;
+  }
+}
+
 TEST(stamp_templates) {
   namespace fs = std::filesystem;
   const fs::path dir = fs::temp_directory_path() / ("easypdf-stamps-" + std::to_string(std::rand()));

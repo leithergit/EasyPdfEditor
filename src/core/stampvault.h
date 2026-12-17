@@ -27,6 +27,10 @@ void wipe(void* p, size_t n);  // not optimised away
 // costs about 200 ms here (at least 100 000).
 uint32_t calibratedIterations();
 
+// The key that signs the seal usage log kept in `dir` (this computer and account only; made on
+// first use). False when there is none (no qpdf, no key file can be made).
+bool sealLogKey(const std::string& dir, uint8_t key[32]);
+
 // Tests only. `machineSalt` is mixed into the machine binding (another value acts like another
 // computer or account); `iterations` (0: calibrated) fixes the cost of new passwords.
 void setTestHooks(const std::string& machineSalt, uint32_t iterations);

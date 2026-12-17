@@ -1,10 +1,13 @@
 // EasyPdf Editor - local seal usage log (who used which stamp, when, on which file).
 //
 // One UTF-8 line per use, appended to <settings folder>/stamps/usage.log by the app (the CLI
-// only with --log). Lines are never changed or removed by the program. Each line ends with a
-// SHA-256 hash chained over the previous line ("h1:"), so an edited, removed or reordered line
-// is found when the log is checked. Without a key a person who rewrites the whole chain can
-// still forge it; the signed /EasyPdfSeal record in the PDF itself is the proof that counts.
+// only with --log). Lines are never changed or removed by the program. Each line ends with an
+// HMAC-SHA256 chained over the previous line ("m1:"), keyed by this computer and account (the
+// key sits beside the log: <folder>/.key on Linux/macOS, DPAPI-protected <folder>/.logkey on
+// Windows), so an edited, removed or reordered line is found, and the chain cannot be rebuilt
+// on another computer or account. Older "h1:" lines (plain SHA-256) are still read before the
+// first keyed line. Cutting lines off the end is not detected; the signed /EasyPdfSeal record
+// in the PDF itself is the proof that counts.
 #pragma once
 
 #include <string>

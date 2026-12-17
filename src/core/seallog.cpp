@@ -9,10 +9,8 @@
 #include <ctime>
 
 #include "fileio.h"
+#include "stampvault.h"
 
-#ifdef EASYPDF_WITH_QPDF
-#include <qpdf/QPDFCryptoProvider.hh>
-#endif
 #ifdef _WIN32
 #include <lmcons.h>
 #else
@@ -49,25 +47,27 @@ std::string unescape(const std::string& s) {
   return o;
 }
 
-// The chain tag of a line. TODO(seal key): once a machine key exists (the stamp vault's
-// machine wrap), write "m1:" + HMAC-SHA256(key, prev + "\n" + body) here and accept both kinds
-// in readSealLog, so the chain cannot be rebuilt without the key.
-std::string chainTag(const std::string& prev, const std::string& body) {
-#ifdef EASYPDF_WITH_QPDF
-  auto h = QPDFCryptoProvider::getImpl();
-  h->SHA2_init(256);
-  std::string data = prev + "\n" + body;
-  h->SHA2_update(reinterpret_cast<const unsigned char*>(data.data()), data.size());
-  h->SHA2_finalize();
-  std::string d = h->SHA2_digest();
+// The chain tag of a line: "m1:" + HMAC-SHA256(key, prev + "\n" + body) with this computer's
+// log key, so the chain cannot be rebuilt elsewhere or by another account; "h1:" (plain
+// SHA-256, 0.6 test builds and computers without a key) when `key` is null.
+std::string chainTag(const std::string& prev, const std::string& body, const uint8_t* key) {
+  if (!vault::available()) return std::string();
+  const std::string data = prev + "\n" + body;
+  uint8_t d[32];
+  if (key)
+    vault::hmacSha256(key, 32, data.data(), data.size(), d);
+  else
+    vault::sha256(data.data(), data.size(), d);
   static const char hex[] = "0123456789abcdef";
-  std::string out = "h1:";
+  std::string out = key ? "m1:" : "h1:";
   for (unsigned char c : d) out += hex[c >> 4], out += hex[c & 15];
   return out;
-#else
-  (void)prev, (void)body;
-  return std::string();
-#endif
+}
+
+// The folder of the log (its key lives there).
+std::string folderOf(const std::string& path) {
+  const size_t s = path.find_last_of("/\\");
+  return s == std::string::npos ? std::string(".") : path.substr(0, s);
 }
 
 // The text fields in line order; nullptr marks the page number.
@@ -145,7 +145,10 @@ bool appendSealLog(const std::string& path, SealLogEntry e, std::string* error) 
     }
   }
   const std::string b = body(e);
-  const std::string tag = chainTag(prev, b);
+  uint8_t key[32];
+  const bool keyed = vault::sealLogKey(folderOf(path), key);
+  const std::string tag = chainTag(prev, b, keyed ? key : nullptr);
+  vault::wipe(key, sizeof key);
   if (tag.empty()) {
     if (error) *error = "built without qpdf support";
     return false;
@@ -172,6 +175,9 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
     return false;
   }
   std::string prev;
+  uint8_t key[32];
+  const bool keyed = vault::sealLogKey(folderOf(path), key);
+  bool sawKeyed = false;  // after the first keyed line, unkeyed ones do not count
   for (const std::string& ln : lines(data)) {
     std::vector<std::string> f;
     size_t start = 0;
@@ -185,7 +191,10 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
       for (int i = 0; i < 8; ++i)
         if (to[i]) *to[i] = unescape(f[size_t(i)]);
       e.page = std::atoi(f[2].c_str());
-      good = chainTag(prev, ln.substr(0, ln.size() - f[8].size() - 1)) == f[8];
+      const bool m = f[8].compare(0, 3, "m1:") == 0;
+      sawKeyed = sawKeyed || m;
+      const std::string line = ln.substr(0, ln.size() - f[8].size() - 1);
+      good = m ? keyed && chainTag(prev, line, key) == f[8] : !sawKeyed && chainTag(prev, line, nullptr) == f[8];
       prev = f[8];
     } else {
       e.result = unescape(ln);  // not a log line: shown as it is
@@ -194,6 +203,7 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
     if (!good && *firstBad < 0) *firstBad = int(out->size());
     out->push_back(std::move(e));
   }
+  vault::wipe(key, sizeof key);
   return true;
 }
 

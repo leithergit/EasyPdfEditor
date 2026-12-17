@@ -17,6 +17,7 @@
 #include "easypdf/plugins.h"
 #include "easypdf/seallog.h"
 #include "fileio.h"
+#include "stampvault.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
@@ -1215,6 +1216,34 @@ TEST(seal_usage_log_chain) {
   rewrite(edited);
   CHECK(appendSealLog(path, e));
   CHECK(readSealLog(path, &got, &bad) && got.size() == 4 && bad == 1);
+  CHECK(text.find("\tm1:") != std::string::npos && text.find("\th1:") == std::string::npos);  // keyed
+#ifndef _WIN32
+  // the same file read by another computer or account: its key differs, nothing checks
+  rewrite(text);
+  vault::setTestHooks("another computer", 0);
+  CHECK(readSealLog(path, &got, &bad) && got.size() == 3 && bad == 0);
+  vault::setTestHooks("", 0);
+  CHECK(readSealLog(path, &got, &bad) && bad == -1);
+#endif
+  // an older unkeyed ("h1:") line is still read before keyed ones, not after them
+  auto h1 = [](const std::string& prev, const std::string& body) {
+    std::string data = prev + "\n" + body, out = "h1:";
+    uint8_t d[32];
+    vault::sha256(data.data(), data.size(), d);
+    for (uint8_t c : d) out += "0123456789abcdef"[c >> 4], out += "0123456789abcdef"[c & 15];
+    return out;
+  };
+  const std::string old = "2026-12-01 09:00:00 +00:00\told.pdf\t1\t\tOLD\tCN=Alice 123\ttester\tsigned";
+  const std::string oldTag = h1("", old);
+  rewrite(old + "\t" + oldTag + "\n");
+  CHECK(bad == -1 && got.size() == 1);
+  CHECK(appendSealLog(path, e));
+  CHECK(readSealLog(path, &got, &bad) && got.size() == 2 && bad == -1);
+  Bytes now;
+  CHECK(fileio::readAll(path, &now));
+  std::string t2(now.begin(), now.end());
+  const std::string lastTag = t2.substr(t2.rfind('\t') + 1, 67);
+  CHECK(rewrite(t2 + old + "\t" + h1(lastTag, old) + "\n") == 2);
   fileio::remove(path);
   CHECK(!osUserName().empty());
 }

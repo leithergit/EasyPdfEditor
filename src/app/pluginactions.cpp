@@ -63,8 +63,7 @@ static QString sealText(const AnnotProps& p, const std::string& contents) {
   return t.isEmpty() ? QString::fromStdString(contents).simplified() : t;
 }
 
-// The template a stamp was placed from. TODO(p7-vault merge): return the props' template id
-// (QString::fromStdString(p.templateId)) once AnnotProps carries it.
+// The template a stamp was placed from (empty when it was not, or was changed since).
 static QString sealTemplateId(const AnnotProps& p) { return QString::fromStdString(p.templateId); }
 
 void MainWindow::stampAndSign(int page, int index) {
