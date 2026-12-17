@@ -34,6 +34,8 @@ class PageView : public QAbstractScrollArea {
 
   explicit PageView(QWidget* parent = nullptr);
 
+  // keepPosition: stay where the view is (also across setDocument(nullptr, true), which only
+  // detaches the old document).
   void setDocument(easypdf::Document* doc, bool keepPosition = false);
   easypdf::Document* document() const { return doc_; }
 
@@ -95,7 +97,8 @@ class PageView : public QAbstractScrollArea {
   bool deleteSelectedObject();
   bool setSelectedObjectText(const QString& text);
   void editSelectedObjectText();  // asks for the new text of the selected text object
-  // Measure tool: last measured distance in points; label "12.3 pt  4.34 mm  0.171 in".
+  // Measure tool: last measured distance in points; label "12.3 pt  4.3 mm  0.17 in", the
+  // ruler unit first (ruler::measureText).
   float lastMeasurement() const { return lastMeasure_; }
   static QString measureLabel(float points);
 
@@ -125,6 +128,14 @@ class PageView : public QAbstractScrollArea {
   // keeping the visible ones +-2 and those holding a selection, form focus or search hit.
   static constexpr int kMaxLoadedPages = 32;
   void trimLoadedPages();
+  // Pages this view needs parsed: the visible ones +-2 and those holding its state.
+  void pinnedPages(std::vector<int>* keep) const;
+  // Split view: the other view on the same document. Trimming keeps its pinned pages too, and
+  // form repaints reach both. nullptr = no split.
+  void setPeer(PageView* v);
+  PageView* peer() const { return peer_; }
+  // Room for rulers along the top and left (ruler.h); 0 = none.
+  void setRulerMargins(int px) { setViewportMargins(px, px, 0, 0); }
 
  signals:
   void currentPageChanged(int page);
@@ -166,6 +177,7 @@ class PageView : public QAbstractScrollArea {
   bool fontFor(const QString& text, const QString& title, std::string* font);
   easypdf::RectF dragRect(int page, const QPoint& a, const QPoint& b);
   void refreshSelectedObject();
+  void installFormCallback();
 
   easypdf::Document* doc_ = nullptr;
   Tool tool_ = Tool::Select;
@@ -208,4 +220,5 @@ class PageView : public QAbstractScrollArea {
   float strokeWidth_ = 2.0f;
   QString cjkFont_;
   QString pendingImage_;
+  QPointer<PageView> peer_;
 };

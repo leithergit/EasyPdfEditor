@@ -1,4 +1,5 @@
 #include "pageview.h"
+#include "ruler.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -64,8 +65,10 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
   formActive_ = false;
   hits_.clear();
   currentHit_ = -1;
-  if (doc_) {
-    doc_->onFormInvalidate = [this](int page) { invalidatePage(page); };
+  if (doc_) installFormCallback();
+  if (!doc_ && keepPosition) {  // detached while the document is replaced (undo): the layout
+    viewport()->update();       // and position stay for the next setDocument(doc, true)
+    return;
   }
   relayout();
   if (keepPosition) {
@@ -174,17 +177,34 @@ void PageView::pagesInRows(int top, int bottom, int* first, int* last) const {
   *last = int(e - layout_.begin());
 }
 
-void PageView::trimLoadedPages() {
-  if (!doc_ || doc_->loadedPageCount() <= kMaxLoadedPages) return;
+void PageView::pinnedPages(std::vector<int>* keep) const {
   const int v = verticalScrollBar()->value();
   int first, last;
   pagesInRows(v, v + viewport()->height(), &first, &last);
+  for (int i = std::max(0, first - 2); i < std::min(int(layout_.size()), last + 2); ++i) keep->push_back(i);
+  keep->insert(keep->end(), {selPage_, selAnnotPage_, selObjPage_, formActive_ ? formPage_ : -1,
+                             pressPage_});
+  if (currentHit_ >= 0 && currentHit_ < int(hits_.size())) keep->push_back(hits_[size_t(currentHit_)].page);
+}
+
+void PageView::trimLoadedPages() {
+  if (!doc_ || doc_->loadedPageCount() <= kMaxLoadedPages) return;
   std::vector<int> keep;
-  for (int i = std::max(0, first - 2); i < std::min(int(layout_.size()), last + 2); ++i) keep.push_back(i);
-  keep.insert(keep.end(), {selPage_, selAnnotPage_, selObjPage_, formActive_ ? formPage_ : -1,
-                           pressPage_});
-  if (currentHit_ >= 0 && currentHit_ < int(hits_.size())) keep.push_back(hits_[size_t(currentHit_)].page);
+  pinnedPages(&keep);
+  if (peer_ && peer_->doc_ == doc_) peer_->pinnedPages(&keep);  // what the other pane shows
   doc_->releasePagesExcept(keep);
+}
+
+void PageView::setPeer(PageView* v) {
+  peer_ = v;
+  if (doc_) installFormCallback();
+}
+
+void PageView::installFormCallback() {
+  doc_->onFormInvalidate = [this](int page) {
+    invalidatePage(page);
+    if (peer_ && peer_->doc_ == doc_) peer_->invalidatePage(page);
+  };
 }
 
 QRect PageView::pageRectInViewport(int page) const {
@@ -299,12 +319,7 @@ void PageView::setFacingPages(bool on) {
   viewport()->update();
 }
 
-QString PageView::measureLabel(float pt) {
-  return QString("%1 pt   %2 mm   %3 in")
-      .arg(pt, 0, 'f', 1)
-      .arg(pt / 72.f * 25.4f, 0, 'f', 1)
-      .arg(pt / 72.f, 0, 'f', 2);
-}
+QString PageView::measureLabel(float pt) { return ruler::measureText(pt); }
 
 void PageView::invalidatePage(int page) {
   if (page < 0) {

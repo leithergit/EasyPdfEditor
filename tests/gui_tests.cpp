@@ -17,7 +17,10 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QPointer>
+#include <QProcess>
+#include <QScrollBar>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabBar>
 #include <atomic>
@@ -33,6 +36,10 @@
 #include "../src/app/instance.h"
 #include "../src/app/mainwindow.h"
 #include "../src/app/pageview.h"
+#include "../src/app/ruler.h"
+#include <QSplitter>
+#include "../src/app/splitview.h"
+#include "../src/app/theme.h"
 #include "../src/app/sidebar.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
@@ -1557,6 +1564,437 @@ TEST(gui_context_menu_right_click_and_keyboard) {
   CHECK(menus.count() == 1 && menus[0][0].toPoint() == f.vp()->rect().center());
   QTest::keyClick(&f.view, Qt::Key_F10, Qt::ShiftModifier);
   CHECK(menus.count() == 2);
+}
+
+// ---------------------------------------------------------------- split view and rulers
+namespace {
+// A window showing `path` (fit width), and the view of its tab.
+struct SplitWin {
+  MainWindow w;
+  explicit SplitWin(const QString& path, QSize size = {1100, 900}) {
+    w.resize(size);
+    w.show();
+    w.openFile(path);
+    QTest::qWait(30);
+  }
+  DocumentTab* tab() { return w.currentTab(); }
+  QSplitter* split() { return tab() ? split::of(tab()->view) : nullptr; }
+  bool trigger(const QString& text) {
+    QAction* a = findAction(w, text);
+    if (!a || !a->isEnabled()) return false;
+    a->trigger();
+    QTest::qWait(10);
+    return true;
+  }
+  int pageBox() {
+    for (QSpinBox* b : w.findChildren<QSpinBox*>())
+      if (b->toolTip() == "Page") return b->value();
+    return -1;
+  }
+};
+PageView* pane(QSplitter* s, int i) { return static_cast<PageView*>(s->widget(i)); }
+void pressIn(PageView* v, QPoint p = {5, 5}) {  // a click in the gray margin: activates the pane
+  QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);
+  QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+}
+std::vector<int> visiblePages(PageView* v) {
+  std::vector<int> out;
+  for (int i = 0; i < v->document()->pageCount(); ++i)
+    if (v->pageRectInViewport(i).intersects(v->viewport()->rect())) out.push_back(i);
+  return out;
+}
+// A long PDF from scripts/make-big-pdf.py (falls back to text pages without Python).
+QString bigPdf(int pages) {
+  const QString out = QDir::temp().filePath(QString("easypdf_split_%1.pdf").arg(pages));
+  if (QFileInfo::exists(out)) return out;
+  const QString script = QString(EASYPDF_SIGN_TEST_DATA) + "/../../../scripts/make-big-pdf.py";
+  QProcess::execute("python3", {"-I", script, out, "--pages", QString::number(pages), "--kb", "2",
+                                "--every", "10", "--kids", "1"});
+  if (!QFileInfo::exists(out)) makeTextDoc(pages)->save(out.toStdString(), false);
+  return out;
+}
+}  // namespace
+
+TEST(gui_split_orientations_and_independent_panes) {
+  SplitWin s(writeDoc(QDir(tabsDir()), "split_six", 6));
+  CHECK(s.tab() && !s.split() && !s.tab()->view->peer());
+  QAction* un = findAction(s.w, "Re&move Split");
+  CHECK(un && !un->isEnabled());
+  CHECK(s.trigger("Split &Vertically"));  // side by side
+  QSplitter* sv = s.split();
+  CHECK(sv && sv->orientation() == Qt::Horizontal && sv->count() == 2);
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  CHECK(a == s.tab()->view && b->peer() == a && a->peer() == b && split::host(a) == sv);
+  CHECK(a->isVisible() && b->isVisible() && b->document() == a->document());
+  CHECK(std::abs(a->width() - b->width()) <= 2 && a->height() == b->height());
+  CHECK(un->isEnabled());
+  CHECK(s.trigger("Split &Horizontally"));  // the same split turned: one above the other
+  CHECK(s.split() == sv && sv->orientation() == Qt::Vertical && sv->count() == 2);
+  CHECK(std::abs(a->height() - b->height()) <= 2 && a->width() == b->width());
+  // Each pane keeps its own page and zoom; the pane last clicked drives the page box.
+  a->goToPage(0);
+  b->goToPage(4);
+  b->setZoom(2.0f);
+  QApplication::processEvents();
+  CHECK(a->currentPage() == 0 && b->currentPage() == 4);
+  CHECK(std::abs(b->zoom() - 2.0f) < 0.01f && std::abs(a->zoom() - 2.0f) > 0.05f);
+  pressIn(b);
+  QApplication::processEvents();
+  CHECK(s.tab()->view == b && s.pageBox() == 5);  // the tab's view is its active pane
+  // Tools follow the active pane.
+  QAction* hand = findAction(s.w, "Hand");
+  CHECK(hand);
+  if (hand) hand->trigger();
+  CHECK(b->tool() == PageView::Tool::Hand);
+  pressIn(a);
+  QApplication::processEvents();
+  CHECK(s.tab()->view == a && a->tool() == PageView::Tool::Hand && s.pageBox() == 1);
+  QSpinBox* box = nullptr;  // the page box moves the active pane only
+  for (QSpinBox* sb : s.w.findChildren<QSpinBox*>())
+    if (sb->toolTip() == "Page") box = sb;
+  if (box) box->setValue(3);
+  CHECK(a->currentPage() == 2 && b->currentPage() == 4);
+}
+
+TEST(gui_split_edit_shows_in_both_and_undo) {
+  SplitWin s(writeDoc(QDir(tabsDir()), "split_edit", 2));
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  if (!sv) return;
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  a->goToPage(0);
+  b->goToPage(0);
+  a->viewport()->repaint();
+  b->viewport()->repaint();
+  const QImage before = a->viewport()->grab().toImage();
+  pressIn(b);
+  CHECK(b->addStamp(0, {300, 500}, "APPROVED"));  // edited in the right pane
+  QApplication::processEvents();
+  a->viewport()->repaint();
+  const QImage after = a->viewport()->grab().toImage();
+  CHECK(before != after);  // ... shows in the left one
+  CHECK(s.tab()->dirty && s.tab()->history.canUndo());
+  Document* old = s.w.currentDoc();
+  CHECK(s.trigger("&Undo"));  // a new document: both panes move to it
+  Document* now = s.w.currentDoc();
+  CHECK(now && now != old && a->document() == now && b->document() == now);
+  CHECK(now && now->annotations(0).empty());
+  a->viewport()->repaint();
+  CHECK(a->viewport()->grab().toImage() == before);  // and both kept their position
+  CHECK(s.trigger("&Redo"));
+  CHECK(s.w.currentDoc()->annotations(0).size() == 1 && b->document() == s.w.currentDoc());
+  // Form repaints reach both panes, whichever installed the callback.
+  CHECK(s.w.currentDoc()->onFormInvalidate != nullptr);
+  // A structure change (rotate) relays out both.
+  const QRect r0 = b->pageRectInViewport(0);
+  CHECK(s.trigger("Rotate &Left"));
+  CHECK(a->document() == s.w.currentDoc() && b->document() == s.w.currentDoc());
+  CHECK(b->pageRectInViewport(0).size() != r0.size());
+  // Save with a split.
+  QAction* save = findAction(s.w, "&Save");
+  if (save) save->trigger();
+  CHECK(!s.tab()->dirty);
+}
+
+// Undo replaces the document; the view stays on its page (it used to jump to the top).
+TEST(gui_undo_keeps_position) {
+  SplitWin s(writeDoc(QDir(tabsDir()), "undo_pos", 12));
+  PageView* v = s.tab()->view;
+  v->goToPage(7);
+  QApplication::processEvents();
+  const int y = v->verticalScrollBar()->value();
+  CHECK(v->currentPage() == 7 && v->addStamp(7, {300, 400}, "OK"));
+  CHECK(s.trigger("&Undo"));
+  CHECK(v->verticalScrollBar()->value() == y && v->currentPage() == 7);
+}
+
+TEST(gui_split_trim_keeps_both_panes_pages) {
+  SplitWin s(bigPdf(300), {1000, 700});
+  Document* doc = s.w.currentDoc();
+  CHECK(doc && doc->pageCount() == 300);
+  if (!doc || !s.trigger("Split &Horizontally")) return;
+  QSplitter* sv = s.split();
+  PageView* a = pane(sv, 0);
+  PageView* b = pane(sv, 1);
+  a->goToPage(120);
+  a->viewport()->repaint();
+  QApplication::processEvents();
+  const std::vector<int> shown = visiblePages(a);
+  CHECK(!shown.empty());
+  int most = 0;
+  bool kept = true;
+  for (int p = 0; p < 300; p += 3) {  // the other pane reads through the whole document
+    b->goToPage(p);
+    b->viewport()->repaint();
+    QApplication::processEvents();
+    most = std::max(most, doc->loadedPageCount());
+    for (int q : shown) kept &= doc->isPageLoaded(q);
+    for (int q : visiblePages(b)) kept &= doc->isPageLoaded(q);
+  }
+  std::printf("  300 pages, two panes: at most %d parsed\n", most);
+  CHECK(kept);
+  CHECK(most <= PageView::kMaxLoadedPages + 8);
+  // Trimming from the first pane keeps the second pane's pages as well.
+  a->trimLoadedPages();
+  for (int q : visiblePages(b)) CHECK(doc->isPageLoaded(q));
+}
+
+TEST(gui_split_remove_close_and_tabs) {
+  QDir dir(tabsDir());
+  const QString form = dir.filePath("split_form.pdf");
+  CHECK(makeFormDoc()->save(form.toStdString()));
+  const QString other = writeDoc(dir, "split_other", 3);
+  auto w = std::make_unique<MainWindow>();
+  w->resize(1000, 800);
+  w->show();
+  w->openFiles({other, form});
+  QTest::qWait(30);
+  CHECK(w->tabCount() == 2 && w->currentIndex() == 1);
+  findAction(*w, "Split &Vertically")->trigger();
+  QSplitter* sv = split::of(w->currentTab()->view);
+  CHECK(sv);
+  if (!sv) return;
+  PageView* b = pane(sv, 1);
+  // Focus the form field in the second pane.
+  const QPoint p = b->toViewport(0, PointF{150, 710}).toPoint();
+  QTest::mousePress(b->viewport(), Qt::LeftButton, {}, p);
+  QTest::mouseRelease(b->viewport(), Qt::LeftButton, {}, p);
+  CHECK(w->currentTab()->view == b);
+  // Switching tabs away and back shows the split with its active pane.
+  w->setCurrentIndex(0);
+  QTest::qWait(10);
+  CHECK(!sv->isVisible() && w->currentTab()->view->isVisible());
+  w->setCurrentIndex(1);
+  QTest::qWait(10);
+  CHECK(sv->isVisible() && w->currentTab()->view == b);
+  // Remove the split: the active pane (b) stays as the tab's view.
+  QPointer<PageView> gone = pane(sv, 0);
+  QPointer<QSplitter> gsv = sv;
+  findAction(*w, "Re&move Split")->trigger();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(!gone && !gsv);
+  CHECK(w->currentTab()->view == b && !b->peer() && b->isVisible());
+  CHECK(!findAction(*w, "Re&move Split")->isEnabled());
+  w->currentDoc()->onFormInvalidate(0);  // the remaining pane's callback
+  w->currentDoc()->releasePage(0);       // the field loses focus: repaint callback, no crash
+  // Close a tab while it is split (field focused in the second pane).
+  findAction(*w, "Split &Horizontally")->trigger();
+  sv = split::of(w->currentTab()->view);
+  CHECK(sv);
+  if (!sv) return;
+  PageView* c = pane(sv, 1);
+  const QPoint q = c->toViewport(0, PointF{150, 710}).toPoint();
+  QTest::mousePress(c->viewport(), Qt::LeftButton, {}, q);
+  QTest::mouseRelease(c->viewport(), Qt::LeftButton, {}, q);
+  w->currentTab()->dirty = false;
+  CHECK(w->closeTab(1));
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(w->tabCount() == 1 && w->currentTab()->path == other);
+  // The last tab with a split: its view becomes the empty window's view.
+  findAction(*w, "Split &Vertically")->trigger();
+  CHECK(split::of(w->currentTab()->view));
+  CHECK(w->closeTab(0));
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(w->tabCount() == 0 && w->findChildren<PageView*>().size() == 1);
+  // Reopen, split, and destroy the window with the split in place.
+  w->openFile(other);
+  findAction(*w, "Split &Vertically")->trigger();
+  CHECK(split::of(w->currentTab()->view));
+  w.reset();
+}
+
+TEST(gui_ruler_ticks) {
+  using ruler::Unit;
+  auto majors = [](const std::vector<ruler::Tick>& t) {
+    QStringList l;
+    for (const auto& k : t)
+      if (k.level == 0) l << k.label;
+    return l;
+  };
+  auto step = [](const std::vector<ruler::Tick>& t) {  // px between the first two majors
+    double a = -1;
+    for (const auto& k : t)
+      if (k.level == 0) {
+        if (a >= 0) return k.pos - a;
+        a = k.pos;
+      }
+    return -1.0;
+  };
+  auto pt = ruler::ticks(10, 500, 1.0, Unit::Points);
+  CHECK(majors(pt).mid(0, 3) == QStringList({"0", "50", "100"}));
+  CHECK(std::abs(step(pt) - 50) < 1e-6 && pt.front().pos >= 0 && pt.front().pos < 10.5);
+  for (const auto& k : pt)
+    if (k.level == 0) {
+      CHECK(std::abs(k.pos - 10) < 1e-6);  // the first major is the origin
+      break;
+    }
+  auto mm = ruler::ticks(10, 500, 1.0, Unit::Millimetres);
+  CHECK(majors(mm).mid(0, 3) == QStringList({"0", "20", "40"}));
+  CHECK(std::abs(step(mm) - 20 * 72 / 25.4) < 1e-6);
+  auto cm = ruler::ticks(10, 500, 1.0, Unit::Centimetres);
+  CHECK(majors(cm).mid(0, 3) == QStringList({"0", "2", "4"}));
+  auto in = ruler::ticks(0, 500, 1.0, Unit::Inches);
+  CHECK(majors(in).mid(0, 3) == QStringList({"0", "1", "2"}));
+  int eighths = 0;  // 1 in = 72 px: eighths, the half inch longer
+  for (const auto& k : in) eighths += k.pos > 0 && k.pos < 72;
+  CHECK(eighths == 7 && in[4].level == 1 && in[1].level == 2);
+  // Zoom: 4x makes 10 pt majors 40 px apart; fine inch fractions get decimals.
+  auto z4 = ruler::ticks(0, 400, 4.0, Unit::Points);
+  CHECK(majors(z4).mid(0, 3) == QStringList({"0", "10", "20"}) && std::abs(step(z4) - 40) < 1e-6);
+  auto zin = ruler::ticks(0, 400, 4.0, Unit::Inches);
+  CHECK(majors(zin).mid(0, 3) == QStringList({"0", "0.25", "0.5"}));
+  // Left of the page: negative positions; only what lies in [0, length].
+  auto neg = ruler::ticks(100, 300, 1.0, Unit::Points);
+  CHECK(majors(neg).mid(0, 3) == QStringList({"-100", "-50", "0"}));
+  for (const auto& k : neg) CHECK(k.pos >= -1e-6 && k.pos <= 300 + 1e-6);
+  CHECK(ruler::ticks(0, 0, 1, Unit::Points).empty() && ruler::ticks(0, 100, 0, Unit::Points).empty());
+  // Far zoomed in or out the tick count stays bounded by the length.
+  CHECK(ruler::ticks(-1e6, 2000, 0.1, Unit::Millimetres).size() < 500);
+  CHECK(ruler::ticks(0, 2000, 8.0, Unit::Inches).size() < 500);
+}
+
+TEST(gui_rulers_toggle_marker_zoom_and_units) {
+  QSettings().remove("rulers");
+  QSettings().remove("rulerUnit");
+  SplitWin s(writeDoc(QDir(tabsDir()), "rulers_doc", 3));
+  PageView* v = s.tab()->view;
+  CHECK(!ruler::of(v, Qt::Horizontal));  // off by default: nothing built
+  const QRect vp0 = v->viewport()->geometry();
+  CHECK(s.trigger("&Rulers"));
+  ruler::Ruler* top = ruler::of(v, Qt::Horizontal);
+  ruler::Ruler* left = ruler::of(v, Qt::Vertical);
+  CHECK(top && left && QSettings().value("rulers").toBool());
+  if (!top || !left) return;
+  const QRect vp = v->viewport()->geometry();
+  CHECK(vp.top() == vp0.top() + ruler::kThickness && vp.left() == vp0.left() + ruler::kThickness);
+  // The top strip also covers the corner square (the unit).
+  CHECK(top->geometry() == QRect(vp.left() - ruler::kThickness, vp.top() - ruler::kThickness,
+                                 vp.width() + ruler::kThickness, ruler::kThickness));
+  CHECK(left->geometry() == QRect(vp.left() - ruler::kThickness, vp.top(), ruler::kThickness, vp.height()));
+  CHECK(top->isVisible() && left->isVisible());
+  // The origin is the page's top-left corner; the cursor marker follows the mouse.
+  v->setZoom(1.0f);
+  v->goToPage(1);
+  QApplication::processEvents();
+  const QPoint m = v->pageRectInViewport(1).topLeft() + QPoint(144, 72);
+  QMouseEvent mv(QEvent::MouseMove, m, v->viewport()->mapToGlobal(m), Qt::NoButton, Qt::NoButton, {});
+  QApplication::sendEvent(v->viewport(), &mv);
+  CHECK(top->marker() == m.x() && left->marker() == m.y());
+  CHECK(top->originPage() == 1 && left->originPage() == 1);
+  CHECK(top->origin() == v->pageRectInViewport(1).left() && left->origin() == v->pageRectInViewport(1).top());
+  // 144 pt to the right of the origin is 2 in / 50.8 mm: the marker sits between those ticks.
+  ruler::setUnit(ruler::Unit::Inches);
+  bool atTwo = false;
+  for (const auto& t : top->currentTicks()) atTwo |= t.label == "2" && std::abs(t.pos - m.x()) < 1.5;
+  CHECK(atTwo);
+  QEvent leave(QEvent::Leave);
+  QApplication::sendEvent(v->viewport(), &leave);
+  CHECK(top->marker() == -1 && left->marker() == -1);
+  // Geometry follows zoom and scrolling.
+  auto spacing = [](ruler::Ruler* r) {
+    std::vector<double> at;
+    for (const auto& t : r->currentTicks()) if (t.label == "1" || t.label == "2") at.push_back(t.pos);
+    return at.size() == 2 ? at[1] - at[0] : -1.0;
+  };
+  CHECK(std::abs(spacing(top) - 72) < 0.01);
+  v->setZoom(2.0f);
+  QApplication::processEvents();
+  CHECK(std::abs(spacing(top) - 144) < 0.01 && std::abs(spacing(left) - 144) < 0.01);
+  v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum() / 2);
+  QApplication::processEvents();
+  CHECK(top->origin() == v->pageRectInViewport(top->originPage()).left());
+  // Unit change: labels and the Measure readout.
+  v->horizontalScrollBar()->setValue(0);
+  QApplication::processEvents();
+  QStringList inches;
+  for (const auto& t : top->currentTicks()) if (t.level == 0) inches << t.label;
+  ruler::setUnit(ruler::Unit::Centimetres);
+  QStringList labels;
+  for (const auto& t : top->currentTicks()) if (t.level == 0) labels << t.label;
+  CHECK(labels != inches && labels.contains("3") && !labels.contains("0.5"));
+  CHECK(std::abs(spacing(top) - 2 * 72 / 2.54) < 0.01);  // 1 cm majors at 200%
+  CHECK(PageView::measureLabel(72).startsWith("2.54 cm") && PageView::measureLabel(72).contains("72.0 pt"));
+  CHECK(QSettings().value("rulerUnit").toString() == "cm");
+  // The unit menu (View > Ruler Units) marks the current unit.
+  QAction* cmAct = findAction(s.w, "Centimetres");
+  QMenu* units = nullptr;
+  for (QMenu* mm : s.w.findChildren<QMenu*>()) if (mm->title() == "Ruler &Units") units = mm;
+  CHECK(units);
+  if (units) {
+    emit units->aboutToShow();
+    cmAct = findAction(s.w, "Centimetres");
+    QAction* inAct = findAction(s.w, "Inches");
+    CHECK(cmAct && cmAct->isChecked() && inAct && !inAct->isChecked());
+    if (inAct) inAct->trigger();
+    CHECK(ruler::unit() == ruler::Unit::Inches);
+  }
+  // A split gets rulers in each pane; turning them off removes every one.
+  CHECK(s.trigger("Split &Vertically"));
+  QSplitter* sv = s.split();
+  CHECK(sv && ruler::of(pane(sv, 0), Qt::Horizontal) && ruler::of(pane(sv, 1), Qt::Horizontal));
+  CHECK(sv && ruler::of(pane(sv, 0), Qt::Horizontal) != ruler::of(pane(sv, 1), Qt::Horizontal));
+  CHECK(s.trigger("&Rulers"));
+  CHECK(sv && !ruler::of(pane(sv, 0), Qt::Horizontal) && !ruler::of(pane(sv, 1), Qt::Vertical));
+  CHECK(sv && pane(sv, 0)->viewport()->geometry().top() == vp0.top());
+  CHECK(!QSettings().value("rulers").toBool());
+  {  // Rulers on at start-up; the window closes with rulers and a split in place.
+    ruler::setEnabled(true);
+    auto w2 = std::make_unique<MainWindow>();
+    w2->show();
+    CHECK(ruler::of(w2->findChild<PageView*>(), Qt::Horizontal));  // the empty window's view
+    w2->openFile(s.tab()->path);
+    findAction(*w2, "Split &Vertically")->trigger();
+    QSplitter* sp = split::of(w2->currentTab()->view);
+    CHECK(sp && ruler::of(pane(sp, 0), Qt::Vertical) && ruler::of(pane(sp, 1), Qt::Vertical));
+    w2.reset();
+    ruler::setEnabled(false);
+  }
+  ruler::setUnit(ruler::Unit::Millimetres);
+  QSettings().remove("rulerUnit");
+}
+
+// EASYPDF_SPLIT_SHOT=<png>: a light-theme screenshot of a vertical split with rulers.
+TEST(gui_split_screenshot) {
+  const QString out = qEnvironmentVariable("EASYPDF_SPLIT_SHOT");
+  if (out.isEmpty()) return;
+  theme::apply(*g_app, false);
+  {
+    // A few pages of plain text, so the picture shows the rulers against real lines.
+    const QStringList para = {
+        "Split viewing shows two parts of one document at the same time.",
+        "Each pane scrolls and zooms on its own; an edit in one appears in both.",
+        "The rulers measure from the top-left corner of the page under the mouse,",
+        "in points, millimetres, centimetres or inches (right-click a ruler).",
+        "Nothing of this is built at start-up unless it is switched on."};
+    auto d = Document::createNew();
+    for (int i = 0; i < 8; ++i) {
+      d->insertBlankPage(i, 612, 792);
+      d->addText(i, {72, 712}, "Chapter " + std::to_string(i + 1), 26, {0, 0, 0, 255});
+      d->addText(i, {72, 684}, "EasyPdf Editor 0.5 - split view and rulers", 13, {110, 110, 115, 255});
+      for (int l = 0; l < 30; ++l)
+        d->addText(i, {72, float(640 - l * 18)}, para[(l + i) % para.size()].toStdString(), 11,
+                   {30, 30, 30, 255});
+    }
+    const QString path = QDir::temp().filePath("easypdf_split_shot.pdf");
+    d->save(path.toStdString(), false);
+    SplitWin s(path, {1280, 800});
+    s.trigger("&Rulers");
+    s.trigger("Split &Vertically");
+    QSplitter* sv = s.split();
+    if (!sv) return;
+    pane(sv, 1)->goToPage(3);
+    PageView* a = pane(sv, 0);
+    const QPoint m = a->pageRectInViewport(a->currentPage()).topLeft() + QPoint(200, 160);
+    QMouseEvent mv(QEvent::MouseMove, m, a->viewport()->mapToGlobal(m), Qt::NoButton, Qt::NoButton, {});
+    QApplication::sendEvent(a->viewport(), &mv);
+    QTest::qWait(100);
+    CHECK(s.w.grab().save(out));
+    s.trigger("&Rulers");
+  }
+  QSettings().remove("rulers");
 }
 
 int main(int argc, char** argv) {

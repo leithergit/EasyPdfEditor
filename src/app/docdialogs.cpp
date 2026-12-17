@@ -546,6 +546,12 @@ QMenu* MainWindow::contextMenu(const QPoint& pos) {
       m->addAction(facingAct_);
     }
     m->addAction(nightAct_);
+    if (d) {
+      m->addSeparator();
+      m->addActions({splitHAct_, splitVAct_});
+      if (unsplitAct_->isEnabled()) m->addAction(unsplitAct_);
+      m->addAction(rulersAct_);
+    }
     return m;
   }
   ctxPage_ = page;  // Rotate, Delete Pages, ... act on this page while the menu lives
