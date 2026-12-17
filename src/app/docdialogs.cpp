@@ -20,6 +20,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStatusBar>
 #include <QUrl>
@@ -439,9 +440,11 @@ void MainWindow::exportXfdf() {
   QString path = QFileDialog::getSaveFileName(this, tr("Export Form Data"), QFileInfo(cur_->path).completeBaseName() + ".xfdf",
                                               tr("XFDF files (*.xfdf)"));
   if (path.isEmpty()) return;
-  QFile f(path);
   std::string xml = cur_->doc->exportFormXfdf(QFileInfo(cur_->path).fileName().toStdString());
-  if (!f.open(QIODevice::WriteOnly) || f.write(xml.data(), qint64(xml.size())) != qint64(xml.size()))
+  Document::releaseFile(path.toStdString());  // the name may be that of an open PDF
+  QSaveFile f(path);
+  if (!f.open(QIODevice::WriteOnly) || f.write(xml.data(), qint64(xml.size())) != qint64(xml.size()) ||
+      !f.commit())
     QMessageBox::warning(this, tr("Export Form Data"), f.errorString());
   else
     statusBar()->showMessage(tr("Saved form data to %1").arg(path), 5000);

@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QVBoxLayout>
 #include <functional>
 
@@ -164,8 +165,9 @@ void ocrTextDialog(QWidget* parent, Document& doc, int currentPage) {
   QObject::connect(save, &QPushButton::clicked, [&] {
     QString path = QFileDialog::getSaveFileName(&dlg, Ocr::tr("Save Text"), QString(), Ocr::tr("Text files (*.txt)"));
     if (path.isEmpty()) return;
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0)
+    easypdf::Document::releaseFile(path.toStdString());  // the name may be that of an open PDF
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0 || !f.commit())
       QMessageBox::warning(&dlg, title, Ocr::tr("Cannot write %1").arg(path));
   });
   lay->addWidget(bb);

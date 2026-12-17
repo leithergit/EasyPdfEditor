@@ -11,6 +11,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QSaveFile>
 #include <QScrollBar>
 #include <QSet>
 #include <QStyledItemDelegate>
@@ -270,10 +271,13 @@ QWidget* Sidebar::buildAttachments() {
     if (!doc_ || row < 0 || !doc_->attachmentData(row, &data)) return;
     QString path = QFileDialog::getSaveFileName(this, tr("Save Attachment"),
                                                 files_->currentItem()->data(Qt::UserRole).toString());
-    QFile f(path);
     if (path.isEmpty()) return;
+    // Possibly over an open PDF (this one, streamed from that file): read into memory first.
+    Document::releaseFile(path.toStdString());
+    QSaveFile f(path);  // a failed write leaves the old file as it was
     if (!f.open(QIODevice::WriteOnly) ||
-        f.write(reinterpret_cast<const char*>(data.data()), qint64(data.size())) != qint64(data.size()))
+        f.write(reinterpret_cast<const char*>(data.data()), qint64(data.size())) != qint64(data.size()) ||
+        !f.commit())
       QMessageBox::warning(this, tr("Save Attachment"), f.errorString());
   });
   save->setIcon(makeIcon("export"));
