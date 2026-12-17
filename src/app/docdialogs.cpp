@@ -644,8 +644,8 @@ QMenu* MainWindow::contextMenu(const QPoint& pos) {
 
   // The page itself.
   item(m, tr("Add Note Here..."), [v, page, pos] { v->placeAt(T::Note, page, pos, pos); });
-  item(m, tr("Add Text Box Here..."), [v, page, pos] { v->placeAt(T::TextBox, page, pos, pos, QColor(kBlack)); });
-  item(m, tr("Add Stamp Here..."), [v, page, pos] { v->placeAt(T::Stamp, page, pos, pos, QColor(kRed)); });
+  item(m, tr("Add Text Box Here..."), [v, page, pos] { v->placeAt(T::TextBox, page, pos, pos); });  // panel defaults
+  item(m, tr("Add Stamp Here..."), [v, page, pos] { v->placeAt(T::Stamp, page, pos, pos); });
   item(m, tr("Add Bookmark..."), [this, page] {
     bool ok = false;
     QString t = QInputDialog::getText(this, tr("Add Bookmark"), tr("Title:"), QLineEdit::Normal,

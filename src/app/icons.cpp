@@ -25,7 +25,8 @@ const char* const kNames[] = {
     "compare", "header-footer", "background", "watermark", "form-field", "rotate-left",
     "rotate-right", "delete-page", "insert-page", "zoom-in", "zoom-out", "fit-width",
     "fullscreen", "facing-pages", "night", "search", "find-replace", "print", "export", "merge",
-    "split", "extract", "ocr", "lock", "unlock", "sidebar", "settings", "app"};
+    "split", "extract", "ocr", "lock", "unlock", "sidebar", "settings", "app",
+    "inspector"};
 
 struct Painter {
   QPainter& p;
@@ -650,6 +651,12 @@ bool drawGlyph(Painter& g, const QString& n) {
     g.line(9.5, 4.5, 9.5, 19.5);
     g.line(5.5, 8.5, 7, 8.5, {}, 0.8);
     g.line(5.5, 11.5, 7, 11.5, {}, 0.8);
+  } else if (n == "inspector") {  // right-side property panel: the sidebar glyph, mirrored
+    g.stroke(rr(3, 4.5, 18, 15, 3));
+    g.line(14.5, 4.5, 14.5, 19.5);
+    g.line(17, 8.5, 18.5, 8.5, {}, 0.8);
+    g.line(17, 11.5, 18.5, 11.5, {}, 0.8);
+    g.line(17, 14.5, 18.5, 14.5, {}, 0.8);
   } else if (n == "settings") {
     QPainterPath gear;
     const qreal R = 9, r = 6.6;

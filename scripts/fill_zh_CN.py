@@ -10,6 +10,30 @@ import re
 import sys
 
 ZH = {
+ # v0.5: Properties panel
+ 'Properties': '属性', 'P&roperties': '属性(&R)',
+ 'Show or hide the properties of the selected annotation (Ctrl+Alt+I)': '显示或隐藏选中批注的属性 (Ctrl+Alt+I)',
+ 'Annotation': '批注', 'New %1': '新建%1', 'White': '白色', 'None': '无', 'Text': '文字',
+ 'Changes apply to the selected annotation at once.': '修改会立即应用到选中的批注。',
+ 'This annotation was not made with EasyPdf Editor tools, so its properties cannot be changed here.': '这个批注不是用 EasyPdf Editor 的工具创建的，无法在这里修改属性。',
+ 'Used for the next one you add. Select an annotation to change it.': '用于下一个新添加的对象。选中一个批注即可修改它。',
+ 'Select an annotation to change it, or choose a drawing tool to set up the next one.': '选中一个批注即可修改它；或选择一个绘图工具，设置下一个对象的样式。',
+ 'The annotation could not be changed.': '无法修改这个批注。',
+ 'Annotation selected - drag to move, Delete to remove, double-click to edit': '已选中批注 - 拖动可移动，按 Delete 删除，双击编辑',
+ 'This annotation was not made with EasyPdf Editor tools and cannot be moved here': '这个批注不是用 EasyPdf Editor 的工具创建的，无法在这里移动',
+ 'Fill': '填充', 'Opacity': '不透明度', 'Line style': '线型', 'Solid': '实线', 'Dashed': '虚线',
+ 'Dotted': '点线', 'Line start': '起点', 'Line end': '终点', 'Open arrow': '开放箭头',
+ 'Closed arrow': '实心箭头', 'Circle': '圆形', 'Square': '方形', 'Diamond': '菱形',
+ 'Font': '字体', 'Font size': '字号', 'Built-in (Latin)': '内置（拉丁字母）', 'CJK font (%1)': '中文字体（%1）',
+ 'Other...': '其他...', 'Choose a font': '选择字体', 'TrueType fonts (*.ttf *.ttc *.otf)': 'TrueType 字体 (*.ttf *.ttc *.otf)',
+ 'Rotation': '旋转角度', 'Drag to rotate': '拖动以旋转', 'Shape': '形状', 'Rounded rectangle': '圆角方章',
+ 'Round': '圆章', 'Oval': '椭圆章', 'Triangle': '三角章', 'Edge text': '环绕文字',
+ 'Text along the edge': '沿边缘环绕的文字', 'Second line': '副文字', 'Smaller line, e.g. a date': '较小的一行，例如日期',
+ 'Templates': '模板', 'Apply a saved stamp template': '应用已保存的图章模板', 'Apply template...': '应用模板...',
+ 'Save as Template...': '存为模板...', 'Delete Template': '删除模板', 'Save Stamp Template': '保存图章模板',
+ 'Template name:': '模板名称：', 'Replace the template “%1”?': '替换模板“%1”吗？',
+ 'Delete the template “%1”?': '删除模板“%1”吗？', 'Cannot read the template “%1”.': '无法读取模板“%1”。',
+ 'Cannot save the template.': '无法保存模板。', 'Saved the template “%1”.': '已保存模板“%1”。',
  'Highlight with Note...': '高亮并添加批注...', 'Search for “%1”': '搜索“%1”',
  'Edit Comment...': '编辑批注...', 'Copy Comment': '复制批注内容', 'Delete Annotation': '删除批注',
  'Open Link': '打开链接', 'Copy Link Address': '复制链接地址', 'Delete Link': '删除链接',
@@ -288,7 +312,7 @@ ZH = {
 # Shortcuts and formats that must stay as they are.
 KEEP = {'Ctrl+D', 'Ctrl+2', 'Ctrl+1', 'Ctrl+0', 'Ctrl+G', 'F4', 'Ctrl+Shift+-', 'Ctrl+Shift++',
         'Ctrl+Shift+I', 'Ctrl+Shift+D', 'V', 'H', 'Ctrl+Shift+H', 'P', 'N', 'E', 'T',
-        'Page {n} of {N}', 'L', 'O', 'C', 'M', 'Ctrl+Shift+N'}
+        'Page {n} of {N}', 'L', 'O', 'C', 'M', 'Ctrl+Shift+N', 'Ctrl+Alt+I'}
 
 path = sys.argv[1] if len(sys.argv) > 1 else 'translations/easypdf_zh_CN.ts'
 ts = open(path, encoding='utf-8').read()
