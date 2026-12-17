@@ -19,7 +19,7 @@
 
 | 文件 | 类型 | 函数 | 简介 |
 |---|---|---|---|
-| `src/core/easypdf/annotprops.h` | 5 | 6 | Editable properties of an annotation EasyPdf can create (0.5). |
+| `src/core/easypdf/annotprops.h` | 5 | 7 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
 | `src/core/easypdf/document.h` | 19 | 146 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
@@ -36,7 +36,7 @@
 | `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
 | `src/app/pageview.h` | 4 | 102 |  |
-| `src/app/propertypanel.h` | 3 | 24 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
+| `src/app/propertypanel.h` | 3 | 25 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
 | `src/app/sidebar.h` | 1 | 25 |  |
 | `src/app/signdialogs.h` | 0 | 3 | Digital signature dialogs (sign, list/verify). |
@@ -46,7 +46,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 75 个命令 | easypdf-cli 命令行命令 |
 
-合计：70 个类型，473 个函数，75 个命令行命令。
+合计：70 个类型，475 个函数，75 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -63,6 +63,7 @@
 | `annotPropsFromText` | easypdf | `bool annotPropsFromText(const std::string& text, AnnotProps* p)` | Applies "key=value" lines onto *p (other keys keep their values). False when a line is not understood (the other lines are still applied). |
 | `saveStampTemplate` | easypdf | `bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p, std::string* error = nullptr)` | Stamp templates: one file per template, plain "key=value" lines (UTF-8), so users can copy them between computers. dir is chosen by the app (settings folder/stamps). |
 | `stampTemplateNames` | easypdf | `std::vector<std::string> stampTemplateNames(const std::string& dir)` | （同上） |
+| `stampTemplateName` | easypdf | `std::string stampTemplateName(const std::string& name)` | The name a template saved as `name` is listed under (characters a file name cannot hold replaced); empty when `name` cannot be a template name. |
 | `loadStampTemplate` | easypdf | `bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out)` | （同上） |
 | `removeStampTemplate` | easypdf | `bool removeStampTemplate(const std::string& dir, const std::string& name)` | （同上） |
 
@@ -616,7 +617,7 @@
 | `hasSelection` | PageView | `bool hasSelection() const` |  |
 | `selectionPage` | PageView | `int selectionPage() const` |  |
 | `clearSelection` | PageView | `void clearSelection()` |  |
-| `markupSelection` | PageView | `bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {})` | Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly), with an optional comment; the selection goes. False when nothing is selected. |
+| `markupSelection` | PageView | `bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {})` | Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly) in colour `c` (invalid: the tool's default colour), with an optional comment; the selection goes. False when nothing is selected. |
 | `redactSelection` | PageView | `void redactSelection()` | marks the selected text for redaction (applied later) |
 | `hasSelectedAnnotation` | PageView | `bool hasSelectedAnnotation() const` |  |
 | `selectAnnotation` | PageView | `void selectAnnotation(int page, int index)` | index from Document::annotationAt |
@@ -725,6 +726,7 @@
 | `saveToolDefaults` | PropertyPanel | `static void saveToolDefaults(PageView::Tool t, const easypdf::AnnotProps& p)` | （同上） |
 | `mergeStyle` | PropertyPanel | `static bool mergeStyle(easypdf::AnnotProps* to, const easypdf::AnnotProps& from, uint32_t fields, bool withText = false)` | Copies the style fields `from` sets (and `to` takes) into `to`; type, rect and text stay unless `withText`. False when nothing changed. |
 | `defaultTemplateDir` | PropertyPanel | `static QString defaultTemplateDir()` | settings folder + "/stamps" |
+| `isTrueTypeFont` | PropertyPanel | `static bool isTrueTypeFont(const QString& path)` | a font file the core can embed |
 | `kindName` | PropertyPanel | `static QString kindName(const easypdf::AnnotProps& p)` |  |
 | `applied` | PropertyPanel | `void applied(uint32_t field)` | [信号] an edit reached the annotation (or the defaults) |
 
@@ -1061,7 +1063,7 @@
 | `xfaImportDataDialog` | (全局) | `app/convertdialogs.h` | Loads XFA form data from an XML file into a copy of the PDF; returns… |
 | `XfaImportReport` | easypdf | `core/easypdf/xfa.h` |  |
 
-### 批注（63）
+### 批注（64）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1102,14 +1104,14 @@
 | `ink` | easypdf-cli | `cli/main.cpp` | freehand ink stroke |
 | `link` | easypdf-cli | `cli/main.cpp` | web link over a rectangle |
 | `linkAt` | Document | `core/easypdf/document.h` | Link under p: its index in annotations() (for removeAnnotation), or -… |
-| `loadStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Stamp templates: one file per template, plain "key=value" lines (UTF-… |
+| `loadStampTemplate` | easypdf | `core/easypdf/annotprops.h` | The name a template saved as `name` is listed under (characters a fil… |
 | `markupSelection` | PageView | `app/pageview.h` | Marks up the selected text (Highlight / Underline / StrikeOut / Squig… |
 | `newProps` | PageView | `app/pageview.h` | Properties of a new annotation made with tool `t`: the Properties pan… |
 | `note` | easypdf-cli | `cli/main.cpp` | sticky-note annotation |
 | `rect` | easypdf-cli | `cli/main.cpp` |  |
 | `refreshComments` | Sidebar | `app/sidebar.h` | Comments of one page after an edit (-1 = all). |
 | `removeAnnotation` | Document | `core/easypdf/document.h` |  |
-| `removeStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Stamp templates: one file per template, plain "key=value" lines (UTF-… |
+| `removeStampTemplate` | easypdf | `core/easypdf/annotprops.h` | The name a template saved as `name` is listed under (characters a fil… |
 | `saveStampTemplate` | easypdf | `core/easypdf/annotprops.h` | Stamp templates: one file per template, plain "key=value" lines (UTF-… |
 | `selectAnnotation` | PageView | `app/pageview.h` | index from Document::annotationAt |
 | `selectedAnnotIndex` | PageView | `app/pageview.h` | ---- Annotation selection (0.5, Properties panel). |
@@ -1126,10 +1128,11 @@
 | `showToolDefaults` | PropertyPanel | `app/propertypanel.h` | Targets. showAnnotation reads the properties through Hooks::get. |
 | `stamp` | easypdf-cli | `cli/main.cpp` |  |
 | `StampShape` | easypdf | `core/easypdf/annotprops.h` |  |
+| `stampTemplateName` | easypdf | `core/easypdf/annotprops.h` | The name a template saved as `name` is listed under (characters a fil… |
 | `stampTemplateNames` | easypdf | `core/easypdf/annotprops.h` | Stamp templates: one file per template, plain "key=value" lines (UTF-… |
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
 
-### 文字（61）
+### 文字（62）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1148,6 +1151,7 @@
 | `focusText` | PropertyPanel | `app/propertypanel.h` | new text box / stamp / note: type to replace |
 | `hasSelection` | PageView | `app/pageview.h` |  |
 | `isLatin` | PageView | `app/pageview.h` | True when the built-in Helvetica can show `s` (Latin-1 only); otherwi… |
+| `isTrueTypeFont` | PropertyPanel | `app/propertypanel.h` | a font file the core can embed |
 | `measureText` | ruler | `app/ruler.h` | "12.3 pt 4.3 mm 0.17 in", the ruler unit first (Measure tool). |
 | `ocr` | easypdf-cli | `cli/main.cpp` |  |
 | `ocrAvailable` | easypdf | `core/easypdf/ocr.h` | the plugin folder is present (does not load it) |
