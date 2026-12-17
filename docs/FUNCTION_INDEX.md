@@ -109,7 +109,7 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `open` | Document | `static std::unique_ptr<Document> open(const std::string& path, const std::string& password = {}, std::string* error = nullptr, bool* needsPassword = nullptr)` | Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read into memory. Bigger ones are streamed: the file stays open (on Windows other programs may read it but not change it) and PDFium reads the parts it needs. Saving over it works on every platform (see releaseFile). |
+| `open` | Document | `static std::unique_ptr<Document> open(const std::string& path, const std::string& password = {}, std::string* error = nullptr, bool* needsPassword = nullptr)` | Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read into memory. Bigger ones are streamed: the file stays open (on Windows other programs may read it but not change it; a file another program has open for writing is read into memory instead) and PDFium reads the parts it needs. Saving over it works on every platform (see releaseFile). Windows: files over 2 GB are refused (PDFium's offsets are 32-bit there). |
 | `openMemory` | Document | `static std::unique_ptr<Document> openMemory(std::vector<uint8_t> data, const std::string& password = {}, std::string* error = nullptr, bool* needsPassword = nullptr)` | （同上） |
 | `createNew` | Document | `static std::unique_ptr<Document> createNew()` |  |
 
@@ -490,7 +490,7 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `DocumentTab` | (全局) | `struct DocumentTab { doc, history, path, dirty, view, search, findText }` | One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are shared by the window and follow the current tab. |
-| `~DocumentTab` | DocumentTab | `~DocumentTab()` | [析构] the view holds a raw pointer to doc: it goes first |
+| `~DocumentTab` | DocumentTab | `~DocumentTab()` | [析构] The view holds a raw pointer to doc: it goes first. Closing the document's pages can still report form repaints (a focused field), which must not reach the deleted view. |
 | `name` | DocumentTab | `QString name() const` | file name, or "Untitled" |
 | `MainWindow` | (全局) | `class MainWindow : public QMainWindow` |  |
 | `MainWindow` | MainWindow | `explicit MainWindow(QWidget* parent = nullptr)` | [构造] |

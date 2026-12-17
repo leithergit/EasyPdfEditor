@@ -92,15 +92,15 @@ scripts/package-macos.sh                # 生成 dist/mac/EasyPdfEditor.app 和 
 
 Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可以 `scripts/fetch-pdfium.sh mac-arm64`，包会更小。正式对外发布还需要用 Apple 开发者证书签名并做公证（notarization），脚本里只做了 macdeployqt 默认的临时签名。
 
-## 体积（2026-12-16 实测，Qt 6.12.1）
+## 体积（2026-12-17 实测 0.4.0，Qt 6.12.1）
 
 | 内容 | 大小 |
 |---|---|
 | Linux：图形界面程序 EasyPdfEditor + 命令行工具（已 strip） | 1.8 MB（0.1 版 1.1 MB） |
 | Linux：PDFium 动态库 | 6.8 MB |
 | Linux：只含本程序 + PDFium 的包（系统已有 Qt 时） | 约 8 MB，tar.xz 约 3 MB |
-| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.7 MB / 16.41 MB（0.2 版 54.2 / 16.29，0.1 版 53.5 / 16.04） |
-| Windows x64：解压后 / zip | 35.4 MB / 15.40 MB（0.3 版启动优化前 53.5 / 22.58，0.1 版 52.6 / 22.13） |
+| Linux：自带全部依赖的包（Qt 6.12.1）：解压后 / tar.xz | 54.8 MB / 16.43 MB（0.3 版 54.7 / 16.41，0.2 版 54.2 / 16.29，0.1 版 53.5 / 16.04） |
+| Windows x64：解压后 / zip | 35.42 MB / 15.42 MB（0.3 版 35.37 / 15.40，0.3 版启动优化前 53.5 / 22.58，0.1 版 52.6 / 22.13）；0.4 的右键菜单和大文件优化共增加 25 KB（zip），不带文件启动时加载的字节从 21.44 MB 增到 21.48 MB |
 | 插件（各自单独压缩包，Windows / Linux） | OCR 4.22 / 3.72 MB，Office 0.11 / 0.07 MB，XFA 0.11 / 0.02 MB（另需单独下载的 XFA 版 PDFium 32.6 MB），数字签名 0.015 / 0.09 MB |
 
 Windows 包里各部分的大小（全部 strip，Qt 按下文“启动速度”精简编译）：Qt 的 4 个 DLL 共 18.0 MB（Core 5.1、Gui 7.0、Widgets 5.5、PrintSupport 0.3），pdfium.dll 7.8 MB，easypdf-core.dll 5.3 MB（核心代码加 qpdf、HarfBuzz，图形界面和命令行共用），EasyPdfEditor.exe 0.5 MB，easypdf-cli.exe 0.14 MB，GCC 运行库 2.4 MB，Windows 平台插件 0.8 MB。不再带样式插件。
@@ -110,6 +110,28 @@ Windows 包里各部分的大小（全部 strip，Qt 按下文“启动速度”
 和上一版相比，Linux 包从 78 MB（tar.xz 23 MB）降到 53 MB（tar.xz 16 MB），主要是因为自己编的 Qt 6.12.1 不依赖 ICU，少了约 35 MB。Linux 包里还有约 7 MB 是 Ubuntu 的 qpdf 用到的 GnuTLS。
 
 macOS 还没有实际打包，按各组件大小估算：只支持 Apple 芯片时约 35–40 MB，通用版（Intel + Apple 芯片）大约翻倍。作为对比，Adobe Acrobat 和 Foxit PDF Editor 安装后通常是 1 GB 左右。
+
+## 大文件（0.4 版，2026-12-17）
+
+32 MB 以上的文件不再整个读进内存，而是用 `FPDF_LoadCustomDocument` 按需读取（16 KB 一块，缓存 32 块；Linux/macOS 用 pread，Windows 用 ReadFile，打开期间禁止别的程序写入这个文件）。环境变量 `EASYPDF_STREAM_MIN_MB` 可改这个门槛，`0` 表示所有文件都按需读取。写回正在读取的文件前，程序先把它整个读进内存再写（`Document::releaseFile`），所有保存入口都走这一步。此外：页面视图最多保留 32 页已解析的页面（找可见页用二分查找）；撤销历史最多 50 步、合计 1 GB；缩略图只渲染可见的前后 6 张、最多保留 200 张；批注列表打开该标签页时才分批读取，编辑后只刷新那一页；书签按层读取，第一层不超过 30 项时自动展开一层。
+
+测试文件用 `scripts/make-big-pdf.py` 生成（例：`--pages 5000 --kb 100 --every 10 --kids 4` 生成 513.6 MB、5000 页、2.02 万书签、每 10 页一个便签的文件），计时用 `cmake --build build --target easypdf-bench` 后运行 `build/easypdf-bench 文件.pdf`（`BENCH_NO_SNAPSHOT=1` 跳过撤销快照，`BENCH_NO_COMMENTS=1` 跳过批注列表）。
+
+| Linux（offscreen，热缓存） | 0.3 | 0.4 |
+|---|---|---|
+| 513.6 MB、5000 页：图形界面打开 / 第一页画好 | 1645 ms / — | 94 ms / 104 ms（冷缓存 104 ms） |
+| 同上：打开后内存增加 | 1408 MB | 9.8 MB |
+| 同上：书签标签页第一次显示（5000 个第一层） | 打开时已建好整棵树（含在 1645 ms 里） | 81 ms；点开一层 3.2 ms |
+| 15.2 MB、2000 页、8.2 万书签：图形界面打开 | 879 ms | 46 ms（第一页 54 ms） |
+| 同上：书签标签页第一次显示 / 点开一层 | 打开时已建好整棵树 | 32 ms / 6 ms |
+
+| Wine（同一台机器，5 次中位数） | 0.3 | 0.4 |
+|---|---|---|
+| 513.6 MB：图形界面打开 / 第一页画好 | 2002 / 2028 ms | 307 / 381 ms |
+| 8.2 万书签：图形界面打开 / 第一页画好 | 5531 / 5558 ms | 76 / 136 ms |
+| 不带文件启动到窗口显示 | 508 ms | 525–548 ms（调换顺序后相同，视为没有变化） |
+
+已知限制：PDFium 关闭页面后仍保留已解析的页面对象，直到文档关闭，所以浏览或扫描（批注列表、搜索、对比）过的页面越多，内存越大——513 MB 文件打开批注列表（500 条，分批 660 ms）后内存增加约 530 MB。生成脚本写的是未压缩的图片，PDFium 做撤销快照时要重新压缩，所以这个文件每次编辑的撤销快照要 12–14 秒；正常压缩的 500 MB 文件约 1.5 秒。
 
 ## 启动速度（2026-12-16）
 

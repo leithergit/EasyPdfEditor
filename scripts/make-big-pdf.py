@@ -5,7 +5,7 @@ them nested 4 levels). Used to measure opening big files.
 
   make-big-pdf.py out.pdf --pages 5000 --kb 100 --every 1 --kids 3
 """
-import argparse, os, random
+import argparse, os
 
 
 def main():
@@ -17,8 +17,6 @@ def main():
     ap.add_argument("--kids", type=int, default=3, help="children per top-level bookmark")
     ap.add_argument("--annots", type=int, default=0, help="a sticky note every N pages (0 = none)")
     a = ap.parse_args()
-    rnd = random.Random(1)
-    objs = {}  # num -> bytes (written in order)
     out = open(a.out, "wb")
     out.write(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
@@ -73,7 +71,6 @@ def main():
         return res
 
     tree = number(tops)
-    count = [0]
 
     def write(nodes, parent):
         total = 0
