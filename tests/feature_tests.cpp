@@ -2067,6 +2067,15 @@ TEST(markup_geometry_latin_cjk) {
   for (int k = 0; k < 4; ++k) c->addText(0, {72.f + 26 * k, 700}, chars[k], 24, {0, 0, 0, 255}, font);
   auto r = roundTrip(*c);
   checkMarkup(*r, 0, 4);
+  // A press at the very left of a character (its side bearing, where a drag starts) finds
+  // that character, so a selection made by dragging includes it.
+  for (int k = 0; k < 4; ++k) {
+    const auto box = r->textRects(0, k, 1);
+    CHECK(box.size() == 1);
+    if (box.size() == 1)
+      CHECK(r->charIndexAt(0, {box[0].left + 0.3f, (box[0].top + box[0].bottom) / 2}, 1) == k);
+  }
+  CHECK(r->charIndexAt(0, {40, 500}, 1) == -1);  // the margin is still no character
 }
 
 // Templates: save / list / load / remove; names cannot leave the folder.

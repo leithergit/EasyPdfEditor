@@ -36,6 +36,7 @@
 #include <QTest>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTranslator>
 #include <map>
 
 #include "../src/app/convertdialogs.h"
@@ -2995,6 +2996,250 @@ TEST(gui_review_template_replace_asks_by_file_name) {
   CHECK(asked == 1 && list->currentText() == "c_d");
   t->stop();
   delete t;
+}
+
+// Marking up selected text: a drag from the left edge of the first CJK character includes it,
+// and the colour asked for is the one used (the tool's other defaults still apply).
+TEST(gui_review_markup_selection_colour_and_first_char) {
+  clearToolDefaults();
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  if (!QFileInfo::exists(QString::fromStdString(cjk))) return;
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  const char* zh = "\xE4\xB8\xAD\xE6\x96\x87\xE6\x96\x87\xE6\x9C\xAC";  // 中文文本
+  CHECK(d->addText(0, {100, 600}, zh, 20, {0, 0, 0, 255}, cjk));
+  Fixture f(Document::openMemory(d->saveToMemory()));
+  f.view.setZoom(2.0f);
+  QApplication::processEvents();
+  const auto hits = f.doc->search(zh);
+  CHECK(hits.size() == 1);
+  if (hits.size() != 1) return;
+  dragSelect(&f.view, 0, hits[0].rects.front(), hits[0].rects.back());
+  CHECK(f.view.selectedText() == QString::fromUtf8(zh));
+  CHECK(f.view.markupSelection(AnnotType::Underline, QColor(0, 122, 255)));
+  AnnotProps p;
+  CHECK(f.doc->annotProps(0, 0, &p) && p.color.b == 255 && p.color.r == 0 && p.type == AnnotType::Underline);
+  // No colour: the tool's default.
+  dragSelect(&f.view, 0, hits[0].rects.front(), hits[0].rects.back());
+  CHECK(f.view.markupSelection(AnnotType::Highlight, QColor()));
+  const Color def = PropertyPanel::toolDefaults(PageView::Tool::Highlight).color;
+  CHECK(f.doc->annotProps(0, 1, &p) && p.color.r == def.r && p.color.g == def.g && p.color.b == def.b);
+}
+
+// Fit width: when the view gets narrower (the Properties panel opens beside it, a split) the
+// zoom box shows the new zoom.
+TEST(gui_review_zoom_box_follows_fit) {
+  clearToolDefaults();
+  SplitWin s(writeDoc(QDir(tabsDir()), "rev_zoom_box", 2));
+  PageView* v = s.tab()->view;
+  v->setZoom(1, PageView::FitMode::Width);
+  QComboBox* box = nullptr;
+  for (QComboBox* c : s.w.findChildren<QComboBox*>())
+    if (c->isEditable() && c->currentText().endsWith('%')) box = c;
+  CHECK(box);
+  if (!box) return;
+  auto shown = [&] { return box->currentText() == QString("%1%").arg(qRound(v->zoom() * 100)); };
+  CHECK(shown());
+  const float z0 = v->zoom();
+  CHECK(v->addStamp(0, {300, 400}, "OK"));
+  v->selectAnnotation(0, 0);  // the panel opens: a narrower view
+  QTest::qWait(30);
+  CHECK(v->zoom() < z0 - 0.01f && shown());
+  CHECK(s.trigger("Split &Vertically"));
+  QTest::qWait(30);
+  v = s.tab()->view;
+  CHECK(shown());
+  s.tab()->dirty = false;
+}
+
+// Screenshots of the merged 0.5 window for the docs: EASYPDF_REVIEW_SHOTS=<folder>, and
+// EASYPDF_SHOT_QM=<easypdf_zh_CN.qm> for the Chinese UI. Does nothing without the folder.
+TEST(gui_review_screenshots) {
+  const QString out = qEnvironmentVariable("EASYPDF_REVIEW_SHOTS");
+  if (out.isEmpty()) return;
+  QTranslator tr;
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  theme::apply(*g_app, false);
+  clearToolDefaults();
+  QSettings().setValue("toolsPanel", true);
+  QDir dir(QDir::temp().filePath("easypdf_review_shots"));
+  dir.mkpath(".");
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  const Color ink{30, 30, 34, 255};
+  auto textPage = [&](Document* d, int i, const std::string& title) {
+    d->insertBlankPage(i, 612, 792);
+    d->addText(i, {72, 712}, title, 24, {0, 0, 0, 255}, cjk);
+    d->addText(i, {72, 684}, "EasyPdf Editor 0.5", 12, {110, 110, 115, 255});
+    const char* lines[] = {
+        "Split viewing shows two parts of one document at the same time.",
+        "\xE6\x8B\x86\xE5\x88\x86\xE8\xA7\x86\xE5\x9B\xBE\xE5\x8F\xAF\xE4\xBB\xA5\xE5\x90\x8C\xE6\x97\xB6\xE6\x9F\xA5\xE7\x9C\x8B\xE5\x90\x8C\xE4\xB8\x80\xE4\xBB\xBD\xE6\x96\x87\xE6\xA1\xA3\xE7\x9A\x84\xE4\xB8\x8D\xE5\x90\x8C\xE9\xA1\xB5\xE9\x9D\xA2\xE3\x80\x82",
+        "Each pane scrolls and zooms on its own; an edit in one appears in both.",
+        "\xE6\xA0\x87\xE5\xB0\xBA\xE5\x8D\x95\xE4\xBD\x8D\xE5\x8F\xAF\xE4\xBB\xA5\xE6\x98\xAF\xE7\x82\xB9\xE3\x80\x81\xE6\xAF\xAB\xE7\xB1\xB3\xE3\x80\x81\xE5\x8E\x98\xE7\xB1\xB3\xE6\x88\x96\xE8\x8B\xB1\xE5\xAF\xB8\xE3\x80\x82",
+        "The rulers measure from the top-left corner of the page under the mouse."};
+    for (int l = 0; l < 28; ++l) {
+      const int k = (l + i) % 5;
+      d->addText(i, {72, float(640 - l * 19)}, lines[k], 12, ink, k == 1 || k == 3 ? cjk : std::string());
+    }
+  };
+  auto save = [&](std::unique_ptr<Document> d, const char* name) {
+    const QString path = dir.filePath(QString::fromUtf8(name) + ".pdf");
+    d->save(path.toUtf8().toStdString(), false);
+    return path;
+  };
+  auto shot = [&](QWidget& w, const char* name) {
+    QTest::qWait(150);
+    CHECK(w.grab().save(QDir(out).filePath(QString::fromLatin1(name) + ".png")));
+  };
+  // (a) Start-up window, three tabs, the All Tools pane.
+  QStringList three;
+  for (const char* n : {"\xE5\xB9\xB4\xE5\xBA\xA6\xE6\x8A\xA5\xE5\x91\x8A 2026", "Contract-draft", "Invoice-1042"}) {
+    auto d = Document::createNew();
+    for (int i = 0; i < 3; ++i) textPage(d.get(), i, n);
+    three << save(std::move(d), n);
+  }
+  {
+    MainWindow w;
+    w.resize(1280, 800);
+    w.show();
+    for (const QString& p : three) w.openFile(p);
+    w.setCurrentIndex(0);
+    shot(w, "tabs-tools");
+    for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+  }
+  // (b) A round stamp with edge text, centre text and a tilt, selected, with the panel; an
+  // arrow and a dashed rectangle.
+  QString propsPath;
+  {
+    auto d = Document::createNew();
+    textPage(d.get(), 0, "\xE5\x90\x88\xE5\x90\x8C\xE5\xAE\xA1\xE6\x89\xB9\xE5\x8D\x95");
+    AnnotProps st = PropertyPanel::toolDefaults(PageView::Tool::Stamp);
+    st.shape = StampShape::Circle;
+    st.text = "\xE5\xB7\xB2\xE5\xAE\xA1\xE6\xA0\xB8";              // 已审核
+    st.ringText = "\xE6\x98\x93\xE7\xBC\x96\xE7\xA7\x91\xE6\x8A\x80\xE6\x9C\x89\xE9\x99\x90\xE5\x85\xAC\xE5\x8F\xB8 EASYPDF";  // 易编科技有限公司
+    st.subText = "2026-12-17";
+    st.rotation = 15;
+    st.fontFile = cjk;
+    st.color = {220, 38, 38, 255};
+    st.rect = {400, 360, 400, 360};
+    CHECK(d->addAnnot(0, st) == 0);
+    AnnotProps ar = PropertyPanel::toolDefaults(PageView::Tool::Arrow);
+    ar.strokes = {{{110, 250}, {300, 330}}};
+    ar.width = 3;
+    ar.endEnd = LineEnd::ClosedArrow;
+    ar.color = {0, 122, 255, 255};
+    CHECK(d->addAnnot(0, ar) == 1);
+    AnnotProps rc = PropertyPanel::toolDefaults(PageView::Tool::Rect);
+    rc.rect = {70, 610, 330, 540};
+    rc.lineStyle = LineStyle::Dashed;
+    rc.color = {52, 199, 89, 255};
+    rc.width = 2;
+    CHECK(d->addAnnot(0, rc) == 2);
+    propsPath = save(std::move(d), "properties");
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    w.openFile(propsPath);
+    PageView* v = w.currentTab()->view;
+    v->setZoom(1.0f, PageView::FitMode::Width);
+    QApplication::processEvents();
+    v->goToPage(0, 600);
+    v->selectAnnotation(0, 0);
+    auto* panel = w.findChild<PropertyPanel*>();
+    CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation);
+    shot(w, "properties");
+    w.currentTab()->dirty = false;
+  }
+  // (c) Vertical split with rulers.
+  {
+    auto d = Document::createNew();
+    for (int i = 0; i < 6; ++i) textPage(d.get(), i, "\xE7\xAC\xAC " + std::to_string(i + 1) + " \xE7\xAB\xA0");
+    SplitWin s(save(std::move(d), "split"), {1280, 800});
+    s.trigger(QCoreApplication::translate("MainWindow", "&Rulers"));
+    s.trigger(QCoreApplication::translate("MainWindow", "Split &Vertically"));
+    QSplitter* sv = s.split();
+    CHECK(sv);
+    if (sv) {
+      pane(sv, 1)->goToPage(3);
+      PageView* a = pane(sv, 0);
+      const QPoint m = a->pageRectInViewport(a->currentPage()).topLeft() + QPoint(180, 150);
+      QMouseEvent mv(QEvent::MouseMove, m, a->viewport()->mapToGlobal(m), Qt::NoButton, Qt::NoButton, {});
+      QApplication::sendEvent(a->viewport(), &mv);
+      shot(s.w, "split");
+    }
+    s.trigger(QCoreApplication::translate("MainWindow", "&Rulers"));
+    QSettings().remove("rulers");
+  }
+  // (d) Highlight, underline and strikeout made by selecting text, Latin and CJK, close up.
+  {
+    auto d = Document::createNew();
+    d->insertBlankPage(0, 612, 792);
+    const char* zh = "\xE4\xB8\xAD\xE6\x96\x87\xE6\x96\x87\xE6\x9C\xAC\xE6\xA0\x87\xE8\xAE\xB0\xE6\xB5\x8B\xE8\xAF\x95";  // 中文文本标记测试
+    const float ys[] = {700, 660, 620};
+    for (int k = 0; k < 3; ++k) {
+      d->addText(0, {72, ys[k]}, "Quick brown fox jumps", 20, ink);
+      d->addText(0, {330, ys[k]}, zh, 20, ink, cjk);
+    }
+    MainWindow w;
+    w.resize(1100, 800);
+    w.show();
+    w.openFile(save(std::move(d), "markup"));
+    PageView* v = w.currentTab()->view;
+    v->setZoom(2.0f);
+    Document* doc = w.currentDoc();
+    const AnnotType types[] = {AnnotType::Highlight, AnnotType::Underline, AnnotType::StrikeOut};
+    const QColor colors[] = {QColor(255, 204, 0), QColor(0, 122, 255), QColor(255, 59, 48)};
+    v->goToPage(0, 700);
+    QApplication::processEvents();
+    for (int k = 0; k < 3; ++k)
+      for (const char* q : {"Quick brown fox jumps", zh}) {
+        std::vector<SearchHit> hits;
+        for (const SearchHit& h : doc->search(q))
+          if (!h.rects.empty() && std::abs(h.rects[0].bottom - ys[k]) < 8) hits.push_back(h);
+        CHECK(hits.size() == 1);
+        if (hits.size() != 1) continue;
+        dragSelect(v, 0, hits[0].rects.front(), hits[0].rects.back());
+        CHECK(v->selectedText() == QString::fromUtf8(q));  // the first character too
+        CHECK(v->hasSelection() && v->markupSelection(types[k], colors[k]));
+        AnnotProps m;
+        const auto list = doc->annotations(0);
+        CHECK(!list.empty() && doc->annotProps(0, list.back().index, &m) && m.color.r == colors[k].red() &&
+              m.color.b == colors[k].blue());  // the colour asked for, not the tool's default
+      }
+    v->viewport()->repaint();
+    const QRect page = v->pageRectInViewport(0);
+    const QRectF area = v->toViewport(0, RectF{60, 730, 520, 600});
+    CHECK(v->viewport()->grab(area.toRect().intersected(page)).save(QDir(out).filePath("markup.png")));
+    w.currentTab()->dirty = false;
+  }
+  QCoreApplication::removeTranslator(&tr);
+}
+
+// The panel's font list offers only fonts the core can embed (TrueType outlines).
+TEST(gui_review_font_list_truetype_only) {
+  QTemporaryDir tmp;
+  auto write = [&](const char* name, const QByteArray& head) {
+    QFile f(tmp.filePath(name));
+    f.open(QIODevice::WriteOnly);
+    f.write(head + QByteArray(64, '\0'));
+    return f.fileName();
+  };
+  const QByteArray ttc = QByteArray("ttcf\0\1\0\0\0\0\0\1\0\0\0\x10", 16);
+  CHECK(PropertyPanel::isTrueTypeFont(write("a.ttf", QByteArray("\0\1\0\0", 4))));
+  CHECK(PropertyPanel::isTrueTypeFont(write("b.ttf", "true")));
+  CHECK(!PropertyPanel::isTrueTypeFont(write("c.otf", "OTTO")));
+  CHECK(PropertyPanel::isTrueTypeFont(write("d.ttc", ttc + QByteArray("\0\1\0\0", 4))));
+  CHECK(!PropertyPanel::isTrueTypeFont(write("e.ttc", ttc + "OTTO")));
+  CHECK(!PropertyPanel::isTrueTypeFont(write("f.ttc", QByteArray("ttcf\0\1\0\0\0\0\0\1\x7f\0\0\0", 16))));
+  CHECK(!PropertyPanel::isTrueTypeFont(tmp.filePath("missing.ttf")));
+  PropertyPanel panel;
+  auto* fonts = field<QComboBox>(panel, "font");
+  for (int i = 0; fonts && i < fonts->count(); ++i) {
+    const QString f = fonts->itemData(i).toString();
+    if (!f.isEmpty() && f != "?") CHECK(PropertyPanel::isTrueTypeFont(f));
+  }
+  const QString noto = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+  if (QFileInfo::exists(noto)) CHECK(fonts && fonts->findData(noto) < 0 && !PropertyPanel::isTrueTypeFont(noto));
 }
 
 int main(int argc, char** argv) {

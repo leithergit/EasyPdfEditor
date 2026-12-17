@@ -563,14 +563,14 @@ QMenu* MainWindow::contextMenu(const QPoint& pos) {
   if (v->selectionPage() == page) {
     m->addAction(ctx_.copy);
     m->addSeparator();
-    item(m, tr("Highlight"), [v] { v->markupSelection(AnnotType::Highlight, QColor(kYellow)); });
-    item(m, tr("Underline"), [v] { v->markupSelection(AnnotType::Underline, QColor(kRed)); });
-    item(m, tr("Strikeout"), [v] { v->markupSelection(AnnotType::StrikeOut, QColor(kRed)); });
-    item(m, tr("Squiggly Underline"), [v] { v->markupSelection(AnnotType::Squiggly, QColor(kRed)); });
+    item(m, tr("Highlight"), [v] { v->markupSelection(AnnotType::Highlight, QColor()); });
+    item(m, tr("Underline"), [v] { v->markupSelection(AnnotType::Underline, QColor()); });
+    item(m, tr("Strikeout"), [v] { v->markupSelection(AnnotType::StrikeOut, QColor()); });
+    item(m, tr("Squiggly Underline"), [v] { v->markupSelection(AnnotType::Squiggly, QColor()); });
     item(m, tr("Highlight with Note..."), [this, v] {
       bool ok = false;
       QString t = QInputDialog::getMultiLineText(this, tr("Add Note"), tr("Comment:"), {}, &ok);
-      if (ok && !t.isEmpty()) v->markupSelection(AnnotType::Highlight, QColor(kYellow), t);
+      if (ok && !t.isEmpty()) v->markupSelection(AnnotType::Highlight, QColor(), t);
     });
     item(m, tr("Mark for Redaction"), [v] { v->redactSelection(); });
     m->addSeparator();

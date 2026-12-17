@@ -1098,7 +1098,20 @@ std::string Document::pageText(int index) { return textRange(index, 0, charCount
 int Document::charIndexAt(int index, PointF p, float tol) {
   FPDF_TEXTPAGE tp = textPage(index);
   if (!tp) return -1;
-  return FPDFText_GetCharIndexAtPos(tp, p.x, p.y, tol, tol);
+  const int ci = FPDFText_GetCharIndexAtPos(tp, p.x, p.y, tol, tol);
+  if (ci >= 0) return ci;
+  // PDFium tests the glyphs' ink boxes: a press in a glyph's side bearing (the left edge of
+  // a CJK character, where a drag starts) finds nothing, and the markup then misses that
+  // character. The loose boxes (full advance, ascent to descent) are what markup covers.
+  const int n = FPDFText_CountChars(tp);
+  for (int i = 0; i < n; ++i) {
+    FS_RECTF b;
+    if (FPDFText_IsGenerated(tp, i) == 1 || !FPDFText_GetLooseCharBox(tp, i, &b)) continue;
+    if (p.x >= std::min(b.left, b.right) && p.x <= std::max(b.left, b.right) &&
+        p.y >= std::min(b.top, b.bottom) && p.y <= std::max(b.top, b.bottom))
+      return i;
+  }
+  return -1;
 }
 
 // One rect per run of characters on a line, from the characters' loose boxes (font ascent to

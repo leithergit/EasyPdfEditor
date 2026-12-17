@@ -68,6 +68,7 @@ class PropertyPanel : public QWidget {
   static bool mergeStyle(easypdf::AnnotProps* to, const easypdf::AnnotProps& from,
                          uint32_t fields, bool withText = false);
   static QString defaultTemplateDir();  // settings folder + "/stamps"
+  static bool isTrueTypeFont(const QString& path);  // a font file the core can embed
   static QString kindName(const easypdf::AnnotProps& p);
 
  signals:

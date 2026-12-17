@@ -66,8 +66,9 @@ class PageView : public QAbstractScrollArea {
   bool hasSelection() const { return selPage_ >= 0 && selCount_ > 0; }
   int selectionPage() const { return hasSelection() ? selPage_ : -1; }
   void clearSelection();
-  // Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly), with an optional
-  // comment; the selection goes. False when nothing is selected.
+  // Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly) in colour `c`
+  // (invalid: the tool's default colour), with an optional comment; the selection goes.
+  // False when nothing is selected.
   bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {});
   void redactSelection();  // marks the selected text for redaction (applied later)
   bool hasSelectedAnnotation() const { return selAnnotPage_ >= 0; }
@@ -211,7 +212,7 @@ class PageView : public QAbstractScrollArea {
   easypdf::RectF draggedAnnotRect(const QPoint& pos);  // page space, while moving / resizing
   // The newest annotation on `page` (just added by tool `t`) gets the panel's other defaults
   // (fill, line style, ends, opacity...), when the core can edit it.
-  void applyToolDefaults(int page, Tool t);
+  void applyToolDefaults(int page, Tool t, const QColor& c = {});  // c: colour override
   // Adds a text box or stamp from `p` (Document::addAnnot, else the 0.4 calls) and selects it.
   int placeAnnot(int page, easypdf::AnnotProps p, easypdf::PointF center, const QString& title);
 

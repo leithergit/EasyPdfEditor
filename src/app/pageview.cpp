@@ -147,11 +147,15 @@ void PageView::relayout() {
   const int vw = viewport()->width(), vh = viewport()->height();
   const int cols = facing_ && n > 1 ? 2 : 1;  // facing pages: two per row, meeting at the spine
   const float availW = float(vw - 2 * kMargin - (cols - 1) * kSpacing) / cols;
+  const float before = zoom_;
   if (fit_ == FitMode::Width) {
     zoom_ = qBound(0.1f, availW / maxW, 8.0f);
   } else if (fit_ == FitMode::Page) {
     zoom_ = qBound(0.1f, std::min(availW / maxW, (vh - 2 * kMargin) / maxH), 8.0f);
   }
+  // Fitted to a view that got narrower or wider (the Properties panel, a split, the tools
+  // pane): the zoom box follows.
+  if (zoom_ != before) emit zoomChanged(zoom_);
   const int colW = int(maxW * zoom_);
   const int rowW = cols * colW + (cols - 1) * kSpacing;
   int contentW = std::max(vw, rowW + 2 * kMargin);
@@ -595,15 +599,16 @@ bool PageView::markupSelection(AnnotType t, const QColor& c, const QString& comm
   if (!hasSelection()) return false;
   auto rects = doc_->textRects(selPage_, selStart_, selCount_);
   int page = selPage_;
+  const Tool tool = t == AnnotType::Highlight   ? Tool::Highlight
+                    : t == AnnotType::Underline ? Tool::Underline
+                    : t == AnnotType::Squiggly  ? Tool::Squiggly
+                                                : Tool::StrikeOut;
+  // An invalid colour: the tool's (the Properties panel's defaults). A given one stays: the
+  // defaults that follow are the other fields (opacity, width).
+  const Color col = newProps(tool, c).color;
   beginEdit();
-  bool ok = doc_->addMarkup(page, t, rects,
-                            {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), 255},
-                            comment.toStdString());
-  if (ok)
-    applyToolDefaults(page, t == AnnotType::Highlight   ? Tool::Highlight
-                            : t == AnnotType::Underline ? Tool::Underline
-                            : t == AnnotType::Squiggly  ? Tool::Squiggly
-                                                        : Tool::StrikeOut);
+  bool ok = doc_->addMarkup(page, t, rects, col, comment.toStdString());
+  if (ok) applyToolDefaults(page, tool, c);
   clearSelection();
   endEdit(page);
   return ok;
@@ -1439,22 +1444,21 @@ bool PageView::setSelectedAnnotationRect(const RectF& r) {
 
 AnnotProps PageView::newProps(Tool t, const QColor& c) const {
   AnnotProps p = PropertyPanel::toolDefaults(t);
-  if (c.isValid()) {
-    p.color = {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), 255};
-  } else if (t == tool_) {  // the toolbar's colour and width (the window keeps them in step)
+  if (t == tool_) {  // the toolbar's colour and width (the window keeps them in step)
     p.color = color();
     p.width = strokeWidth_;
   }
+  if (c.isValid()) p.color = {uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue()), 255};
   return p;
 }
 
-void PageView::applyToolDefaults(int page, Tool t) {
+void PageView::applyToolDefaults(int page, Tool t, const QColor& c) {
   const uint32_t fields = PropertyPanel::toolFields(t);
   if (!fields) return;
   const auto list = doc_->annotations(page);
   AnnotProps p;
   if (list.empty() || !doc_->annotProps(page, list.back().index, &p)) return;
-  if (PropertyPanel::mergeStyle(&p, newProps(t), fields))
+  if (PropertyPanel::mergeStyle(&p, newProps(t, c), fields))
     doc_->setAnnotProps(page, list.back().index, p);
 }
 

@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -148,9 +149,33 @@ QStringList fontCandidates() {
   };
   QStringList out;
   for (const char* f : list)
-    if (QFileInfo::exists(QString::fromUtf8(f))) out << QString::fromUtf8(f);
+    if (PropertyPanel::isTrueTypeFont(QString::fromUtf8(f))) out << QString::fromUtf8(f);
   return out;
 }
+
+}  // namespace
+
+// The core embeds TrueType outlines only: a CFF-flavoured OpenType font (Noto CJK .ttc,
+// Hiragino) would fail every edit. Reads the sfnt tag of the file (the first face of a .ttc).
+bool PropertyPanel::isTrueTypeFont(const QString& path) {
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly)) return false;
+  auto be32 = [](const QByteArray& b, int at) {
+    return quint32(uchar(b[at])) << 24 | quint32(uchar(b[at + 1])) << 16 | quint32(uchar(b[at + 2])) << 8 |
+           quint32(uchar(b[at + 3]));
+  };
+  QByteArray head = f.read(16);
+  if (head.size() < 4) return false;
+  if (head.startsWith("ttcf")) {
+    if (head.size() < 16 || !f.seek(be32(head, 12))) return false;
+    head = f.read(4);
+    if (head.size() < 4) return false;
+  }
+  const quint32 tag = be32(head, 0);
+  return tag == 0x00010000u || tag == 0x74727565u;  // 1.0 or 'true'
+}
+
+namespace {
 
 bool sameColor(const Color& a, const Color& b) {
   return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
