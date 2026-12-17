@@ -60,14 +60,24 @@ class PageView : public QAbstractScrollArea {
 
   QString selectedText() const;
   bool hasSelection() const { return selPage_ >= 0 && selCount_ > 0; }
+  int selectionPage() const { return hasSelection() ? selPage_ : -1; }
   void clearSelection();
+  // Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly), with an optional
+  // comment; the selection goes. False when nothing is selected.
+  bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {});
+  void redactSelection();  // marks the selected text for redaction (applied later)
   bool hasSelectedAnnotation() const { return selAnnotPage_ >= 0; }
+  void selectAnnotation(int page, int index);  // index from Document::annotationAt
   void deleteSelectedAnnotation();
+  void editAnnotation(int page, int index);    // asks for its comment
 
   // Tool actions (the mouse handlers ask for input, then call these; tests call them directly).
   bool addTextBox(int page, const easypdf::RectF& r, const QString& text, float fontSize = 12);
   bool addStamp(int page, easypdf::PointF center, const QString& text);
   bool addLink(int page, const easypdf::RectF& r, const QString& url);
+  // Note, Text, TextBox and Stamp tools: asks for the text and places it as a click (a = b) or
+  // drag from a to b (viewport points) would. `c` overrides the colour for this one item.
+  void placeAt(Tool t, int page, const QPoint& a, const QPoint& b, const QColor& c = {});
   bool cropPages(int page, const easypdf::RectF& r, bool allPages);
   // Redaction marks: collected with the Redact tool (or search), applied in one go.
   void addRedactMark(int page, const easypdf::RectF& r);
@@ -84,6 +94,7 @@ class PageView : public QAbstractScrollArea {
   bool moveSelectedObject(float dx, float dy);
   bool deleteSelectedObject();
   bool setSelectedObjectText(const QString& text);
+  void editSelectedObjectText();  // asks for the new text of the selected text object
   // Measure tool: last measured distance in points; label "12.3 pt  4.34 mm  0.171 in".
   float lastMeasurement() const { return lastMeasure_; }
   static QString measureLabel(float points);
@@ -103,6 +114,7 @@ class PageView : public QAbstractScrollArea {
   QPointF toViewport(int page, easypdf::PointF p);
   QRectF toViewport(int page, const easypdf::RectF& r);
   QRect pageRectInViewport(int page) const;
+  int pageAt(const QPoint& viewportPos) const;  // -1 = outside the pages
 
   void invalidatePage(int page);
   void invalidateAll();
@@ -119,6 +131,8 @@ class PageView : public QAbstractScrollArea {
   void statusMessage(const QString& msg);
   // Crop and FormField tools: a rectangle (page space) was dragged; the window decides.
   void rectDrawn(PageView::Tool tool, int page, easypdf::RectF r);
+  // Right click, Menu key or Shift+F10 (then at the selection, or the view's centre).
+  void contextMenuRequested(const QPoint& viewportPos, const QPoint& globalPos);
 
  protected:
   void paintEvent(QPaintEvent*) override;
@@ -131,15 +145,14 @@ class PageView : public QAbstractScrollArea {
   void mouseDoubleClickEvent(QMouseEvent*) override;
   void wheelEvent(QWheelEvent*) override;
   void keyPressEvent(QKeyEvent*) override;
+  void contextMenuEvent(QContextMenuEvent*) override;
   void inputMethodEvent(QInputMethodEvent*) override;
   QVariant inputMethodQuery(Qt::InputMethodQuery q) const override;
 
  private:
   void relayout();
-  int pageAt(const QPoint& viewportPos) const;
   QPixmap pagePixmap(int page);
   void updateTextSelection(const QPoint& pos);
-  void commitMarkup();
   void beginEdit();
   void endEdit(int page);
   easypdf::Color color() const;

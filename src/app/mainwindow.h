@@ -15,6 +15,7 @@
 #include "pageview.h"
 #include "sidebar.h"
 
+class QMenu;
 class QStackedWidget;
 class QTabBar;
 
@@ -49,6 +50,11 @@ class MainWindow : public QMainWindow {
   DocumentTab* tabAt(int index) const;
   void setCurrentIndex(int index);
   bool closeTab(int index);  // asks to save a modified document; false = cancelled
+  // The document area's context menu for `pos` (current view, viewport coordinates), by what
+  // is there: selected text, an annotation, a link, an image (any object with Edit Object), a
+  // page, or the gray area. Page actions in it (rotate, delete, ...) work on that page while
+  // the menu lives. The caller owns the menu (tests inspect and trigger it without exec).
+  QMenu* contextMenu(const QPoint& pos);
 
  protected:
   void closeEvent(QCloseEvent*) override;
@@ -86,7 +92,7 @@ class MainWindow : public QMainWindow {
   void updateTitle();
   void updateActions();
   bool maybeSave(DocumentTab* t);
-  std::vector<int> targetPages() const;
+  std::vector<int> targetPages() const;  // the context menu's page, sidebar selection or current
 
   // actions
   void open();
@@ -165,6 +171,15 @@ class MainWindow : public QMainWindow {
   QAction* facingAct_;
   QAction* nextTabAct_;
   QAction* prevTabAct_;
+  // Window actions the context menu reuses.
+  struct {
+    QAction *open, *copy, *zoomIn, *zoomOut, *fitWidth, *fitPage, *actualSize, *rotateLeft,
+        *rotateRight, *insertBlank, *deletePages, *extract, *properties, *hand, *editObject;
+  } ctx_{};
+  int ctxPage_ = -1;  // the page a context menu was opened on, while it is open
+  // Tool default colours (toolbar and context menu).
+  static constexpr QRgb kYellow = 0xffffcc00, kRed = 0xffff3b30, kBlue = 0xff007aff,
+                        kBlack = 0xff000000;
   QStringList pendingOpen_;  // files handed over while a dialog was open
   float strokeWidth_ = 2.0f;
   bool tabsStyled_ = false;

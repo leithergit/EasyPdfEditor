@@ -10,6 +10,13 @@ import re
 import sys
 
 ZH = {
+ 'Highlight with Note...': '高亮并添加批注...', 'Search for “%1”': '搜索“%1”',
+ 'Edit Comment...': '编辑批注...', 'Copy Comment': '复制批注内容', 'Delete Annotation': '删除批注',
+ 'Open Link': '打开链接', 'Copy Link Address': '复制链接地址', 'Delete Link': '删除链接',
+ 'Copy Image': '复制图片', 'Save Image As...': '图片另存为...', 'Save Image As': '图片另存为',
+ 'PNG images (*.png)': 'PNG 图片 (*.png)', 'Edit Text...': '编辑文字...',
+ 'Add Note Here...': '在此添加便签...', 'Add Text Box Here...': '在此添加文本框...',
+ 'Add Stamp Here...': '在此添加图章...', 'Add Bookmark...': '添加书签...',
  '%1 has %n digital signature(s). Saving after redaction rewrites the whole file, and the signatures will no longer be valid. Save anyway?': '%1 有 %n 个数字签名。涂黑（删除内容）后保存会重写整个文件，签名将不再有效。仍要保存吗？',
  'Reloaded %1': '已重新载入 %1',
  'The digital signature plugin is not installed.': '未安装数字签名插件。',
