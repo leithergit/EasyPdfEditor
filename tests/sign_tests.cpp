@@ -13,7 +13,10 @@
 #include <iostream>
 
 #include "../src/plugin/easypdf_plugin.h"
+#include "easypdf/annotprops.h"
 #include "easypdf/plugins.h"
+#include "easypdf/seallog.h"
+#include "fileio.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
@@ -21,6 +24,7 @@
 #if EASYPDF_WITH_QPDF_TEST
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
+#include <qpdf/QPDFWriter.hh>
 #endif
 #ifdef _WIN32
 #include <windows.h>
@@ -918,6 +922,301 @@ TEST(sign_cms_truncated) {
     api->verify(bad.data(), bad.size(), data, sizeof data, &info);
     CHECK(!info.signatureValid);
   }
+}
+
+
+// ---------------------------------------------------------------- seals (stamp and sign, 0.6)
+namespace {
+// A round seal (rotated, ring text) on page 1, after a note, so its index is 1.
+Bytes sealedDocSource(int* stampIndex, RectF* stampRect) {
+  auto d = makeTextDoc(1);
+  d->addNote(0, {500, 700}, "Hello World note");
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.text = "CONTRACT";
+  p.ringText = "EXAMPLE TRADING CO LTD";
+  p.color = Color{208, 0, 0, 255};
+  p.width = 2.5f;
+  p.fontSize = 18;
+  p.rotation = 15;
+  p.rect = RectF{300, 300, 300, 300};  // natural size around (300, 300)
+  std::string err;
+  *stampIndex = d->addAnnot(0, p, &err);
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  for (const AnnotInfo& a : d->annotations(0))
+    if (a.index == *stampIndex) *stampRect = a.rect;
+  // As in the app, the page has been shown: PDFium has given the note its appearance and made
+  // the page's annotations indirect objects, so a later save does not rewrite them.
+  d->renderPage(0, 0.25f);
+  return d->saveToMemory(false);
+}
+
+SignOptions sealOptions(int index) {
+  SignOptions o = alice();
+  o.page = 0;
+  o.sealAnnot = index;
+  o.reason = "Seal: EXAMPLE TRADING CO LTD CONTRACT";
+  o.sealTemplate = "tpl-0001";
+  o.sealText = "EXAMPLE TRADING CO LTD CONTRACT";
+  o.sealUser = "tester";
+  return o;
+}
+
+int redPixels(Document& d, const RectF& r) {
+  Image img = d.renderPage(0, 1.0f);
+  int red = 0;
+  for (int y = int(792 - r.top); y < int(792 - r.bottom); ++y)
+    for (int x = int(r.left); x < int(r.right); ++x) {
+      if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+      const uint8_t* px = img.pixels.data() + size_t(y) * img.stride + size_t(x) * 4;
+      if (px[2] > 150 && px[1] < 90 && px[0] < 90) ++red;
+    }
+  return red;
+}
+}  // namespace
+
+TEST(seal_sign_verifies) {
+  int idx = -1;
+  RectF sr;
+  Bytes in = sealedDocSource(&idx, &sr), out;
+  CHECK(idx == 1);
+  std::string err;
+  CHECK(signPdf(in, sealOptions(idx), &out, &err));
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  checkStructure(in, out, 1);
+  CHECK(contains(out, in.size(), "/EasyPdfSeal"));
+  auto s = verify(out);
+  CHECK(s.size() == 1);
+  if (s.size() != 1) return;
+  CHECK(s[0].status == SignatureStatus::Valid);
+  CHECK(s[0].visible && s[0].page == 0);
+  CHECK(std::fabs(s[0].rect.left - sr.left) < 0.01f && std::fabs(s[0].rect.top - sr.top) < 0.01f);
+  CHECK(std::fabs(s[0].rect.right - sr.right) < 0.01f && std::fabs(s[0].rect.bottom - sr.bottom) < 0.01f);
+  CHECK(s[0].seal && s[0].sealTemplate == "tpl-0001" && s[0].sealUser == "tester" && s[0].sealHost.empty());
+  CHECK(s[0].sealText == "EXAMPLE TRADING CO LTD CONTRACT");
+  CHECK(s[0].reason == "Seal: EXAMPLE TRADING CO LTD CONTRACT" && s[0].name == "Alice 123");
+  // the stamp became the signature: drawn once, same pixels, the note kept in its place
+  auto before = Document::openMemory(in), after = Document::openMemory(out);
+  CHECK(before && after);
+  if (!before || !after) return;
+  int stamps = 0;
+  for (const AnnotInfo& a : after->annotations(0)) stamps += a.type == AnnotType::Stamp;
+  CHECK(stamps == 0);
+  CHECK(after->annotations(0).size() == 2);
+  int r0 = redPixels(*before, sr), r1 = redPixels(*after, sr);
+  CHECK(r0 > 500 && std::abs(r0 - r1) <= r0 / 50);
+  if (std::abs(r0 - r1) > r0 / 50) std::cerr << "  red pixels " << r0 << " -> " << r1 << "\n";
+  Image a = before->renderPage(0, 1.0f), b = after->renderPage(0, 1.0f);
+  size_t diff = 0;
+  for (size_t i = 0; i < a.pixels.size() && i < b.pixels.size(); ++i) diff += a.pixels[i] != b.pixels[i];
+  CHECK(diff < a.pixels.size() / 1000);
+  // independent of the plugin's /Name: no seal record when signing normally
+  Bytes plain;
+  CHECK(signPdf(in, alice(), &plain));
+  auto p = readSignatures(plain);
+  CHECK(p.size() == 1 && !p[0].seal);
+}
+
+TEST(seal_sign_errors) {
+  int idx = -1;
+  RectF sr;
+  Bytes in = sealedDocSource(&idx, &sr), out;
+  std::string err;
+  CHECK(!signPdf(in, sealOptions(0), &out, &err));  // index 0 is the note
+  CHECK(err == "the stamp to sign was not found");
+  CHECK(!signPdf(in, sealOptions(7), &out, &err));
+  SignOptions o = sealOptions(idx);
+  o.page = 3;
+  CHECK(!signPdf(in, o, &out, &err));
+}
+
+#if EASYPDF_WITH_QPDF_TEST
+// The seal's appearance copied onto another file as a plain stamp: it looks the same, but it
+// is no signature. The whole signed widget moved into another file's form: invalid.
+TEST(seal_copied_appearance_is_unsigned) {
+  int idx = -1;
+  RectF sr;
+  Bytes in = sealedDocSource(&idx, &sr), out;
+  CHECK(signPdf(in, sealOptions(idx), &out));
+  Bytes other = baseDoc();
+  auto copy = [&](bool wholeWidget) {
+    QPDF src, dst;
+    src.setSuppressWarnings(true);
+    dst.setSuppressWarnings(true);
+    src.processMemoryFile("signed", reinterpret_cast<const char*>(out.data()), out.size());
+    dst.processMemoryFile("other", reinterpret_cast<const char*>(other.data()), other.size());
+    QPDFObjectHandle w;
+    QPDFObjectHandle annots = QPDFPageDocumentHelper(src).getAllPages().at(0).getObjectHandle().getKey("/Annots");
+    for (int i = 0; i < annots.getArrayNItems(); ++i)
+      if (annots.getArrayItem(i).getKey("/Subtype").unparse() == "/Widget") w = annots.getArrayItem(i);
+    CHECK(w.isDictionary());
+    QPDFObjectHandle page = QPDFPageDocumentHelper(dst).getAllPages().at(0).getObjectHandle();
+    QPDFObjectHandle a;
+    if (wholeWidget) {
+      a = dst.copyForeignObject(w);  // with its signature value
+      a.removeKey("/P");
+      QPDFObjectHandle acro = QPDFObjectHandle::newDictionary();
+      acro.replaceKey("/Fields", QPDFObjectHandle::newArray());
+      acro.getKey("/Fields").appendItem(a);
+      acro.replaceKey("/SigFlags", QPDFObjectHandle::newInteger(3));
+      dst.getRoot().replaceKey("/AcroForm", acro);
+    } else {
+      a = dst.makeIndirectObject(QPDFObjectHandle::newDictionary());
+      a.replaceKey("/Type", QPDFObjectHandle::newName("/Annot"));
+      a.replaceKey("/Subtype", QPDFObjectHandle::newName("/Stamp"));
+      a.replaceKey("/Rect", QPDFObjectHandle::parse(w.getKey("/Rect").unparseResolved()));
+      a.replaceKey("/F", QPDFObjectHandle::newInteger(4));
+      QPDFObjectHandle ap = QPDFObjectHandle::newDictionary();
+      ap.replaceKey("/N", dst.copyForeignObject(w.getKey("/AP").getKey("/N")));
+      a.replaceKey("/AP", ap);
+    }
+    QPDFObjectHandle arr = QPDFObjectHandle::newArray();
+    arr.appendItem(a);
+    page.replaceKey("/Annots", arr);
+    QPDFWriter wr(dst);
+    wr.setOutputMemory();
+    wr.write();
+    auto buf = wr.getBufferSharedPointer();
+    return Bytes(buf->getBuffer(), buf->getBuffer() + buf->getSize());
+  };
+  Bytes image = copy(false);
+  auto d = Document::openMemory(image);
+  CHECK(d && redPixels(*d, sr) > 500);  // the copy shows the seal...
+  CHECK(readSignatures(image).empty());  // ...but there is no signature
+  auto s = verify(copy(true));
+  CHECK(s.size() == 1 && s[0].status == SignatureStatus::Invalid);
+}
+#endif
+
+TEST(seal_edit_after_signing_detected) {
+  int idx = -1;
+  RectF sr;
+  Bytes in = sealedDocSource(&idx, &sr), out;
+  CHECK(signPdf(in, sealOptions(idx), &out));
+  auto d = Document::openMemory(out);
+  CHECK(d && d->addText(0, {72, 400}, "Added later", 18, {255, 0, 0, 255}));
+  if (!d) return;
+  auto s = verify(d->saveToMemory(true));
+  CHECK(s.size() == 1 && s[0].status == SignatureStatus::ModifiedAfterSigning && s[0].seal);
+  // saving again without changes keeps it valid (Ctrl+S after signing)
+  auto e = Document::openMemory(out);
+  if (e) {
+    e->renderPage(0, 0.5f);  // PDFium makes the page's direct annotations (the note) indirect
+    e->setModified(true);
+    s = verify(e->saveToMemory(true));
+    CHECK(s.size() == 1 && s[0].status == SignatureStatus::Valid);
+  }
+}
+
+// Two seals, the second placed after the first was signed and saved (incrementally) before
+// signing: the stamp left over from that save is not shown, so the first seal stays valid.
+TEST(seal_twice_first_stays_valid) {
+  int idx = -1;
+  RectF sr;
+  Bytes in = sealedDocSource(&idx, &sr), first, second;
+  CHECK(signPdf(in, sealOptions(idx), &first));
+  auto d = Document::openMemory(first);
+  CHECK(d != nullptr);
+  if (!d) return;
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Ellipse;
+  p.text = "APPROVED";
+  p.rect = RectF{300, 600, 300, 600};
+  const int i2 = d->addAnnot(0, p);
+  CHECK(i2 >= 0);
+  d->renderPage(0, 0.25f);  // shown: the new stamp becomes an indirect object, left over after signing
+  Bytes mid = d->saveToMemory(true);
+  SignOptions o = sealOptions(i2);
+  o.sealText = "APPROVED";
+  std::string err;
+  CHECK(signPdf(mid, o, &second, &err));
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  auto s = verify(second);
+  CHECK(s.size() == 2);
+  if (s.size() != 2) return;
+  for (auto& x : s)
+    if (x.status != SignatureStatus::Valid) std::cerr << "  " << x.fieldName << ": " << x.changes << "\n";
+  CHECK(s[0].status == SignatureStatus::Valid && s[0].laterChanges == LaterChanges::Signatures);
+  CHECK(s[1].status == SignatureStatus::Valid && s[1].sealText == "APPROVED");
+#if EASYPDF_WITH_QPDF_TEST
+  // a left-over object that something new refers to still counts (here a signature widget's
+  // /MK icon added after signing)
+  FileFacts f = facts(first);
+  const int n = f.size;
+  std::string ap = "0 0 1 rg 0 0 10 10 re f";
+  std::string icon = "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length " + std::to_string(ap.size()) +
+                     " >>\nstream\n" + ap + "\nendstream";
+  std::vector<std::pair<int, std::string>> objs = {
+      {n, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature9) /Rect [0 0 0 0] /F 132 /P " + f.page0Ref +
+              " /MK << /I " + ref(n + 1) + " >> >>"},
+      {n + 1, icon},
+      {std::atoi(f.page0Ref.c_str()), withAnnot(f, ref(n))},
+      {std::atoi(f.acroForm.c_str()), withField(f, ref(n))}};
+  expectModified(appendUpdate(first, objs, f.root, n + 2), "widget icon");
+  // ...while an object nothing refers to does not
+  objs = {{n, icon}};
+  auto t = verify(appendUpdate(first, objs, f.root, n + 1));
+  CHECK(t.size() == 1 && t[0].status == SignatureStatus::Valid);
+#endif
+}
+
+TEST(seal_usage_log_chain) {
+  const std::string path = "seal_usage_test.log";
+  fileio::remove(path);
+  std::vector<SealLogEntry> got;
+  int bad = 0;
+  CHECK(readSealLog(path, &got, &bad) && got.empty() && bad == -1);  // no file: empty
+  SealLogEntry e;
+  e.file = "合同 contract.pdf";
+  e.page = 2;
+  e.templateId = "tpl-0001";
+  e.text = "EXAMPLE TRADING\tCO\nLTD \\ 合同专用章";
+  e.cert = "CN=Alice 123, O=Example";
+  e.user = "tester";
+  e.result = "signed";
+  CHECK(appendSealLog(path, e));
+  e.page = 3;
+  e.result = "failed: wrong password";
+  CHECK(appendSealLog(path, e));
+  e.page = 4;
+  e.result = "signed";
+  CHECK(appendSealLog(path, e));
+  CHECK(readSealLog(path, &got, &bad));
+  CHECK(got.size() == 3 && bad == -1);
+  if (got.size() != 3) return;
+  CHECK(got[0].text == e.text && got[0].file == e.file && got[0].page == 2 && got[1].result == "failed: wrong password");
+  CHECK(got[0].time.size() >= 19 && got[0].cert == e.cert && got[2].templateId == "tpl-0001");
+  Bytes raw;
+  CHECK(fileio::readAll(path, &raw));
+  std::string text(raw.begin(), raw.end());
+  auto rewrite = [&](const std::string& t) {
+    Bytes b(t.begin(), t.end());
+    CHECK(fileio::writeAll(path, b));
+    CHECK(readSealLog(path, &got, &bad));
+    return bad;
+  };
+  // an edited field in line 2 (page 3 -> 9)
+  std::string edited = text;
+  size_t l2 = edited.find('\n') + 1;
+  size_t pageAt = edited.find("\t3\t", l2);
+  edited[pageAt + 1] = '9';
+  CHECK(rewrite(edited) == 1);
+  // line 2 removed: line 3 no longer follows its predecessor
+  std::string removed = text.substr(0, l2) + text.substr(text.find('\n', l2) + 1);
+  CHECK(rewrite(removed) == 1);
+  // lines swapped
+  size_t l3 = text.find('\n', l2) + 1;
+  std::string swapped = text.substr(l2, l3 - l2) + text.substr(0, l2) + text.substr(l3);
+  CHECK(rewrite(swapped) == 0);
+  // the intact log still checks, and appending after a damaged one records the use
+  CHECK(rewrite(text) == -1);
+  rewrite(edited);
+  CHECK(appendSealLog(path, e));
+  CHECK(readSealLog(path, &got, &bad) && got.size() == 4 && bad == 1);
+  fileio::remove(path);
+  CHECK(!osUserName().empty());
 }
 
 int main() {

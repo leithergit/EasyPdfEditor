@@ -15,6 +15,7 @@
 #include "easypdf/document.h"
 #include "easypdf/signature.h"
 #include "easypdf/ocr.h"
+#include "easypdf/seallog.h"
 #include "easypdf/structure.h"
 #include "easypdf/xfa.h"
 #include "fileio.h"
@@ -62,7 +63,7 @@ struct Args {
 const std::set<std::string> kFlags = {
     "a4", "case", "word", "no-print", "no-copy", "no-modify", "incremental", "linearize",
     "ellipse", "retag", "comments", "bookmarks", "forms", "keep-metadata", "keep-attachments",
-    "keep-js", "arrow", "no-border", "force"};
+    "keep-js", "arrow", "no-border", "force", "record-host"};
 // Options that take several values (joined with spaces), e.g. --rect PAGE X1 Y1 X2 Y2.
 const std::map<std::string, int> kArity = {{"rect", 5}};
 
@@ -379,6 +380,11 @@ Digital signatures (need the "sign" plugin in plugins/sign next to the program)
   sign IN OUT (--pfx F.p12 --password PW | --cert ID [--password PIN]) [--reason R]
         [--location L] [--contact C] [--name N] [--field NAME]
         [--visible PAGE,X,Y,W,H] [--image IMG] [--font F.ttf]   adds a signature (incremental)
+  stamp-sign IN OUT --page N [--annot I | --rect PAGE X1 Y1 X2 Y2] (--pfx F.p12 --password PW | --cert ID)
+        [--reason R] [--location L] [--template ID] [--user U] [--record-host] [--log FILE]
+                                        sign with a stamp as the visible seal (default: the
+                                        page's top stamp); --log appends to a usage log
+  seal-log FILE                         list a usage log and check its chain (exit 3: changed)
   verify IN                             check every signature; exit 0 when all are valid
 )";
 }
@@ -1220,6 +1226,90 @@ static int run(int argc, char** argv) {
     return writeBytes(p[1], out);
   }
 
+  if (cmd == "stamp-sign") {
+    if (!need(2)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int pg = -1, idx = a.geti("annot", -1);
+    PointF at{0, 0};
+    bool byPoint = false;
+    if (a.has("rect")) {
+      float v[5];
+      if (std::sscanf(a.get("rect").c_str(), "%f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5)
+        return fail("--rect wants PAGE X1 Y1 X2 Y2");
+      pg = pageArg(*d, std::to_string(int(v[0])));
+      at = PointF{(v[1] + v[3]) / 2, (v[2] + v[4]) / 2};
+      byPoint = true;
+    } else {
+      pg = pageArg(*d, a.get("page", "1"));
+    }
+    if (pg < 0) return 1;
+    int found = -1;
+    for (const AnnotInfo& x : d->annotations(pg)) {
+      if (x.type != AnnotType::Stamp) continue;
+      RectF r = x.rect.normalized();
+      if (idx >= 0 ? x.index == idx
+                   : !byPoint || (at.x >= r.left && at.x <= r.right && at.y >= r.bottom && at.y <= r.top))
+        found = x.index;  // the last match is the top one
+    }
+    AnnotProps props;
+    if (found < 0 || !d->annotProps(pg, found, &props) || props.isTextBox)
+      return fail("no stamp found on page " + std::to_string(pg + 1));
+    SignOptions o;
+    o.pfxPath = a.get("pfx");
+    o.certId = a.get("cert");
+    o.password = a.get("password");
+    if (o.pfxPath.empty() && o.certId.empty()) return fail("give --pfx FILE or --cert ID");
+    o.page = pg;
+    o.sealAnnot = found;
+    o.sealText = props.ringText.empty() ? props.text : props.text.empty() ? props.ringText : props.ringText + " " + props.text;
+    o.reason = a.get("reason", o.sealText.empty() ? "Seal" : "Seal: " + o.sealText);
+    o.location = a.get("location");
+    o.sealTemplate = a.get("template");
+    o.sealUser = a.get("user", osUserName());
+    if (a.has("record-host")) o.sealHost = hostName();
+    Bytes in, out;
+    if (!readBytes(p[0], &in)) return 1;
+    std::string err;
+    const bool ok = signPdf(in, o, &out, &err);
+    int rc = ok ? writeBytes(p[1], out) : fail("signing", err);
+    if (a.has("log")) {
+      SealLogEntry e;
+      e.file = baseName(p[1]);
+      e.page = pg + 1;
+      e.templateId = o.sealTemplate;
+      e.text = o.sealText;
+      std::vector<SignatureInfo> sigs;
+      if (ok && rc == 0) verifySignatures(out, &sigs);
+      if (!sigs.empty()) e.cert = sigs.back().signer.empty() ? sigs.back().name : sigs.back().signer;
+      e.user = o.sealUser;
+      e.result = ok && rc == 0 ? "signed" : "failed: " + (err.empty() ? std::string("cannot write the file") : err);
+      std::string lerr;
+      if (!appendSealLog(a.get("log"), e, &lerr)) std::cerr << "warning: usage log: " << lerr << "\n";
+    }
+    return rc;
+  }
+
+  if (cmd == "seal-log") {
+    if (!need(1)) return 1;
+    std::vector<SealLogEntry> log;
+    int bad = -1;
+    std::string err;
+    if (!readSealLog(p[0], &log, &bad, &err)) return fail(err);
+    for (size_t i = 0; i < log.size(); ++i) {
+      const SealLogEntry& e = log[i];
+      std::cout << (bad >= 0 && int(i) >= bad ? "! " : "  ") << e.time << "  " << e.file << "  p" << e.page << "  "
+                << e.text << (e.templateId.empty() ? "" : " [" + e.templateId + "]") << "  " << e.cert << "  "
+                << e.user << "  " << e.result << "\n";
+    }
+    if (bad >= 0) {
+      std::cout << log.size() << " entries; entry " << bad + 1 << " was changed, or one before it removed\n";
+      return 3;
+    }
+    std::cout << log.size() << " entries, chain intact\n";
+    return 0;
+  }
+
   if (cmd == "verify") {
     if (!need(1)) return 1;
     Bytes in;
@@ -1241,6 +1331,10 @@ static int run(int argc, char** argv) {
                 << (s.coversWholeFile ? ", covers the whole file" : "") << "\n";
       if (s.page >= 0)
         std::cout << "  field:     page " << s.page + 1 << (s.visible ? ", visible" : ", invisible") << "\n";
+      if (s.seal)
+        std::cout << "  seal:      " << s.sealText << (s.sealTemplate.empty() ? "" : " [" + s.sealTemplate + "]")
+                  << (s.sealUser.empty() ? "" : ", used by " + s.sealUser)
+                  << (s.sealHost.empty() ? "" : " on " + s.sealHost) << "\n";
       if (s.laterChanges == LaterChanges::Signatures) std::cout << "  later:     only signatures were added\n";
       if (!s.message.empty()) std::cout << "  note:      " << s.message << "\n";
       if (s.status != SignatureStatus::Valid) ++bad;

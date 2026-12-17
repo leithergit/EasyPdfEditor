@@ -200,8 +200,9 @@ std::string nameOf(QOH d, const char* key) {
 }
 
 // Collects the indirect objects reachable from `o` (itself included) for which `take` is true;
-// the walk does not go through other objects. Explicit stack, bounded (DEV_RULES).
-void collectNew(QOH o, const std::function<bool(const QPDFObjGen&)>& take, std::set<QPDFObjGen>* out) {
+// the walk does not go through other objects. Explicit stack, bounded (DEV_RULES): false when
+// the bound stopped it.
+bool collectNew(QOH o, const std::function<bool(const QPDFObjGen&)>& take, std::set<QPDFObjGen>* out) {
   std::vector<QOH> todo{o};
   std::set<QPDFObjGen> seen;
   for (size_t n = 0; !todo.empty() && n < kMaxNodes; ++n) {
@@ -218,6 +219,7 @@ void collectNew(QOH o, const std::function<bool(const QPDFObjGen&)>& take, std::
       for (int i = 0; i < x.getArrayNItems(); ++i) todo.push_back(x.getArrayItem(i));
     }
   }
+  return todo.empty();
 }
 
 // What a later incremental update may do without touching what was signed (see LaterChanges in
@@ -483,8 +485,20 @@ LaterChanges laterChanges(const Bytes& pdf, size_t end, QPDF& full, std::string*
     }
     if (!fine) note(kindOf(a) + " " + std::to_string(og.getObj()));
   }
+  // A new object that is not accepted counts only when the document can reach it. Objects the
+  // signed revision already had cannot refer to it (that is the "referred to before signing"
+  // check below), so it is reachable only through the trailer, a changed object or a new object
+  // that is reachable itself. Left-over objects nothing refers to (a stamp an earlier update
+  // placed and a seal then replaced, objects a viewer leaves behind) are never shown.
+  std::set<QPDFObjGen> live, from(changed.begin(), changed.end());
+  QOH roots = QOH::newArray();
+  roots.appendItem(nt);
+  for (const QPDFObjGen& og : changed) roots.appendItem(full.getObject(og));
+  for (const QPDFObjGen& og : ok) roots.appendItem(full.getObject(og));
+  if (!collectNew(roots, [&](const QPDFObjGen& g) { return isFresh(g) || from.count(g); }, &live))
+    live = c.fresh;  // too large to follow: every new object counts
   for (const QPDFObjGen& og : c.fresh)
-    if (!ok.count(og)) note(kindOf(full.getObject(og)) + " " + std::to_string(og.getObj()) + " added");
+    if (!ok.count(og) && live.count(og)) note(kindOf(full.getObject(og)) + " " + std::to_string(og.getObj()) + " added");
 
   // An object of the signed revision that refers to a number it did not define, defined later
   // (e.g. a page drawing an XObject that a later "signature appearance" provides).
@@ -590,6 +604,12 @@ std::vector<SignatureInfo> readSigs(const Bytes& pdf, QPDF& q) {
       s.filter = d.getKey("/Filter").isName() ? d.getKey("/Filter").getName().substr(1) : std::string();
       s.subFilter = d.getKey("/SubFilter").isName() ? d.getKey("/SubFilter").getName().substr(1) : std::string();
       s.type = d.getKey("/Type").isName() ? d.getKey("/Type").getName().substr(1) : "Sig";
+      QOH seal = d.getKey("/EasyPdfSeal");
+      s.seal = seal.isDictionary();
+      s.sealTemplate = str(seal.getKey("/Template"));
+      s.sealText = str(seal.getKey("/Text"));
+      s.sealUser = str(seal.getKey("/User"));
+      s.sealHost = str(seal.getKey("/Host"));
     };
     readDetails(v);
     QOH contents = v.getKey("/Contents");
@@ -896,7 +916,8 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
     if (error) *error = "the document has no pages";
     return false;
   }
-  const int pageIndex = o.visible ? o.page : 0;
+  const bool seal = o.sealAnnot >= 0;
+  const int pageIndex = o.visible || seal ? o.page : 0;
   if (pageIndex < 0 || pageIndex >= int(pages.size())) {
     if (error) *error = "page out of range";
     return false;
@@ -976,14 +997,37 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
   widget.replaceKey("/F", QOH::newInteger(132));  // Print | Locked
   widget.replaceKey("/P", page);
   RectF r = o.visible ? o.rect.normalized() : RectF{};
+  // A seal: the stamp annotation whose place, look and position the signature takes.
+  QOH annots = page.getKey("/Annots"), stamp;
+  if (seal) {
+    if (annots.isArray() && o.sealAnnot < annots.getArrayNItems()) stamp = annots.getArrayItem(o.sealAnnot);
+    QOH n = stamp.isDictionary() ? stamp.getKey("/AP") : QOH::newNull();
+    n = n.isDictionary() ? n.getKey("/N") : QOH::newNull();
+    QOH sr = stamp.isDictionary() ? stamp.getKey("/Rect") : QOH::newNull();
+    double v4[4] = {0, 0, 0, 0};
+    bool good = stamp.isDictionary() && nameOf(stamp, "/Subtype") == "/Stamp" && n.isStream() && n.isIndirect() && sr.isArray() &&
+                sr.getArrayNItems() == 4;
+    for (int i = 0; good && i < 4; ++i) {
+      good = sr.getArrayItem(i).isNumber();
+      if (good) v4[i] = sr.getArrayItem(i).getNumericValue();
+    }
+    r = RectF{float(v4[0]), float(v4[3]), float(v4[2]), float(v4[1])}.normalized();
+    if (!good || r.width() < 1 || r.height() < 1) {
+      if (error) *error = "the stamp to sign was not found";
+      return false;
+    }
+    QOH ap = QOH::newDictionary();
+    ap.replaceKey("/N", n);  // the stamp's own appearance stream, shared, not copied
+    widget.replaceKey("/AP", ap);
+  }
   QOH rect = QOH::newArray();
   for (double v : {double(r.left), double(r.bottom), double(r.right), double(r.top)})
     rect.appendItem(QOH::newReal(v, 2));
-  widget.replaceKey("/Rect", rect);
+  widget.replaceKey("/Rect", seal ? stamp.getKey("/Rect") : rect);  // a seal: exactly the stamp's
 
   Bytes apBytes;  // apDoc reads from it
   QPDF apDoc;     // must outlive the writing: copied streams read their data from it
-  if (o.visible) {
+  if (o.visible && !seal) {
     if (r.width() < 4 || r.height() < 4) {
       if (error) *error = "the signature rectangle is too small";
       return false;
@@ -1014,8 +1058,17 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
     collectNew(form, [firstNew](const QPDFObjGen& g) { return g.getObj() >= firstNew; }, &created);
   }
   // page /Annots
-  QOH annots = page.getKey("/Annots");
-  if (annots.isArray() && annots.isIndirect()) {
+  if (seal) {
+    // The widget takes the stamp's place (same stacking order); popups of the stamp go with it.
+    annots.setArrayItem(o.sealAnnot, widget);
+    if (stamp.isIndirect())
+      for (int i = annots.getArrayNItems(); i-- > 0;) {
+        QOH x = annots.getArrayItem(i);
+        if (x.isDictionary() && x.getKey("/Parent").isIndirect() && x.getKey("/Parent").getObjGen() == stamp.getObjGen())
+          annots.eraseItem(i);
+      }
+    changed.insert(annots.isIndirect() ? annots.getObjGen() : page.getObjGen());
+  } else if (annots.isArray() && annots.isIndirect()) {
     annots.appendItem(widget);
     changed.insert(annots.getObjGen());
   } else {
@@ -1059,6 +1112,14 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
       if (!o.reason.empty()) w.add(" /Reason " + pdfString(o.reason));
       if (!o.location.empty()) w.add(" /Location " + pdfString(o.location));
       if (!o.contactInfo.empty()) w.add(" /ContactInfo " + pdfString(o.contactInfo));
+      if (!o.sealTemplate.empty() || !o.sealText.empty() || !o.sealUser.empty() || !o.sealHost.empty() || seal) {
+        w.add(" /EasyPdfSeal <<");
+        if (!o.sealTemplate.empty()) w.add(" /Template " + pdfString(o.sealTemplate));
+        if (!o.sealText.empty()) w.add(" /Text " + pdfString(o.sealText));
+        if (!o.sealUser.empty()) w.add(" /User " + pdfString(o.sealUser));
+        if (!o.sealHost.empty()) w.add(" /Host " + pdfString(o.sealHost));
+        w.add(" >>");
+      }
       w.add(" /Prop_Build << /App << /Name /EasyPdfEditor >> >> >>");
     } else if (obj.isStream()) {
       std::string data = rawData(obj);

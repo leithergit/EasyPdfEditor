@@ -6,6 +6,7 @@
 #include <QStatusBar>
 
 #include "convertdialogs.h"
+#include "easypdf/annotprops.h"
 #include "mainwindow.h"
 #include "ocrdialogs.h"
 #include "signdialogs.h"
@@ -54,6 +55,46 @@ void MainWindow::signDigitally() {
   if (signDocumentDialog(this, *cur_->doc, cur_->path, &signedPath, view_->currentPage(), nullptr, cjkFont_))
     openResult(signedPath);  // the signed copy, in a tab of its own (or this tab, signed in place)
 }
+
+// The text a seal is known by: ring text and centre text, or the stamp's comment (a picture).
+static QString sealText(const AnnotProps& p, const std::string& contents) {
+  QString ring = QString::fromStdString(p.ringText).simplified(), text = QString::fromStdString(p.text).simplified();
+  QString t = ring.isEmpty() ? text : text.isEmpty() ? ring : ring + ' ' + text;
+  return t.isEmpty() ? QString::fromStdString(contents).simplified() : t;
+}
+
+// The template a stamp was placed from. TODO(p7-vault merge): return the props' template id
+// (QString::fromStdString(p.templateId)) once AnnotProps carries it.
+static QString sealTemplateId(const AnnotProps& p) { return QString::fromStdString(p.templateId); }
+
+void MainWindow::stampAndSign(int page, int index) {
+  if (!cur_) return;
+  if (page < 0) page = view_->selectedAnnotPage(), index = view_->selectedAnnotIndex();
+  Document& d = *cur_->doc;
+  AnnotProps props;
+  std::string contents;
+  bool stamp = false;
+  if (page >= 0)
+    for (const AnnotInfo& a : d.annotations(page))
+      if (a.index == index) stamp = a.type == AnnotType::Stamp, contents = a.contents;
+  if (stamp && d.annotProps(page, index, &props) && props.isTextBox) stamp = false;
+  if (!stamp) {
+    QMessageBox::information(this, tr("Stamp and Sign"),
+                             tr("Select a stamp on the page first (or right-click it), then choose Stamp and Sign."));
+    return;
+  }
+  SealRequest r;
+  r.page = page;
+  r.annot = index;
+  r.text = sealText(props, contents);
+  r.templateId = sealTemplateId(props);
+  markChanged(cur_);
+  QString signedPath;
+  if (signDocumentDialog(this, d, cur_->path, &signedPath, page, nullptr, cjkFont_, &r))
+    openResult(signedPath);  // the sealed copy (or this tab, sealed in place)
+}
+
+void MainWindow::showSealLog() { showSealLogDialog(this); }
 
 void MainWindow::showSignatures() {
   markChanged(cur_);

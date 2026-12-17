@@ -423,7 +423,9 @@ void MainWindow::buildUi() {
   act(docMenu, tr("Show Recognised Text (OC&R)..."), &MainWindow::recognizedText);
   docMenu->addSeparator();
   act(docMenu, tr("Sign &Digitally..."), &MainWindow::signDigitally, {}, "sign");
+  act(docMenu, tr("Stamp and Sig&n..."), [this] { stampAndSign(); });
   act(docMenu, tr("Show Si&gnatures..."), &MainWindow::showSignatures);
+  act(docMenu, tr("Seal &Usage Log..."), &MainWindow::showSealLog, {}, {}, false);
   docMenu->addSeparator();
   act(docMenu, tr("Apply &Redactions..."), &MainWindow::applyRedactions, {}, "redact");
   act(docMenu, tr("&Search && Redact..."), &MainWindow::searchRedact, {}, "find-replace");
