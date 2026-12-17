@@ -24,6 +24,14 @@ static long rssKb() {
   return -1;
 }
 
+static long pssKb() {  // proportional set size: shared library pages split between processes
+  QFile f("/proc/self/smaps_rollup");
+  if (!f.open(QIODevice::ReadOnly)) return -1;
+  for (const QByteArray& l : f.readAll().split('\n'))
+    if (l.startsWith("Pss:")) return l.mid(4).trimmed().split(' ').value(0).toLong();
+  return -1;
+}
+
 static void settle(int ms = 0) {
   QElapsedTimer t;
   t.start();
@@ -142,8 +150,25 @@ int main(int argc, char** argv) {
       QApplication::processEvents();
     }
     settle(50);
-    std::printf("      scrolled %d pages %.1f ms: memory +%.1f MB, %d pages parsed\n", to - from,
-                t.nsecsElapsed() / 1e6, (rssKb() - rss0) / 1024.0, view->document()->loadedPageCount());
+    std::printf("      scrolled %d pages %.1f ms: memory +%.1f MB, %d pages parsed, %d rendered "
+                "pages cached, %d reloads\n", to - from, t.nsecsElapsed() / 1e6,
+                (rssKb() - rss0) / 1024.0, view->document()->loadedPageCount(), view->cachedPages(),
+                view->document()->reloadCount());
+    // 50 jumps to far-apart pages (a fixed sequence), each painted.
+    t.restart();
+    unsigned seed = 12345;
+    const int pages = view->document()->pageCount();
+    for (int k = 0; k < 50; ++k) {
+      seed = seed * 1103515245u + 12345u;
+      view->goToPage(int((seed >> 8) % unsigned(pages)));
+      view->viewport()->repaint();
+      QApplication::processEvents();
+    }
+    settle(50);
+    std::printf("      50 page jumps %.1f ms: memory +%.1f MB (resident %.1f MB, Pss %.1f MB)\n",
+                t.nsecsElapsed() / 1e6, (rssKb() - rss0) / 1024.0, rssKb() / 1024.0,
+                pssKb() / 1024.0);
+    std::fflush(stdout);
     if (qEnvironmentVariableIsSet("BENCH_NO_SNAPSHOT")) continue;
     t.restart();  // what an undo snapshot costs (MainWindow::snapshot)
     const size_t snap = view->document()->saveToMemory().size();

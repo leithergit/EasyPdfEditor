@@ -444,10 +444,17 @@ static std::vector<uint8_t> fileBytes(const std::string& path) {
 TEST(stream_threshold) {
   auto d = makeTextDoc(2);
   CHECK(d->save("t_small.pdf"));
-  setStreamMinMb(nullptr);  // default 32 MB: a small file is read into memory
+  setStreamMinMb("32");  // under the limit: read into memory
   auto m = Document::open("t_small.pdf");
   CHECK(m && !m->isStreamed() && m->sourcePath() == "t_small.pdf");
   CHECK(m && !m->streamsFrom("t_small.pdf"));
+  setStreamMinMb(nullptr);  // default: 32 MB on Windows, every file streamed elsewhere (0.5)
+  auto def = Document::open("t_small.pdf");
+#ifdef _WIN32
+  CHECK(def && !def->isStreamed());
+#else
+  CHECK(def && def->isStreamed());
+#endif
   setStreamMinMb("0");
   auto s = Document::open("t_small.pdf");
   CHECK(s && s->isStreamed() && s->streamsFrom("t_small.pdf") && !s->streamsFrom("t_text.pdf"));
@@ -640,6 +647,129 @@ TEST(stream_encrypted) {
   CHECK(p && !p->isEncrypted() && p->annotations(0).size() == 1);
 }
 #endif
+
+// --------------------------------------------------------------- reload (0.5, memory)
+// 3 pages; bookmarks A (A1, A2 (A2a)), B, C (C1).
+static std::string outlinePdf() {
+  return buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+      "/Resources << /Font << /F1 17 0 R >> >> >>",
+      stream("", "BT /F1 24 Tf 72 700 Td (Alpha page one) Tj ET"),
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R "
+      "/Resources << /Font << /F1 17 0 R >> >> >>",
+      stream("", "BT /F1 24 Tf 72 700 Td (Alpha page two) Tj ET"),
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R "
+      "/Resources << /Font << /F1 17 0 R >> >> >>",
+      stream("", "BT /F1 24 Tf 72 700 Td (Alpha page three) Tj ET"),
+      "<< /Type /Outlines /First 10 0 R /Last 12 0 R /Count 3 >>",
+      "<< /Title (A) /Parent 9 0 R /Next 11 0 R /First 13 0 R /Last 14 0 R /Count 2 "
+      "/Dest [3 0 R /Fit] >>",
+      "<< /Title (B) /Parent 9 0 R /Prev 10 0 R /Next 12 0 R /Dest [5 0 R /Fit] >>",
+      "<< /Title (C) /Parent 9 0 R /Prev 11 0 R /First 16 0 R /Last 16 0 R /Count 1 "
+      "/Dest [7 0 R /Fit] >>",
+      "<< /Title (A1) /Parent 10 0 R /Next 14 0 R /Dest [3 0 R /Fit] >>",
+      "<< /Title (A2) /Parent 10 0 R /Prev 13 0 R /First 15 0 R /Last 15 0 R /Count 1 "
+      "/Dest [5 0 R /Fit] >>",
+      "<< /Title (A2a) /Parent 14 0 R /Dest [7 0 R /Fit] >>",
+      "<< /Title (C1) /Parent 12 0 R /Dest [7 0 R /Fit] >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  });
+}
+
+static void writeText(const std::string& path, const std::string& s) {
+  std::ofstream(path, std::ios::binary) << s;
+}
+
+TEST(reload_keeps_content_and_frees) {
+  writeText("t_reload.pdf", outlinePdf());
+  setStreamMinMb("0");
+  auto d = Document::open("t_reload.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(d && d->isStreamed());
+  if (!d) return;
+  CHECK(d->canReload() && d->reloadCount() == 0);
+  for (int i = 0; i < 3; ++i) CHECK(!d->pageText(i).empty());
+  const uint64_t scanned = d->parsedBytes();
+  CHECK(scanned > 0 && d->loadedPageCount() == 3);
+  std::string err;
+  CHECK(d->reload(&err));
+  CHECK(d->reloadCount() == 1 && d->loadedPageCount() == 0);
+  CHECK(d->parsedBytes() < scanned);  // only what reopening read
+  CHECK(d->pageCount() == 3);
+  CHECK(d->pageText(2).find("Alpha page three") != std::string::npos);
+  CHECK(darkPixels(d->renderPage(1, 1.0f)) > 100);
+  auto top = d->outlineChildren();
+  CHECK(top.size() == 3 && top[0].title == "A" && top[2].page == 2);
+  // Handles found again without titles, in the same order as outlineChildren.
+  auto handles = d->outlineChildHandles(nullptr);
+  CHECK(handles.size() == 3 && handles[0] == top[0].handle && handles[2] == top[2].handle);
+  auto a = d->outlineChildren(handles[0]);
+  CHECK(a.size() == 2 && a[1].title == "A2" && a[1].hasChildren);
+  CHECK(d->outlineChildHandles(a[1].handle).size() == 1);
+  CHECK(d->outlineChildHandles(handles[1]).empty());
+  // In memory, from the bytes it was opened from.
+  auto m = Document::openMemory(fileBytes("t_reload.pdf"));
+  CHECK(m && m->canReload() && m->parsedBytes() == 0);
+  CHECK(m && m->pageText(0).find("Alpha page one") != std::string::npos);
+  CHECK(m && m->reload() && m->pageText(1).find("Alpha page two") != std::string::npos);
+  CHECK(!Document::createNew()->canReload());
+}
+
+TEST(reload_refused_after_any_change) {
+  writeText("t_reload2.pdf", outlinePdf());
+  setStreamMinMb("0");
+  auto e = Document::open("t_reload2.pdf");  // an edit
+  auto s = Document::open("t_reload2.pdf");  // an edit, then saved: no longer modified()
+  auto f = Document::open("t_reload2.pdf");  // modified, then marked unmodified
+  auto g = Document::open("t_reload2.pdf");  // marked by the GUI
+  setStreamMinMb(nullptr);
+  CHECK(e && s && f && g);
+  if (!e || !s || !f || !g) return;
+  CHECK(e->addNote(0, {100, 100}, "kept"));
+  CHECK(!e->canReload() && !e->reload());
+  CHECK(e->annotations(0).size() == 1 && e->reloadCount() == 0);
+  CHECK(s->addNote(0, {100, 100}, "saved"));
+  CHECK(s->save("t_reload2_copy.pdf") && !s->modified());
+  CHECK(!s->canReload());
+  CHECK(f->rotatePage(0, 1));
+  f->setModified(false);
+  CHECK(!f->canReload());
+  g->markEdited();
+  CHECK(!g->canReload());
+  // Form input: a focused field may hold typed text that is not in the document yet.
+  auto form = makeFormDoc();
+  CHECK(form && form->canReload());
+  if (form) form->formMouseDown(0, {200, 710});
+  CHECK(form && !form->canReload() && !form->reload());
+}
+
+TEST(reload_budget) {
+  writeText("t_reload3.pdf", outlinePdf());
+  setStreamMinMb("0");
+  auto d = Document::open("t_reload3.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(d);
+  if (!d) return;
+  CHECK(Document::parseBudget() == 0);  // off unless a program sets it (the GUI does)
+  for (int i = 0; i < 3; ++i) d->pageText(i);
+  CHECK(!d->overParseBudget() && !d->reloadIfOverBudget());
+  Document::setParseBudget(d->parsedBytes() + (uint64_t(1) << 20));
+  CHECK(!d->overParseBudget());
+  Document::setParseBudget(1);
+  CHECK(d->overParseBudget() && d->reloadIfOverBudget() && d->reloadCount() == 1);
+  // A search reloads between pages and still finds every hit, with its rectangles.
+  const auto hits = d->search("Alpha");
+  CHECK(hits.size() == 3 && d->reloadCount() > 1);
+  for (const auto& h : hits) CHECK(!h.rects.empty() && h.charCount == 5);
+  // Never for a changed document.
+  CHECK(d->addNote(0, {100, 100}, "x"));
+  const int n = d->reloadCount();
+  CHECK(d->search("Alpha").size() == 3 && d->reloadCount() == n);
+  CHECK(!d->overParseBudget() && d->annotations(0).size() == 1);
+  Document::setParseBudget(0);
+}
 
 int main() {
   initLibrary();

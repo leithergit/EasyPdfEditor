@@ -201,6 +201,7 @@ void Sidebar::refreshTags() {
   // The walk loaded every page: release the ones nobody had loaded.
   for (int i = 0; i < int(loaded.size()); ++i)
     if (!loaded[i]) doc_->releasePage(i);
+  doc_->reloadIfOverBudget();  // 0.5: frees what the walk parsed (an untouched document)
   std::vector<QTreeWidgetItem*> stack;
   for (const TagNode& n : nodes) {
     stack.resize(std::min<size_t>(stack.size(), size_t(std::max(0, n.depth))));
@@ -346,6 +347,7 @@ void Sidebar::ensureOutline() {
   if (!outlineStale_) return;
   outlineStale_ = false;
   if (!doc_) return;
+  outlineGen_ = doc_->reloadCount();
   addOutlineLevel(nullptr, nullptr);
   if (outline_->topLevelItemCount() <= kExpandTopLevel)
     for (int i = 0; i < outline_->topLevelItemCount(); ++i)
@@ -372,6 +374,7 @@ void Sidebar::recordEdit(OutlineEdit::Op op, QTreeWidgetItem* it) {
     e.path.insert(e.path.begin(), c->parent() ? c->parent()->indexOfChild(c)
                                               : outline_->indexOfTopLevelItem(c));
   bookmarkEdits_.push_back(std::move(e));
+  if (doc_) doc_->markEdited();  // the tree no longer mirrors the file: no reload (handles)
 }
 
 void Sidebar::addBookmark(const QString& title, int page, QTreeWidgetItem* after) {
@@ -454,12 +457,39 @@ void Sidebar::addOutlineLevel(QTreeWidgetItem* parent, const void* handle) {
 }
 
 void Sidebar::loadBookmarkChildren(QTreeWidgetItem* it) {
+  remapBookmarkHandles();
   const QVariant h = it ? it->data(0, HandleRole) : QVariant();
   if (!h.isValid() || !doc_) return;
   it->setData(0, HandleRole, QVariant());  // read once
   it->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
   const void* handle = reinterpret_cast<const void*>(h.value<quintptr>());
   if (loadedBookmarks_.insert(handle).second) addOutlineLevel(it, handle);  // else: a loop
+}
+
+// 0.5: the document was reopened (Document::reload) since the tree was read: its bookmark
+// handles are gone. The tree still mirrors the file (a reload needs an untouched document), so
+// walk the read levels again by position, without titles, and swap in the new handles.
+void Sidebar::remapBookmarkHandles() {
+  if (!doc_ || outlineGen_ == doc_->reloadCount()) return;
+  outlineGen_ = doc_->reloadCount();
+  loadedBookmarks_.clear();
+  std::vector<std::pair<QTreeWidgetItem*, const void*>> stack{{nullptr, nullptr}};
+  while (!stack.empty()) {  // explicit stack: only levels already read, so bounded depth
+    const auto [parent, handle] = stack.back();
+    stack.pop_back();
+    const int n = parent ? parent->childCount() : outline_->topLevelItemCount();
+    if (n == 0) continue;
+    if (parent) loadedBookmarks_.insert(handle);
+    const std::vector<const void*> kids = doc_->outlineChildHandles(handle);
+    for (int i = 0; i < n; ++i) {
+      QTreeWidgetItem* it = parent ? parent->child(i) : outline_->topLevelItem(i);
+      const void* k = i < int(kids.size()) ? kids[size_t(i)] : nullptr;
+      if (it->data(0, HandleRole).isValid())
+        it->setData(0, HandleRole, k ? QVariant::fromValue(quintptr(k)) : QVariant());
+      else if (k && it->childCount())
+        stack.emplace_back(it, k);
+    }
+  }
 }
 
 void Sidebar::loadAllBookmarks() {
@@ -526,7 +556,7 @@ bool Sidebar::visibleThumbRows(int* first, int* last) const {
 
 void Sidebar::renderThumbnail(int row) {
   const bool loaded = doc_->isPageLoaded(row);
-  QImage qi = PageView::toQImage(doc_->renderThumbnail(row, kThumb), night_);
+  QImage qi = PageView::toPageImage(doc_->renderThumbnail(row, kThumb), night_);
   if (!loaded) doc_->releasePage(row);  // a thumbnail does not keep a parsed page in memory
   if (qi.isNull()) qi = QImage(1, 1, QImage::Format_RGB32);  // keep the row's size below
   if (!thumbState_[size_t(row)]) ++thumbsRendered_;
@@ -577,6 +607,7 @@ void Sidebar::renderSomeThumbnails() {
     rendered = true;
   }
   if (thumbsRendered_ > kMaxThumbs) dropFarThumbnails((first + last) / 2);
+  doc_->reloadIfOverBudget();  // 0.5: between batches no page handle is in use
   if (!rendered) thumbTimer_.stop();  // everything near the view is current
 }
 
@@ -661,6 +692,7 @@ void Sidebar::scanSomeComments() {
   const int n = doc_->pageCount();
   while (nextCommentPage_ < n && t.elapsed() < kSliceMs)
     addCommentRows(nextCommentPage_++, comments_->topLevelItemCount());
+  doc_->reloadIfOverBudget();  // 0.5: frees the pages this scan parsed (an untouched document)
   if (nextCommentPage_ >= n) {
     nextCommentPage_ = -1;
     commentTimer_.stop();

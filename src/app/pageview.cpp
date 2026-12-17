@@ -22,6 +22,9 @@ namespace {
 constexpr int kMargin = 16;
 constexpr int kSpacing = 12;
 constexpr int kCacheSize = 24;
+// 0.5: rendered pages are also bounded by bytes (24 full-width pages were 120 MB on a 1280 px
+// window, ~700 MB on a Retina screen); the pages on screen are always kept.
+constexpr qint64 kCacheBytes = qint64(64) << 20;
 
 // Qt key -> PDFium FWL virtual key code.
 int toFwlKey(int key) {
@@ -240,6 +243,12 @@ QRectF PageView::toViewport(int page, const RectF& rr) {
   return QRectF(a, b).normalized();
 }
 
+qint64 PageView::cachedBytes() const {
+  qint64 bytes = 0;
+  for (const QPixmap& c : cache_) bytes += qint64(c.width()) * c.height() * 4;
+  return bytes;
+}
+
 QPixmap PageView::pagePixmap(int page) {
   auto it = cache_.find(page);
   if (it != cache_.end()) {
@@ -248,11 +257,24 @@ QPixmap PageView::pagePixmap(int page) {
     return it.value();
   }
   const qreal dpr = devicePixelRatioF();
-  QPixmap pm = QPixmap::fromImage(toQImage(doc_->renderPage(page, float(zoom_ * dpr)), night_));
+  QPixmap pm = QPixmap::fromImage(toPageImage(doc_->renderPage(page, float(zoom_ * dpr)), night_));
   pm.setDevicePixelRatio(dpr);
   cache_.insert(page, pm);
   cacheOrder_.append(page);
-  while (cacheOrder_.size() > kCacheSize) cache_.remove(cacheOrder_.takeFirst());
+  // Oldest first, but never a page on screen (each paint asks for those again).
+  qint64 bytes = cachedBytes();
+  const QRect vis = viewport()->rect();
+  for (int i = 0; i < cacheOrder_.size() && (cacheOrder_.size() > kCacheSize || bytes > kCacheBytes);) {
+    const int old = cacheOrder_[i];
+    if (old == page || pageRectInViewport(old).intersects(vis)) {
+      ++i;
+      continue;
+    }
+    const QPixmap& c = cache_[old];
+    bytes -= qint64(c.width()) * c.height() * 4;
+    cache_.remove(old);
+    cacheOrder_.removeAt(i);
+  }
   return pm;
 }
 
@@ -265,19 +287,31 @@ bool PageView::isLatin(const QString& s) {
 QImage PageView::toQImage(const Image& img, bool invert) {
   QImage qi = QImage(img.pixels.data(), img.width, img.height, img.stride, QImage::Format_ARGB32)
                   .copy();
-  if (!invert) return qi;
+  if (invert) invertBrightness(&qi);
+  return qi;
+}
+
+QImage PageView::toPageImage(Image&& img, bool invert) {
+  if (img.isNull()) return QImage();
+  auto* px = new std::vector<uint8_t>(std::move(img.pixels));
+  QImage qi(px->data(), img.width, img.height, img.stride, QImage::Format_RGB32,
+            [](void* p) { delete static_cast<std::vector<uint8_t>*>(p); }, px);
+  if (invert) invertBrightness(&qi);
+  return qi;
+}
+
+void PageView::invertBrightness(QImage* qi) {
   // Night mode: invert the brightness but keep the hue ("smart invert"), so white paper turns
   // black while a blue link stays blue. Done once per render, never per paint.
-  for (int y = 0; y < qi.height(); ++y) {
-    auto* px = reinterpret_cast<QRgb*>(qi.scanLine(y));
-    for (int x = 0; x < qi.width(); ++x) {
+  for (int y = 0; y < qi->height(); ++y) {
+    auto* px = reinterpret_cast<QRgb*>(qi->scanLine(y));
+    for (int x = 0; x < qi->width(); ++x) {
       const int r = qRed(px[x]), g = qGreen(px[x]), b = qBlue(px[x]);
       const int d = 255 - 2 * ((r * 77 + g * 150 + b * 29) >> 8);
       px[x] = qRgba(qBound(0, r + d, 255), qBound(0, g + d, 255), qBound(0, b + d, 255),
                     qAlpha(px[x]));
     }
   }
-  return qi;
 }
 
 void PageView::setNightMode(bool on) {
@@ -441,6 +475,15 @@ void PageView::paintEvent(QPaintEvent*) {
     QMetaObject::invokeMethod(this, [this] {
       trimQueued_ = false;
       trimLoadedPages();
+    }, Qt::QueuedConnection);
+  }
+  // 0.5: an untouched document that PDFium has parsed too much of is reopened (frees it all);
+  // queued like the trim, and outside the paint.
+  if (!reloadQueued_ && doc_->overParseBudget()) {
+    reloadQueued_ = true;
+    QMetaObject::invokeMethod(this, [this] {
+      reloadQueued_ = false;
+      if (doc_) doc_->reloadIfOverBudget();
     }, Qt::QueuedConnection);
   }
   int cp = currentPage();

@@ -131,11 +131,11 @@ class Document {
   Document& operator=(const Document&) = delete;
 
   // Opening ----------------------------------------------------------------
-  // Files under 32 MB (env EASYPDF_STREAM_MIN_MB; 0 = always) are read into memory. Bigger
-  // ones are streamed: the file stays open (on Windows other programs may read it but not
-  // change it; a file another program has open for writing is read into memory instead) and
-  // PDFium reads the parts it needs. Saving over it works on every platform (see
-  // releaseFile). Windows: files over 2 GB are refused (PDFium's offsets are 32-bit there).
+  // Linux / macOS stream every file; Windows reads files under 32 MB into memory (env
+  // EASYPDF_STREAM_MIN_MB sets the limit everywhere; 0 = always stream). Streamed files stay
+  // open and PDFium reads the parts it needs (on Windows other programs may read it but not
+  // change it; a file another program has open for writing is read into memory instead).
+  // Saving over it works on every platform (see releaseFile). Windows: files over 2 GB are refused (PDFium's offsets are 32-bit there).
   static std::unique_ptr<Document> open(const std::string& path,
                                         const std::string& password = {},
                                         std::string* error = nullptr,
@@ -340,8 +340,41 @@ class Document {
   // Drops every cached page not in `keep` (sorted or not); bounds memory on long documents.
   void releasePagesExcept(const std::vector<int>& keep);
 
+  // Memory (0.5) -------------------------------------------------------------
+  // PDFium keeps every object it has parsed (page content, images, fonts) until the document
+  // closes, even after the pages are released: viewing or scanning thousands of pages of a big
+  // file would keep most of the file in memory. A document that no edit has touched is
+  // reopened instead (20-30 ms on a 500 MB file), which frees all of it. Page indices stay
+  // valid; page and text-page handles and bookmark handles (OutlineNode::handle) do not: holders
+  // of bookmark handles compare reloadCount().
+  // Bytes PDFium has read from the file since the document was (re)opened: about what it
+  // keeps parsed (counted for opened files; 0 for openMemory / createNew documents).
+  uint64_t parsedBytes() const;
+  // Opened from a file or bytes and not touched since: no editing call, no form input, no
+  // markEdited(), not modified.
+  bool canReload() const;
+  bool reload(std::string* error = nullptr);  // false (nothing changed) when !canReload()
+  int reloadCount() const { return reloads_; }
+  // Something may have changed the document that this class does not see (direct PDFium calls
+  // through handle(), a pending GUI edit): never reload it. The GUI calls this before every
+  // undo snapshot.
+  void markEdited() { edited_ = true; }
+  // Process-wide budget for parsedBytes() (0 = never reload, the default; the GUI sets one).
+  static void setParseBudget(uint64_t bytes);
+  static uint64_t parseBudget();
+  bool overParseBudget() const;  // parsedBytes() above the budget and canReload()
+  // Reloads when overParseBudget(). Call only where no page or text-page handle is in use
+  // (between the pages of a scan, after a paint). True when it reloaded.
+  bool reloadIfOverBudget();
+  // Handles of the bookmarks under `parent` (nullptr = top level), in order, without reading
+  // titles or destinations: re-finds bookmark handles after a reload.
+  std::vector<const void*> outlineChildHandles(const void* parent) const;
+
   bool modified() const { return modified_; }
-  void setModified(bool m) { modified_ = m; }
+  void setModified(bool m) {
+    if (m || modified_) edited_ = true;  // saved or not, it may differ from its source now
+    modified_ = m;
+  }
 
  private:
   struct FileSource;  // FPDF_FILEACCESS over an open file (document.cpp)
@@ -362,6 +395,9 @@ class Document {
   bool modified_ = false;
   bool fullSaveOnly_ = false;  // a destructive edit happened: never save incrementally
   std::string password_;
+  bool edited_ = false;    // an edit may have happened since opening (see canReload)
+  bool formUsed_ = false;  // form input since opening (a focused field may hold typed text)
+  int reloads_ = 0;
 };
 
 // Snapshot-based undo/redo history, bounded by steps and by bytes (oldest dropped first; the
@@ -398,6 +434,10 @@ std::vector<TextDiffLine> compareText(Document& a, Document& b);
 std::u16string utf8ToUtf16(const std::string& s);
 std::string utf16ToUtf8(const std::u16string& s);
 std::string utf16ToUtf8(const unsigned short* s, size_t len);
+
+// Hands freed heap memory back to the system (glibc malloc_trim, Windows HeapCompact, macOS
+// pressure relief). After freeing a lot at once: allocators keep freed small blocks otherwise.
+void releaseFreeMemory();
 
 // Parse "1-3,5,8-" (1-based, inclusive) into 0-based indices. Returns false on syntax error.
 bool parsePageRange(const std::string& spec, int pageCount, std::vector<int>* out);

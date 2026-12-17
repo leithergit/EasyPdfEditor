@@ -1244,6 +1244,127 @@ TEST(gui_streamed_page_cache_bounded) {
   CHECK(back && back->pageCount() == 150 && back->annotations(page).size() == 1);
 }
 
+// ---------------------------------------------------------------- memory (0.5)
+// The sidebar's bookmark tree keeps working after the document is reopened (Document::reload):
+// read levels get their new handles, unread levels open with the right children.
+TEST(gui_reload_keeps_bookmark_tree) {
+  if (!hasStructureSupport()) return;
+  auto base = makeTextDoc(3);
+  OutlineItem deep{"Section 1.1.1", 2, -1, {}};
+  std::vector<OutlineItem> many{
+      {"Chapter 1", 0, -1, {{"Section 1.1", 1, -1, {deep}}, {"Section 1.2", 2, -1, {}}}}};
+  for (int i = 2; i <= 40; ++i)
+    many.push_back({"Chapter " + std::to_string(i), i % 3, -1, {{"Part " + std::to_string(i), 1, -1, {}}}});
+  auto made = applyTransform(*base, [&](const Bytes& in, const std::string& pw, Bytes* out, std::string* e) {
+    return writeOutline(in, pw, many, out, e);
+  });
+  CHECK(made);
+  if (!made) return;
+  const QString path = QDir(tabsDir()).filePath("reload_outline.pdf");
+  CHECK(made->save(path.toStdString()));
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  auto doc = Document::open(path.toStdString());
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  CHECK(doc && doc->isStreamed());
+  if (!doc) return;
+  Sidebar sb;
+  sb.setDocument(doc.get());
+  QTreeWidget* tree = sb.bookmarkTree();
+  CHECK(tree->topLevelItemCount() == 40);
+  QTreeWidgetItem* ch1 = tree->topLevelItem(0);
+  ch1->setExpanded(true);  // reads level 2 of chapter 1 only
+  CHECK(ch1->childCount() == 2);
+  CHECK(doc->reload() && doc->reloadCount() == 1);
+  ch1->child(0)->setExpanded(true);  // a handle read before the reload
+  CHECK(ch1->child(0)->childCount() == 1 && ch1->child(0)->child(0)->text(0) == "Section 1.1.1");
+  QTreeWidgetItem* ch7 = tree->topLevelItem(6);
+  ch7->setExpanded(true);
+  CHECK(ch7->childCount() == 1 && ch7->child(0)->text(0) == "Part 7");
+  CHECK(doc->reload());
+  auto items = sb.outlineItems();  // every level, after a second reload
+  CHECK(items.size() == 40 && items[0].children[0].children.size() == 1 &&
+        items[39].children.size() == 1 && items[39].children[0].title == "Part 40");
+  // An edit in the tree: the document is not reloaded any more (the tree would not match it).
+  sb.renameBookmark(ch7->child(0), "Part seven");
+  CHECK(!doc->canReload());
+  sb.setDocument(nullptr);
+}
+
+// With a parse budget, a window reopens an untouched document while it lists the comments of
+// every page (and while scrolling); the list is complete, the view still shows its page.
+// After an edit nothing is reopened.
+TEST(gui_reload_on_parse_budget) {
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("budget.pdf");
+  {
+    auto d = makeTextDoc(60);
+    for (int p = 0; p < 60; p += 6) CHECK(d->addNote(p, {300, 300}, "note " + std::to_string(p + 1)));
+    CHECK(d->save(path.toStdString()));
+  }
+  const uint64_t budget = Document::parseBudget();
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFiles({path});
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  Document* doc = w.currentDoc();
+  CHECK(doc && doc->isStreamed() && doc->canReload());
+  if (!doc) return;
+  PageView* view = w.currentTab()->view;
+  view->goToPage(20);
+  QTest::qWait(30);
+  Document::setParseBudget(1);  // every check reloads
+  auto* side = w.findChild<Sidebar*>();
+  auto* list = qobject_cast<QTreeWidget*>(side->widget(2));
+  side->setCurrentWidget(list);
+  CHECK(QTest::qWaitFor([&] { return !side->commentsPending(); }, 5000));
+  CHECK(list->topLevelItemCount() == 10 && list->topLevelItem(9)->text(2) == "note 55");
+  CHECK(doc->reloadCount() > 0);
+  CHECK(view->currentPage() == 20);
+  view->viewport()->repaint();
+  CHECK(doc->pageText(20).find("Hello World page 21") != std::string::npos);
+  const int afterList = doc->reloadCount();
+  for (int p = 21; p < 40; ++p) {
+    view->goToPage(p);
+    view->viewport()->repaint();
+    QApplication::processEvents();
+  }
+  CHECK(doc->reloadCount() > afterList);  // the paint's check
+  // An edit (undo snapshot first): never reopened again, the edit stays.
+  CHECK(view->addStamp(30, {300, 400}, "APPROVED"));
+  CHECK(!doc->canReload());
+  const int n = doc->reloadCount();
+  for (int p = 0; p < 60; p += 3) {
+    view->goToPage(p);
+    view->viewport()->repaint();
+    QApplication::processEvents();
+  }
+  CHECK(doc->reloadCount() == n && doc->annotations(30).size() == 2);  // its note and the stamp
+  Document::setParseBudget(budget);
+}
+
+// Rendered pages are bounded by bytes as well as by count; the pages on screen always stay.
+TEST(gui_page_cache_bytes_bounded) {
+  Fixture f(makeTextDoc(30));
+  f.view.setZoom(3.0f);  // about 17 MB a page
+  qint64 most = 0;
+  for (int p = 0; p < 30; ++p) {
+    f.view.goToPage(p);
+    f.view.viewport()->repaint();
+    most = std::max(most, f.view.cachedBytes());
+  }
+  const qint64 page = qint64(612 * 3) * (792 * 3) * 4;
+  std::printf("  zoom 300%%: at most %.1f MB of rendered pages (%d pages)\n", most / 1048576.0,
+              f.view.cachedPages());
+  CHECK(most <= (qint64(64) << 20) + 2 * page && f.view.cachedPages() >= 1);
+  CHECK(f.view.cachedPages() < 24);
+  // Scrolling back to the page before: still cached (recent), shown without rendering again.
+  f.view.goToPage(28);
+  f.view.viewport()->repaint();
+  CHECK(f.view.cachedPages() >= 2);
+}
+
 // ---------------------------------------------------------------- context menu
 namespace {
 // The menu entry with this text, also inside submenus; nullptr when missing.

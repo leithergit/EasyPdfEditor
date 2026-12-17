@@ -68,6 +68,7 @@ class Sidebar : public QTabWidget {
   void addOutlineLevel(QTreeWidgetItem* parent, const void* handle);
   void loadBookmarkChildren(QTreeWidgetItem* it);
   void loadAllBookmarks();
+  void remapBookmarkHandles();  // after Document::reload (reloadCount changed)
   void ensureOutline();  // the top level, when the Bookmarks tab first shows
   void updateComments();  // when the Comments tab shows
   void scanSomeComments();
@@ -88,6 +89,7 @@ class Sidebar : public QTabWidget {
   int thumbsRendered_ = 0;
   QHash<quint32, QIcon> placeholders_;  // shared by every page of the same thumbnail size
   std::unordered_set<const void*> loadedBookmarks_;  // levels already read (guards loops)
+  int outlineGen_ = 0;  // Document::reloadCount() when the handles in the tree were read
   int nextCommentPage_ = -1;         // >= 0: the comment list is being built up to this page
   bool commentsStale_ = true;        // rebuild the whole list when the tab shows
   std::vector<int> staleCommentPages_;  // or only these pages
