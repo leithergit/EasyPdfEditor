@@ -384,11 +384,12 @@ QMenu::separator{height:1px;background:@sep;margin:4px 8px}
 QTabWidget::pane{border:none}
 QTabWidget::tab-bar{alignment:center}
 QTabBar{qproperty-drawBase:0}
-QTabBar::tab{background:@seg;color:@text;border:2px solid @seg;padding:2px 12px;margin:5px 0}
-QTabBar::tab:first{border-top-left-radius:7px;border-bottom-left-radius:7px}
-QTabBar::tab:last{border-top-right-radius:7px;border-bottom-right-radius:7px}
-QTabBar::tab:selected{background:@segSel;border-radius:7px}
-QTabBar::tab:!selected:hover{color:@accent}
+QTabWidget>QTabBar::tab{background:@seg;color:@text;border:2px solid @seg;padding:2px 12px;margin:5px 0}
+QTabWidget>QTabBar::tab:first{border-top-left-radius:7px;border-bottom-left-radius:7px}
+QTabWidget>QTabBar::tab:last{border-top-right-radius:7px;border-bottom-right-radius:7px}
+QTabWidget>QTabBar::tab:selected{background:@segSel;border-radius:7px}
+QTabWidget>QTabBar::tab:!selected:hover{color:@accent}
+QToolBar#tabStrip{background:@strip;padding:0;margin:0;spacing:0;border:none}
 QTreeView,QListView,QTableView{background:@base;color:@text;alternate-background-color:@alt}
 QTabWidget QTreeView,QTabWidget QListView,QDockWidget QTreeView,QDockWidget QListView{background:@win}
 QHeaderView::section{background:@base;color:@text2;border:none;border-bottom:1px solid @sep;padding:4px 6px}
@@ -427,7 +428,8 @@ QString styleSheet(const Colors& c) {
       {"@btnH", c.btnH},     {"@btnP", c.btnP},       {"@accent", c.accent},
       {"@accP", c.accP},     {"@focus", c.focus},     {"@menu", c.menu},
       {"@mborder", c.mborder}, {"@seg", c.seg},       {"@segSel", c.segSel},
-      {"@selI", c.selI},     {"@scroll", c.scroll},   {"@scrollH", c.scrollH}};
+      {"@selI", c.selI},     {"@scroll", c.scroll},   {"@scrollH", c.scrollH},
+      {"@strip", &c == &kDark ? "#1b1b1d" : "#dfdfe4"}};  // document tab strip (doctabs.cpp)
   // Longest first, so "@text2" is not eaten by "@text".
   std::sort(t.begin(), t.end(), [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
   QString s = QString::fromLatin1(kQss);

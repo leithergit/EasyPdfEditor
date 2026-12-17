@@ -10,6 +10,13 @@ import re
 import sys
 
 ZH = {
+ 'Tabs': '标签页', 'All &Tools': '所有工具(&T)', 'Show or hide the tools pane': '显示或隐藏工具窗格',
+ 'All Tools': '所有工具', 'Collapse': '收起', 'Hide the tools pane': '隐藏工具窗格',
+ 'Export PDF': '导出 PDF', 'Fill & Sign': '填写与签名', 'Edit PDF': '编辑 PDF', 'Create PDF': '创建 PDF',
+ 'Combine Files': '合并文件', 'Organize Pages': '组织页面', 'Add Comments': '添加注释', 'Scan & OCR': '扫描和 OCR',
+ 'Protect PDF': '保护 PDF', 'Redact PDF': '密文 PDF', 'Compress PDF': '压缩 PDF', 'Prepare Form': '准备表单',
+ 'Add Stamp': '添加图章', 'Use Certificate': '使用证书', 'Measure Objects': '测量对象', 'Compare Files': '比较文件',
+ 'Prepare for Accessibility': '无障碍准备',
  'Highlight with Note...': '高亮并添加批注...', 'Search for “%1”': '搜索“%1”',
  'Edit Comment...': '编辑批注...', 'Copy Comment': '复制批注内容', 'Delete Annotation': '删除批注',
  'Open Link': '打开链接', 'Copy Link Address': '复制链接地址', 'Delete Link': '删除链接',

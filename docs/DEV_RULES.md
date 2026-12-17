@@ -51,3 +51,7 @@
 | 2026-12-17 | 右键菜单认不出后来新画的链接 | `FPDFLink_GetLinkAtPoint` 依赖 PDFium 每页只建一次、之后不再更新的链接表 | 可编辑的页面上，不用 PDFium 那些“每个文档只建一次缓存”的查询，直接遍历当前批注 |
 | 2026-12-17 | Windows 上所有文件改为禁止他人写入后，别的程序正在写的 PDF 打不开了（0.3 可以） | 为流式读取加的共享限制用到了所有文件 | 文件锁、共享限制只用在真正需要的地方（流式读取的大文件），其余保持原来的行为 |
 | 2026-12-17 | 合并后测试里的右键菜单测试互相影响、找不到对话框 | 测试在“什么都不发生”的检查前没有先确认前提；从固定行号取树节点，没按当前滚动位置 | “什么都不发生”的断言前先断言前提成立；测试用的搜索词只能匹配一处；从当前可见位置取测试行；用 QContextMenuEvent 测右键菜单，用 answerFileDialog 应答文件对话框；父部件出作用域前先 reset 指向它子部件的 unique_ptr |
+| 2026-12-17 | 标签栏放进 QToolBar 后上下多出 6 px 空白，几轮调样式表都没用 | QToolBarLayout 在构造时就按样式表算好边距，那时部件还没有 objectName，`QToolBar#tabStrip` 规则没生效；后来设的名字不会让它重算 | 要靠 objectName 匹配样式表的部件，先设名字再 addToolBar/addWidget；工具栏布局的边距和间距在代码里明确设置，并在测试里检查几何尺寸 |
+| 2026-12-17 | 自绘标签页的 QProxyStyle 不起作用，标签仍按全局样式表画 | 样式表里有 `QTabBar::tab` 规则时，QStyleSheetStyle 自己画 CE_TabBarTab，不交给底层样式；另外不带参数的 `QProxyStyle()` 会创建平台桌面样式（Windows 上要加载插件） | 全局样式表的控件规则要限定范围（如 `QTabWidget>QTabBar::tab`），给自绘控件留出口；QProxyStyle 一律明确传入基础样式（`QStyleFactory::create("Fusion")`），并在需要时才创建 |
+| 2026-12-17 | 工具窗格第一版让侧边栏被挤到约 170 px | 在窗口显示前读 `QSplitter::sizes()` 再改，那时的值不是真实尺寸 | 显示前给 QSplitter 设尺寸时，直接按部件个数写完整的 setSizes 列表，不读 sizes() |
+| 2026-12-17 | 工具窗格让空窗口首次绘制多了约 17M 条指令，返工后降到约 13.5M | 标题用了粗体（多加载一个字形，约 1.7M）；每行先 elidedText 再 drawText，同一段文字排版两次 | 启动时可见的新部件要用 callgrind 量到首次绘制为止；不为装饰多加载字体变体；不变的文字用 QStaticText 缓存，只排版一次 |

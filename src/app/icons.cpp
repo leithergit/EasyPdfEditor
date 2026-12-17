@@ -25,7 +25,8 @@ const char* const kNames[] = {
     "compare", "header-footer", "background", "watermark", "form-field", "rotate-left",
     "rotate-right", "delete-page", "insert-page", "zoom-in", "zoom-out", "fit-width",
     "fullscreen", "facing-pages", "night", "search", "find-replace", "print", "export", "merge",
-    "split", "extract", "ocr", "lock", "unlock", "sidebar", "settings", "app"};
+    "split", "extract", "ocr", "lock", "unlock", "sidebar", "settings", "app", "pdf", "create-pdf",
+    "organize", "compress", "certificate", "accessibility", "tools"};
 
 struct Painter {
   QPainter& p;
@@ -667,6 +668,55 @@ bool drawGlyph(Painter& g, const QString& n) {
     gear.closeSubpath();
     g.stroke(gear);
     g.stroke(circle(12, 12, 2.8));
+  } else if (n == "pdf") {  // a document tab: page outline with a red band
+    QPainterPath d = docOutline(5, 2.5, 19, 21.5, 5);
+    g.fill(d, g.paper);
+    g.stroke(d, {}, 0.9);
+    g.fill(rr(3, 12, 13, 6.5, 1.6), g.red);
+    g.line(6, 15.25, 13, 15.25, g.paper, 0.9);
+  } else if (n == "create-pdf") {
+    g.stroke(docOutline(4.5, 2.5, 17.5, 21.5, 4.5));
+    g.knock(circle(17.5, 17.5, 4.2), 1);
+    g.stroke(circle(17.5, 17.5, 4.2));
+    g.line(17.5, 15.5, 17.5, 19.5);
+    g.line(15.5, 17.5, 19.5, 17.5);
+  } else if (n == "organize") {  // four pages in a grid
+    g.stroke(rr(3.5, 3.5, 7, 7, 1.5));
+    g.stroke(rr(13.5, 3.5, 7, 7, 1.5));
+    g.stroke(rr(3.5, 13.5, 7, 7, 1.5));
+    g.stroke(rr(13.5, 13.5, 7, 7, 1.5));
+  } else if (n == "compress") {  // page squeezed between two arrows
+    g.stroke(rr(6, 8.5, 12, 7, 1.5));
+    g.line(12, 2.5, 12, 6);
+    g.poly({{9.8, 4}, {12, 6.2}, {14.2, 4}});
+    g.line(12, 21.5, 12, 18);
+    g.poly({{9.8, 20}, {12, 17.8}, {14.2, 20}});
+  } else if (n == "certificate") {  // document with a rosette
+    QPainterPath d;
+    d.moveTo(13, 20.5);
+    d.lineTo(5.5, 20.5);
+    d.quadTo(3.5, 20.5, 3.5, 18.5);
+    d.lineTo(3.5, 5.5);
+    d.quadTo(3.5, 3.5, 5.5, 3.5);
+    d.lineTo(18.5, 3.5);
+    d.quadTo(20.5, 3.5, 20.5, 5.5);
+    d.lineTo(20.5, 9);
+    g.stroke(d);
+    g.line(7, 8, 14, 8);
+    g.line(7, 11.5, 11, 11.5);
+    g.stroke(circle(17, 14, 3.2));
+    g.poly({{15.2, 16.8}, {14.6, 21}, {17, 19.8}, {19.4, 21}, {18.8, 16.8}});
+  } else if (n == "accessibility") {  // a figure in a circle
+    g.stroke(circle(12, 12, 9));
+    g.fill(circle(12, 7.4, 1.5), g.ink);
+    g.line(7.5, 10.2, 16.5, 10.2);
+    g.poly({{9.6, 18}, {12, 13.2}, {14.4, 18}});
+    g.line(12, 10.2, 12, 13.2);
+  } else if (n == "tools") {  // four rounded tiles, one tinted
+    g.stroke(rr(3.5, 3.5, 7, 7, 2));
+    g.stroke(rr(13.5, 3.5, 7, 7, 2));
+    g.stroke(rr(3.5, 13.5, 7, 7, 2));
+    g.fill(rr(13.5, 13.5, 7, 7, 2), g.accent);
   } else if (n == "app") {
     QPainterPath d = docOutline(5, 2.5, 19, 21.5, 5);
     g.fill(d, g.paper);
@@ -680,7 +730,8 @@ bool drawGlyph(Painter& g, const QString& n) {
   return true;
 }
 
-void paintGlyph(QPainter& p, const QString& name, qreal size, bool dark, QIcon::Mode mode) {
+void paintGlyph(QPainter& p, const QString& name, qreal size, bool dark, QIcon::Mode mode,
+                QRgb tint = 0) {
   // ~1.5 px at 16 px, a little heavier as the icon grows (Apple-like optical scaling).
   const qreal px = 1.5 * std::pow(size / 16.0, 0.4);
   Painter g{p, px * 24.0 / size, {}, {}, {}, {}, {}};
@@ -697,6 +748,10 @@ void paintGlyph(QPainter& p, const QString& name, qreal size, bool dark, QIcon::
     g.yellow = QColor(255, 204, 0);
     g.paper = Qt::white;
   }
+  if (tint) {  // one colour for the whole glyph, a little lighter on dark backgrounds
+    const QColor t = dark ? QColor::fromRgb(tint).lighter(125) : QColor::fromRgb(tint);
+    g.ink = g.accent = g.red = t;
+  }
   if (mode == QIcon::Selected && name != "app")  // on an accent-coloured selection
     g.ink = g.accent = g.red = g.paper = Qt::white, g.yellow = QColor(255, 255, 255, 150);
   p.save();
@@ -707,7 +762,8 @@ void paintGlyph(QPainter& p, const QString& name, qreal size, bool dark, QIcon::
 
 class LineIconEngine : public QIconEngine {
  public:
-  LineIconEngine(const QString& name, int scheme) : name_(name), scheme_(scheme) {}
+  LineIconEngine(const QString& name, int scheme, QRgb tint = 0)
+      : name_(name), scheme_(scheme), tint_(tint) {}
 
   void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override {
     const qreal dpr = painter->device() ? painter->device()->devicePixelRatio() : 1.0;
@@ -720,13 +776,14 @@ class LineIconEngine : public QIconEngine {
     if (size.isEmpty()) return {};
     if (scale <= 0) scale = 1;
     const bool dark = scheme_ < 0 ? g_dark : scheme_ == 1;
-    const QString key = QStringLiteral("epicon:%1:%2x%3:%4:%5:%6")
+    const QString key = QStringLiteral("epicon:%1:%2x%3:%4:%5:%6:%7")
                             .arg(name_)
                             .arg(size.width())
                             .arg(size.height())
                             .arg(int(mode))
                             .arg(int(dark))
-                            .arg(scale);
+                            .arg(scale)
+                            .arg(tint_);
     QPixmap pm;
     if (QPixmapCache::find(key, &pm)) return pm;
     pm = QPixmap((QSizeF(size) * scale).toSize());
@@ -737,7 +794,7 @@ class LineIconEngine : public QIconEngine {
       p.setRenderHint(QPainter::Antialiasing);
       const qreal s = qMin(size.width(), size.height());
       p.translate((size.width() - s) / 2.0, (size.height() - s) / 2.0);
-      paintGlyph(p, name_, s, dark, mode);
+      paintGlyph(p, name_, s, dark, mode, tint_);
       if (mode == QIcon::Disabled) {
         p.resetTransform();
         p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
@@ -754,11 +811,12 @@ class LineIconEngine : public QIconEngine {
   QString key() const override { return QStringLiteral("EasyPdfLineIcon"); }
   QString iconName() override { return name_; }
   bool isNull() override { return false; }
-  QIconEngine* clone() const override { return new LineIconEngine(name_, scheme_); }
+  QIconEngine* clone() const override { return new LineIconEngine(name_, scheme_, tint_); }
 
  private:
   QString name_;
   int scheme_;  // -1 follow global, 0 light, 1 dark
+  QRgb tint_;   // 0 = the usual neutral ink
 };
 
 }  // namespace
@@ -768,6 +826,8 @@ QIcon makeIcon(const QString& name) { return QIcon(new LineIconEngine(name, -1))
 QIcon makeIcon(const QString& name, bool dark) {
   return QIcon(new LineIconEngine(name, dark ? 1 : 0));
 }
+
+QIcon makeIcon(const QString& name, QRgb tint) { return QIcon(new LineIconEngine(name, -1, tint)); }
 
 void setIconDarkMode(bool dark) { g_dark = dark; }
 
