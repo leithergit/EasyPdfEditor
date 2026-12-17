@@ -673,6 +673,12 @@ TEST(link_at_and_object_image) {
   CHECK(li >= 0 && uri == "https://example.com/hello" && dest == -1);
   if (li >= 0) CHECK(d->annotations(0)[li].type == AnnotType::Link);
   CHECK(d->linkAt(0, {400, 100}, &uri, &dest) == -1 && uri.empty() && dest == -1);
+  // Links added or removed after a first look are seen at once (PDFium's link list is not).
+  CHECK(d->addLink(0, {350, 150, 450, 50}, "https://example.com/later"));
+  li = d->linkAt(0, {400, 100}, &uri, &dest);
+  CHECK(li >= 0 && uri == "https://example.com/later");
+  CHECK(li >= 0 && d->removeAnnotation(0, li) && d->linkAt(0, {400, 100}, &uri) == -1 && uri.empty());
+  CHECK(d->linkAt(0, {150, 710}, &uri) >= 0 && uri == "https://example.com/hello");
   // An internal link (/Dest) to the second page.
   const std::string pdf = buildPdf({"<< /Type /Catalog /Pages 2 0 R >>",
                                     "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",

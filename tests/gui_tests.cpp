@@ -1400,6 +1400,19 @@ TEST(gui_context_menu_annotation_and_link) {
   m.reset();
   CHECK(count(AnnotType::Link) == 0 && count(AnnotType::Text) == 1);
   CHECK(w.currentDoc()->linkAt(0, {175, 290}) == -1);
+  // Only web and mail addresses open: a file or script address is shown, not opened.
+  for (const char* uri : {"file:///C:/Windows/notepad.exe", "javascript:app.alert(1)", "notepad.exe"}) {
+    CHECK(v->addLink(0, {100, 300, 250, 280}, uri));
+    m.reset(w.contextMenu(v->toViewport(0, PointF{175, 290}).toPoint()));
+    QAction* open = menuAction(m.get(), "Open Link");
+    CHECK(open && !open->isEnabled() && allEnabled(m.get(), {"Copy Link Address", "Delete Link"}));
+    menuAction(m.get(), "Delete Link")->trigger();
+    m.reset();
+  }
+  CHECK(v->addLink(0, {100, 300, 250, 280}, "mailto:someone@example.com"));
+  m.reset(w.contextMenu(v->toViewport(0, PointF{175, 290}).toPoint()));
+  CHECK(allEnabled(m.get(), {"Open Link"}));
+  m.reset();
   w.currentTab()->dirty = false;
 }
 

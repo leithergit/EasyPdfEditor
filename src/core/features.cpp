@@ -216,13 +216,25 @@ int Document::linkAt(int index, PointF pt, std::string* uri, int* destPage) {
   if (uri) uri->clear();
   if (destPage) *destPage = -1;
   FPDF_PAGE p = page(index);
-  FPDF_LINK l = p ? FPDFLink_GetLinkAtPoint(p, pt.x, pt.y) : nullptr;
-  if (!l) return -1;
+  if (!p) return -1;
+  // Through the page's annotations, topmost first: FPDFLink_GetLinkAtPoint reads a list PDFium
+  // builds once per page and document, so it would miss links added (and keep links removed)
+  // since the first call.
   int at = -1;
-  if (FPDF_ANNOTATION a = FPDFLink_GetAnnot(p, l)) {
-    at = FPDFPage_GetAnnotIndex(p, a);
+  FPDF_LINK l = nullptr;
+  for (int i = FPDFPage_GetAnnotCount(p) - 1; i >= 0 && !l; --i) {
+    FPDF_ANNOTATION a = FPDFPage_GetAnnot(p, i);
+    if (!a) continue;
+    FS_RECTF r;
+    if (FPDFAnnot_GetSubtype(a) == FPDF_ANNOT_LINK && FPDFAnnot_GetRect(a, &r) &&
+        pt.x >= std::min(r.left, r.right) && pt.x <= std::max(r.left, r.right) &&
+        pt.y >= std::min(r.bottom, r.top) && pt.y <= std::max(r.bottom, r.top)) {
+      l = FPDFAnnot_GetLink(a);  // the annotation's dictionary: lives with the document
+      at = i;
+    }
     FPDFPage_CloseAnnot(a);
   }
+  if (!l) return -1;
   FPDF_ACTION act = FPDFLink_GetAction(l);
   const unsigned long type = act ? FPDFAction_GetType(act) : 0;
   if (uri && type == PDFACTION_URI) {
