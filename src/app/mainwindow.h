@@ -146,6 +146,9 @@ class MainWindow : public QMainWindow {
   int tabOfFile(const QString& path) const;  // index of the tab showing that file, or -1
   void signDigitally();
   void showSignatures();
+  // A stamp becomes a digital signature ("seal"); page < 0: the selected annotation.
+  void stampAndSign(int page = -1, int index = -1);
+  void showSealLog();
   void recognizeText();
   void recognizedText();
   void convertToPdf();

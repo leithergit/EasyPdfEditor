@@ -27,6 +27,7 @@
 #include <QVBoxLayout>
 
 #include "dialogs.h"
+#include "easypdf/annotprops.h"
 #include "easypdf/plugins.h"
 #include "mainwindow.h"
 
@@ -591,6 +592,12 @@ QMenu* MainWindow::contextMenu(const QPoint& pos) {
     for (const AnnotInfo& a : d->annotations(page))
       if (a.index == ai) text = QString::fromStdString(a.contents);
     item(m, tr("Edit Comment..."), [v, page, ai] { v->editAnnotation(page, ai); });
+    AnnotProps props;
+    bool stamp = false;
+    for (const AnnotInfo& a : d->annotations(page))
+      if (a.index == ai) stamp = a.type == AnnotType::Stamp;
+    if (stamp && pluginAvailable("sign") && !(d->annotProps(page, ai, &props) && props.isTextBox))
+      item(m, tr("Stamp and Sign..."), [this, page, ai] { stampAndSign(page, ai); });
     if (!text.isEmpty())
       item(m, tr("Copy Comment"), [text] { QApplication::clipboard()->setText(text); });
     m->addSeparator();

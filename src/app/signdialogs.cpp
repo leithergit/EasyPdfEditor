@@ -14,6 +14,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -23,9 +24,11 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include "dialogs.h"
+#include "easypdf/seallog.h"
 #include "easypdf/signature.h"
 
 using namespace easypdf;
@@ -115,6 +118,15 @@ QString details(const SignatureInfo& s) {
   add(SignDialogs::tr("Reason:"), QString::fromStdString(s.reason));
   add(SignDialogs::tr("Location:"), QString::fromStdString(s.location));
   add(SignDialogs::tr("Contact:"), QString::fromStdString(s.contactInfo));
+  if (s.seal) {
+    QString what = QString::fromStdString(s.sealText);
+    if (!s.sealTemplate.empty())
+      what = (what + SignDialogs::tr(" (template %1)").arg(QString::fromStdString(s.sealTemplate))).trimmed();
+    add(SignDialogs::tr("Seal:"), what.isEmpty() ? SignDialogs::tr("yes") : what);
+    QString who = QString::fromStdString(s.sealUser);
+    if (!s.sealHost.empty()) who = SignDialogs::tr("%1 on %2").arg(who, QString::fromStdString(s.sealHost));
+    add(SignDialogs::tr("Used by:"), who);
+  }
   if (s.page >= 0)
     add(SignDialogs::tr("Field:"), (s.visible ? SignDialogs::tr("%1, visible on page %2") : SignDialogs::tr("%1, not visible (page %2)"))
                              .arg(QString::fromStdString(s.fieldName))
@@ -149,13 +161,41 @@ QLineEdit* addFileRow(FormDialog& dlg, const QString& label, const QString& valu
   *row = w;
   return e;
 }
+// One line in the seal usage log; warns when it cannot be written (the use itself happened).
+void logSeal(QWidget* parent, const SealRequest& seal, const QString& outPath, const SignOptions& o,
+             const std::vector<uint8_t>* out, const std::string& failure) {
+  SealLogEntry e;
+  e.file = QFileInfo(outPath).fileName().toStdString();
+  e.page = seal.page + 1;
+  e.templateId = o.sealTemplate;
+  e.text = o.sealText;
+  e.user = o.sealUser;
+  e.result = failure.empty() ? "signed" : "failed: " + failure;
+  if (out) {  // the subject of the certificate that signed, from the signature itself
+    std::vector<SignatureInfo> sigs;
+    verifySignatures(*out, &sigs);
+    if (!sigs.empty()) e.cert = sigs.back().signer.empty() ? sigs.back().name : sigs.back().signer;
+  }
+  const QString path = sealLogPath();
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  std::string err;
+  if (!appendSealLog(path.toStdString(), e, &err))
+    QMessageBox::warning(parent, SignDialogs::tr("Seal Usage Log"),
+                         SignDialogs::tr("The use of the seal could not be added to the usage log %1: %2")
+                             .arg(QDir::toNativeSeparators(path), QString::fromStdString(err)));
+}
 }  // namespace
+
+QString sealLogPath() {
+  return QFileInfo(QSettings().fileName()).absolutePath() + QStringLiteral("/stamps/usage.log");
+}
 
 bool signingAvailable() { return signPluginAvailable(); }
 
 bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QString* signedPath, int page,
-                        const RectF* rect, const QString& cjkFont) {
-  const QString title = SignDialogs::tr("Sign Document");
+                        const RectF* rect, const QString& cjkFont, const SealRequest* seal) {
+  const QString title = seal ? SignDialogs::tr("Stamp and Sign") : SignDialogs::tr("Sign Document");
+  if (seal) rect = nullptr;
   if (!signPluginAvailable()) {
     QMessageBox::information(parent, title, pluginMissing());
     return false;
@@ -194,7 +234,8 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
                               SignDialogs::tr("Certificate files (*.pfx *.p12);;All files (*)"), &pfxRow);
   QLineEdit* pw = dlg.addText(SignDialogs::tr("Password:"));
   pw->setEchoMode(QLineEdit::Password);
-  QLineEdit* reason = dlg.addText(SignDialogs::tr("Reason:"), set.value("sign/reason").toString());
+  QLineEdit* reason = dlg.addText(SignDialogs::tr("Reason:"), seal ? SignDialogs::tr("Seal: %1").arg(seal->text)
+                                                                    : set.value("sign/reason").toString());
   QLineEdit* location = dlg.addText(SignDialogs::tr("Location:"), set.value("sign/location").toString());
 
   QCheckBox* visible = dlg.addCheck(SignDialogs::tr("Show the signature on the page"), rect != nullptr);
@@ -209,6 +250,18 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
   QLineEdit* image = addFileRow(dlg, SignDialogs::tr("Picture:"), set.value("sign/image").toString(), SignDialogs::tr("Signature Picture"),
                                 SignDialogs::tr("Images (*.png *.jpg *.jpeg)"), &imageRow);
   image->setPlaceholderText(SignDialogs::tr("optional, e.g. a handwritten signature"));
+  QCheckBox* recordHost = nullptr;
+  const std::string user = osUserName(), host = seal ? hostName() : std::string();
+  if (seal) {
+    if (!host.empty())
+      recordHost = dlg.addCheck(SignDialogs::tr("Also record this computer's name (%1)").arg(QString::fromStdString(host)),
+                                set.value("seal/recordHost", false).toBool());
+    dlg.addNote(SignDialogs::tr("The stamp becomes a digital signature that looks the same. Any PDF reader can check that "
+                                "the seal is genuine and the document unchanged; a copy of its picture shows as unsigned."));
+    dlg.addNote(SignDialogs::tr("The signature records the stamp, the time and your user name (%1); each use is also added "
+                                "to the seal usage log on this computer.")
+                    .arg(QString::fromStdString(user)));
+  }
 
   bool hadSignatures = !readSignatures(savedBytes(doc, path)).empty();
   if (doc.modified())
@@ -223,7 +276,8 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
     dlg.form()->setRowVisible(pfxRow, file);
     if (auto* l = qobject_cast<QLabel*>(dlg.form()->labelForField(pw))) l->setText(file ? SignDialogs::tr("Password:") : SignDialogs::tr("PIN:"));
     pw->setPlaceholderText(file ? QString() : SignDialogs::tr("leave empty to be asked by the card"));
-    bool v = visible->isChecked();
+    bool v = visible->isChecked() && !seal;
+    dlg.form()->setRowVisible(visible, !seal);
     dlg.form()->setRowVisible(pageBox, v);
     if (corner) dlg.form()->setRowVisible(corner, v);
     dlg.form()->setRowVisible(imageRow, v);
@@ -256,7 +310,7 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
   o.location = location->text().trimmed().toStdString();
   set.setValue("sign/cert", cert->currentData().toString());
   if (o.certId.empty()) set.setValue("sign/pfx", pfx->text());
-  set.setValue("sign/reason", reason->text().trimmed());
+  if (!seal) set.setValue("sign/reason", reason->text().trimmed());
   set.setValue("sign/location", location->text().trimmed());
 
   QString font = cjkFont.isEmpty() ? set.value("cjkFont").toString() : cjkFont;
@@ -269,11 +323,19 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
     o.reasonLabel = rl.toStdString();
     o.locationLabel = ll.toStdString();
   }
-  if (font.isEmpty() && !(latin1(reason->text()) && latin1(location->text())) && visible->isChecked()) {
+  if (font.isEmpty() && !(latin1(reason->text()) && latin1(location->text())) && visible->isChecked() && !seal) {
     QMessageBox::warning(parent, title, SignDialogs::tr("Choose a font for Chinese text first (Tools > Text Font for CJK)."));
     return false;
   }
-  if (visible->isChecked()) {
+  if (seal) {
+    o.page = seal->page;
+    o.sealAnnot = seal->annot;
+    o.sealText = seal->text.toStdString();
+    o.sealTemplate = seal->templateId.toStdString();
+    o.sealUser = user;
+    if (recordHost && recordHost->isChecked()) o.sealHost = host;
+    if (recordHost) set.setValue("seal/recordHost", recordHost->isChecked());
+  } else if (visible->isChecked()) {
     o.visible = true;
     o.page = int(pageBox->value()) - 1;
     if (rect) {
@@ -294,7 +356,7 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
 
   QFileInfo fi(path.isEmpty() ? SignDialogs::tr("Untitled") + ".pdf" : path);
   QString suggested = (path.isEmpty() ? set.value("lastDir").toString() : fi.absolutePath()) + "/" +
-                      fi.completeBaseName() + SignDialogs::tr("-signed") + ".pdf";
+                      fi.completeBaseName() + (seal ? SignDialogs::tr("-sealed") : SignDialogs::tr("-signed")) + ".pdf";
   QString outPath = QFileDialog::getSaveFileName(parent, SignDialogs::tr("Save Signed Copy"), suggested,
                                                  SignDialogs::tr("PDF files (*.pdf)"));
   if (outPath.isEmpty()) return false;
@@ -307,6 +369,7 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
   bool ok = !in.empty() && signPdf(in, o, &out, &err);
   QApplication::restoreOverrideCursor();
   if (!ok) {
+    if (seal) logSeal(parent, *seal, outPath, o, nullptr, err.empty() ? "signing failed" : err);
     QMessageBox::warning(parent, title, SignDialogs::tr("The document was not signed: %1").arg(errorText(err)));
     return false;
   }
@@ -314,9 +377,11 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
   QSaveFile f(outPath);
   if (!f.open(QIODevice::WriteOnly) ||
       f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) != qint64(out.size()) || !f.commit()) {
+    if (seal) logSeal(parent, *seal, outPath, o, nullptr, "cannot write the file");
     QMessageBox::warning(parent, title, SignDialogs::tr("Cannot write %1.").arg(QDir::toNativeSeparators(outPath)));
     return false;
   }
+  if (seal) logSeal(parent, *seal, outPath, o, &out, {});
   if (signedPath) *signedPath = outPath;
   return true;
 }
@@ -376,5 +441,78 @@ void showSignaturesDialog(QWidget* parent, Document& doc, const QString& path) {
     info->setText(row >= 0 && row < int(sigs.size()) ? details(sigs[size_t(row)]) : QString());
   });
   list->setCurrentRow(0);
+  dlg.exec();
+}
+
+void showSealLogDialog(QWidget* parent) {
+  const QString title = SignDialogs::tr("Seal Usage Log");
+  std::vector<SealLogEntry> log;
+  int bad = -1;
+  std::string err;
+  const QString path = sealLogPath();
+  if (!readSealLog(path.toStdString(), &log, &bad, &err)) {
+    QMessageBox::warning(parent, title, QString::fromStdString(err));
+    return;
+  }
+  QDialog dlg(parent);
+  dlg.setWindowTitle(title);
+  auto* v = new QVBoxLayout(&dlg);
+  auto* state = new QLabel;
+  state->setWordWrap(true);
+  QPalette pal = state->palette();
+  if (log.empty()) {
+    state->setText(SignDialogs::tr("No seal has been used on this computer yet."));
+  } else if (bad < 0) {
+    state->setText(SignDialogs::tr("%n use(s) recorded. The log is complete: no entry was changed or removed.", nullptr,
+                                   int(log.size())));
+    pal.setColor(QPalette::WindowText, QColor(0x34, 0xC7, 0x59));
+  } else {
+    state->setText(SignDialogs::tr("Entry %1 was changed, or an entry before it was removed or moved. Entries from there on "
+                                   "cannot be trusted.")
+                       .arg(bad + 1));
+    pal.setColor(QPalette::WindowText, QColor(0xFF, 0x3B, 0x30));
+  }
+  state->setPalette(pal);
+  v->addWidget(state);
+  auto* list = new QTreeWidget;
+  list->setRootIsDecorated(false);
+  list->setUniformRowHeights(true);
+  static const char* const kColumns[] = {
+      QT_TRANSLATE_NOOP("SignDialogs", "Time"), QT_TRANSLATE_NOOP("SignDialogs", "File"),
+      QT_TRANSLATE_NOOP("SignDialogs", "Page"), QT_TRANSLATE_NOOP("SignDialogs", "Stamp"),
+      QT_TRANSLATE_NOOP("SignDialogs", "Certificate"), QT_TRANSLATE_NOOP("SignDialogs", "User"),
+      QT_TRANSLATE_NOOP("SignDialogs", "Result")};
+  QStringList columns;
+  for (const char* c : kColumns) columns << SignDialogs::tr(c);
+  list->setHeaderLabels(columns);
+  for (size_t i = log.size(); i-- > 0;) {  // newest first
+    const SealLogEntry& e = log[i];
+    QString stamp = QString::fromStdString(e.text);
+    if (!e.templateId.empty()) stamp += " [" + QString::fromStdString(e.templateId) + "]";
+    QString result = QString::fromStdString(e.result);
+    if (e.result == "signed") result = SignDialogs::tr("Signed");
+    else if (e.result.rfind("failed: ", 0) == 0) result = SignDialogs::tr("Failed: %1").arg(QString::fromStdString(e.result.substr(8)));
+    const QString cells[] = {QString::fromStdString(e.time), QString::fromStdString(e.file), QString::number(e.page), stamp,
+                             QString::fromStdString(commonName(e.cert)), QString::fromStdString(e.user), result};
+    auto* it = new QTreeWidgetItem(list);
+    for (int c = 0; c < 7; ++c) {
+      it->setText(c, cells[c]);
+      if (bad >= 0 && int(i) >= bad) it->setForeground(c, QColor(0xFF, 0x3B, 0x30));
+    }
+    it->setToolTip(4, QString::fromStdString(e.cert));
+  }
+  list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+  list->setMinimumSize(640, 240);
+  v->addWidget(list, 1);
+  auto* note = new QLabel(SignDialogs::tr("Kept on this computer in %1. EasyPdf only adds entries; the signed record in each "
+                                          "PDF is the proof.")
+                              .arg(QDir::toNativeSeparators(path)));
+  note->setWordWrap(true);
+  note->setForegroundRole(QPalette::PlaceholderText);
+  note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  v->addWidget(note);
+  auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+  QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+  v->addWidget(bb);
   dlg.exec();
 }

@@ -9,6 +9,9 @@
 #include <QPlainTextEdit>
 #include <QSpinBox>
 #include <QLineEdit>
+#include <QLocale>
+#include <QPainter>
+#include <QPushButton>
 #include <QMenu>
 #include <QListWidget>
 #include <QToolButton>
@@ -56,6 +59,8 @@
 #include "../src/app/propertypanel.h"
 #include "easypdf/annotprops.h"
 #include "../src/app/sidebar.h"
+#include "../src/app/signdialogs.h"
+#include "easypdf/seallog.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
@@ -3275,6 +3280,210 @@ TEST(gui_review_font_list_truetype_only) {
   }
   const QString noto = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
   if (QFileInfo::exists(noto)) CHECK(fonts && fonts->findData(noto) < 0 && !PropertyPanel::isTrueTypeFont(noto));
+}
+
+
+// ---------------------------------------------------------------- seals (stamp and sign, 0.6)
+namespace {
+// A one-page file with a round seal (index 0 on page 1).
+QString sealSource(const QString& path, const std::string& ring, const std::string& text, const std::string& font = {}) {
+  auto d = makeTextDoc(1);
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = ring;
+  p.text = text;
+  p.fontFile = font;
+  p.color = Color{208, 0, 0, 255};
+  p.width = 2.5f;
+  p.fontSize = 18;
+  p.rotation = 8;
+  p.rect = RectF{420, 300, 420, 300};
+  CHECK(d->addAnnot(0, p) == 0);
+  d->renderPage(0, 0.25f);  // as shown in the app (annotations as indirect objects)
+  CHECK(d->save(path.toStdString(), false));
+  return path;
+}
+
+// Answers the Stamp and Sign dialog with the test certificate file, then the save dialog.
+void answerSealDialog(const QString& out) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, out] {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      auto* d = qobject_cast<QDialog*>(w);
+      if (!d || !d->isVisible() || d->windowTitle() != QCoreApplication::translate("SignDialogs", "Stamp and Sign")) continue;
+      t->stop();
+      t->deleteLater();
+      for (QComboBox* c : d->findChildren<QComboBox*>())
+        if (c->count() > 0 && c->itemData(c->count() - 1).toString().isEmpty() && c->itemText(0) != "Bottom right")
+          c->setCurrentIndex(c->count() - 1);
+      bool pfxSet = false;
+      for (QLineEdit* e : d->findChildren<QLineEdit*>()) {
+        if (e->echoMode() == QLineEdit::Password) e->setText("test123");
+        else if (!pfxSet && e->parentWidget() != d && e->parentWidget()->findChild<QPushButton*>())
+          e->setText(QString(EASYPDF_SIGN_TEST_DATA) + "/alice.p12"), pfxSet = true;
+      }
+      answerFileDialog(out);
+      d->accept();
+      return;
+    }
+  });
+  t->start(20);
+}
+}  // namespace
+
+// Stamp and Sign from the Document menu: the stamp becomes a signature with the same look,
+// /EasyPdfSeal records the use, the usage log gets a line, the sealed copy opens.
+TEST(gui_stamp_and_sign) {
+  if (!signPluginAvailable()) return;
+  QDir dir(tabsDir());
+  const QString src = sealSource(dir.filePath("seal_src.pdf"), "EXAMPLE TRADING CO LTD", "CONTRACT");
+  const QString out = dir.filePath("seal_src-sealed.pdf");
+  QFile::remove(out);
+  QFile::remove(sealLogPath());
+  MainWindow w;
+  w.openFiles({src});
+  CHECK(w.tabCount() == 1);
+  if (w.tabCount() != 1) return;
+  PageView* v = w.tabAt(0)->view;
+  // nothing selected: a note, no dialog
+  answerMessageBoxes(QMessageBox::Ok);
+  QAction* a = findAction(w, "Stamp and Sig&n...");
+  CHECK(a && a->isEnabled());
+  if (!a) return;
+  a->trigger();
+  CHECK(!QFileInfo::exists(out));
+  v->selectAnnotation(0, 0);
+  answerSealDialog(out);
+  a->trigger();
+  CHECK(QFileInfo::exists(out));
+  CHECK(w.tabCount() == 2);  // the sealed copy, in a tab of its own
+  QFile f(out);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray b = f.readAll();
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(b.begin(), b.end()), &sigs));
+  CHECK(sigs.size() == 1);
+  if (sigs.size() != 1) return;
+  CHECK(sigs[0].signatureValid && sigs[0].visible && sigs[0].seal);
+  CHECK(sigs[0].sealText == "EXAMPLE TRADING CO LTD CONTRACT" && sigs[0].sealUser == osUserName());
+  CHECK(sigs[0].reason == "Seal: EXAMPLE TRADING CO LTD CONTRACT");
+  CHECK(sigs[0].sealHost.empty());  // only when chosen
+  std::vector<SealLogEntry> log;
+  int bad = 0;
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad));
+  CHECK(log.size() == 1 && bad == -1);
+  if (log.size() == 1) {
+    CHECK(log[0].result == "signed" && log[0].page == 1 && log[0].file == "seal_src-sealed.pdf");
+    CHECK(log[0].cert.find("CN=Alice 123") == 0 && log[0].text == sigs[0].sealText);
+  }
+  // the right-click menu offers it on a stamp, not on the seal it became
+  const QPoint at = w.tabAt(1)->view->toViewport(0, PointF{420, 300}).toPoint();
+  std::unique_ptr<QMenu> m(w.contextMenu(at));
+  CHECK(!menuAction(m.get(), "Stamp and Sign..."));
+  w.setCurrentIndex(0);
+  m.reset(w.contextMenu(v->toViewport(0, PointF{420, 300}).toPoint()));
+  CHECK(menuAction(m.get(), "Stamp and Sign..."));
+  m.reset();
+  w.tabAt(0)->dirty = w.tabAt(1)->dirty = false;
+  QFile::remove(sealLogPath());
+}
+
+// EASYPDF_SEAL_SHOT=<png> (and EASYPDF_SHOT_QM=<easypdf_zh_CN.qm>): a sealed contract with
+// the Signatures dialog showing the seal as valid, for the docs.
+TEST(gui_seal_screenshot) {
+  const QString shotPath = qEnvironmentVariable("EASYPDF_SEAL_SHOT");
+  if (shotPath.isEmpty() || !signPluginAvailable()) return;
+  QTranslator tr;
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  theme::apply(*g_app, false);
+  QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+  // run with EASYPDF_SIGN_TRUST=tests/data/sign/ca.pem so the test certificate counts as trusted
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  QDir dir(QDir::temp().filePath("easypdf_seal_shot"));
+  dir.mkpath(".");
+  // a short contract page
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  const Color ink{30, 30, 34, 255};
+  d->addText(0, {72, 712}, "\xE6\x9C\x8D\xE5\x8A\xA1\xE5\x90\x88\xE5\x90\x8C", 26, {0, 0, 0, 255}, cjk);  // 服务合同
+  d->addText(0, {72, 684}, "Service Agreement No. 2026-0042", 12, {110, 110, 115, 255});
+  const char* lines[] = {
+      "\xE7\x94\xB2\xE6\x96\xB9\xE5\x92\x8C\xE4\xB9\x99\xE6\x96\xB9\xE5\xB0\xB1\xE8\xBD\xAF\xE4\xBB\xB6\xE7\xBB\xB4\xE6\x8A\xA4\xE6\x9C\x8D\xE5\x8A\xA1\xE8\xBE\xBE\xE6\x88\x90\xE5\xA6\x82\xE4\xB8\x8B\xE5\x8D\x8F\xE8\xAE\xAE\xE3\x80\x82",
+      "The parties agree on the software maintenance service described below.",
+      "\xE6\x9C\x8D\xE5\x8A\xA1\xE6\x9C\x9F\xE9\x99\x90\xE4\xB8\xBA\xE4\xB8\x80\xE5\xB9\xB4\xEF\xBC\x8C\xE8\x87\xAA\xE5\x8F\x8C\xE6\x96\xB9\xE7\x9B\x96\xE7\xAB\xA0\xE4\xB9\x8B\xE6\x97\xA5\xE8\xB5\xB7\xE7\x94\x9F\xE6\x95\x88\xE3\x80\x82",
+      "The term is one year from the date both parties seal this agreement."};
+  for (int l = 0; l < 16; ++l)
+    d->addText(0, {72, float(640 - l * 22)}, lines[l % 4], 12, ink, l % 2 == 0 ? cjk : std::string());
+  d->addText(0, {330, 250}, "\xE7\x94\xB2\xE6\x96\xB9\xEF\xBC\x88\xE7\x9B\x96\xE7\xAB\xA0\xEF\xBC\x89", 14, ink, cjk);  // 甲方（盖章）
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = "\xE7\xA4\xBA\xE4\xBE\x8B\xE7\xA7\x91\xE6\x8A\x80\xE6\x9C\x89\xE9\x99\x90\xE5\x85\xAC\xE5\x8F\xB8";  // 示例科技有限公司
+  p.text = "\xE5\x90\x88\xE5\x90\x8C\xE4\xB8\x93\xE7\x94\xA8\xE7\xAB\xA0";  // 合同专用章
+  p.fontFile = cjk;
+  p.color = Color{208, 0, 0, 255};
+  p.width = 3;
+  p.fontSize = 16;
+  p.rotation = 6;
+  p.rect = RectF{420, 200, 420, 200};
+  const int idx = d->addAnnot(0, p);
+  CHECK(idx == 0);
+  d->renderPage(0, 0.25f);
+  std::vector<uint8_t> in = d->saveToMemory(false), out;
+  SignOptions o;
+  o.pfxPath = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12";
+  o.password = "test123";
+  o.page = 0;
+  o.sealAnnot = idx;
+  o.sealText = p.ringText + " " + p.text;
+  o.reason = QCoreApplication::translate("SignDialogs", "Seal: %1").arg(QString::fromStdString(o.sealText)).toStdString();
+  o.sealTemplate = "contract-seal";
+  o.sealUser = "operator";
+  std::string err;
+  CHECK(signPdf(in, o, &out, &err));
+  const QString path = dir.filePath("contract-sealed.pdf");
+  QFile f(path);
+  CHECK(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) > 0);
+  f.close();
+  MainWindow w;
+  w.resize(1180, 800);
+  w.show();
+  w.openFile(path);
+  QTest::qWait(150);
+  w.tabAt(0)->view->setZoom(0.9f);
+  w.tabAt(0)->view->goToPage(0, 300);
+  QTest::qWait(150);
+  QPixmap win = w.grab();
+  bool done = false;
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [&, t] {
+    for (QWidget* x : QApplication::topLevelWidgets()) {
+      auto* dl = qobject_cast<QDialog*>(x);
+      if (!dl || !dl->isVisible() || dl->windowTitle() != QCoreApplication::translate("SignDialogs", "Signatures")) continue;
+      t->stop();
+      t->deleteLater();
+      QTest::qWait(100);
+      QPixmap dp = dl->grab();
+      QPainter pt(&win);
+      const QRect at(24, win.height() - dp.height() - 40, dp.width(), dp.height());
+      pt.fillRect(at.adjusted(-1, -1, 1, 1), QColor(0, 0, 0, 60));
+      pt.drawPixmap(at.topLeft(), dp);
+      pt.end();
+      done = true;
+      dl->reject();
+      return;
+    }
+  });
+  t->start(20);
+  QAction* show = findAction(w, QCoreApplication::translate("MainWindow", "Show Si&gnatures..."));
+  CHECK(show);
+  if (show) show->trigger();
+  CHECK(done);
+  CHECK(win.toImage().convertToFormat(QImage::Format_Indexed8, Qt::ThresholdDither).save(shotPath));
+  QCoreApplication::removeTranslator(&tr);
+  QLocale::setDefault(QLocale::c());
 }
 
 int main(int argc, char** argv) {
