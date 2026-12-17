@@ -3130,7 +3130,7 @@ TEST(gui_review_screenshots) {
   }
   {
     MainWindow w;
-    w.resize(1280, 800);
+    w.resize(1280, 840);
     w.show();
     for (const QString& p : three) w.openFile(p);
     w.setCurrentIndex(0);
@@ -3166,19 +3166,24 @@ TEST(gui_review_screenshots) {
     rc.width = 2;
     CHECK(d->addAnnot(0, rc) == 2);
     propsPath = save(std::move(d), "properties");
+    QSettings().setValue("toolsPanel", false);  // room for the page beside the panel
     MainWindow w;
     w.resize(1280, 820);
     w.show();
     w.openFile(propsPath);
     PageView* v = w.currentTab()->view;
-    v->setZoom(1.0f, PageView::FitMode::Width);
+    v->selectAnnotation(0, 0);  // the panel first: the view's final width
+    QTest::qWait(50);
+    v->setZoom(1.35f);
     QApplication::processEvents();
-    v->goToPage(0, 600);
+    v->goToPage(0, 560);
+    v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum());
     v->selectAnnotation(0, 0);
     auto* panel = w.findChild<PropertyPanel*>();
     CHECK(panel && panel->mode() == PropertyPanel::Mode::Annotation);
     shot(w, "properties");
     w.currentTab()->dirty = false;
+    QSettings().setValue("toolsPanel", true);
   }
   // (c) Vertical split with rulers.
   {
