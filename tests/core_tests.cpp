@@ -5,11 +5,17 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "easypdf/document.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "test_support.h"
 
@@ -357,6 +363,28 @@ TEST(undo_history) {
   CHECK(Document::openMemory(next)->pageCount() == 1);
 }
 
+TEST(undo_history_byte_cap) {
+  History h(50, 1000);
+  auto snap = [](size_t n, uint8_t v) { return std::vector<uint8_t>(n, v); };
+  h.push(snap(400, 1));
+  h.push(snap(400, 2));
+  CHECK(h.undoSteps() == 2 && h.bytes() == 800);
+  h.push(snap(400, 3));  // 1200 > 1000: the oldest goes
+  CHECK(h.undoSteps() == 2 && h.bytes() == 800);
+  h.push(snap(5000, 4));  // bigger than the cap alone: still kept, everything older goes
+  CHECK(h.undoSteps() == 1 && h.bytes() == 5000);
+  auto u = h.undo(snap(300, 5));
+  CHECK(u.size() == 5000 && u[0] == 4 && !h.canUndo() && h.canRedo() && h.bytes() == 300);
+  auto r = h.redo(snap(5000, 4));
+  CHECK(r.size() == 300 && r[0] == 5 && h.canUndo() && !h.canRedo() && h.bytes() == 5000);
+  h.clear();
+  CHECK(h.bytes() == 0 && !h.canUndo());
+  History steps(3);  // the step limit still applies
+  for (int i = 0; i < 5; ++i) steps.push(snap(10, uint8_t(i)));
+  CHECK(steps.undoSteps() == 3 && steps.bytes() == 30);
+  CHECK(steps.undo({})[0] == 4);
+}
+
 TEST(incremental_save) {
   auto d = makeTextDoc(1);
   auto full = d->saveToMemory(false);
@@ -393,6 +421,163 @@ TEST(encrypt_decrypt_compress) {
   CHECK(d->saveWithQpdf("t_comp.pdf", plain, &err));
   std::ifstream f("t_comp.pdf", std::ios::binary | std::ios::ate);
   CHECK(static_cast<size_t>(f.tellg()) <= raw.size());
+}
+#endif
+
+// --------------------------------------------------------------- streamed (big) files
+static void setStreamMinMb(const char* v) {
+#ifdef _WIN32
+  _putenv_s("EASYPDF_STREAM_MIN_MB", v ? v : "");
+#else
+  if (v) setenv("EASYPDF_STREAM_MIN_MB", v, 1);
+  else unsetenv("EASYPDF_STREAM_MIN_MB");
+#endif
+}
+
+static std::vector<uint8_t> fileBytes(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+TEST(stream_threshold) {
+  auto d = makeTextDoc(2);
+  CHECK(d->save("t_small.pdf"));
+  setStreamMinMb(nullptr);  // default 32 MB: a small file is read into memory
+  auto m = Document::open("t_small.pdf");
+  CHECK(m && !m->isStreamed() && m->sourcePath() == "t_small.pdf");
+  CHECK(m && !m->streamsFrom("t_small.pdf"));
+  setStreamMinMb("0");
+  auto s = Document::open("t_small.pdf");
+  CHECK(s && s->isStreamed() && s->streamsFrom("t_small.pdf") && !s->streamsFrom("t_text.pdf"));
+  CHECK(s && s->streamsFrom("./t_small.pdf"));  // the same file under another name
+  CHECK(!Document::open("t_missing.pdf"));
+  setStreamMinMb(nullptr);
+  CHECK(Document::openMemory(d->saveToMemory())->sourcePath().empty());
+}
+
+TEST(stream_open_render_text_save) {
+  auto src = makeTextDoc(3);
+  CHECK(src->save("t_stream.pdf"));
+  setStreamMinMb("0");
+  auto d = Document::open("t_stream.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(d && d->isStreamed());
+  if (!d) return;
+  CHECK(d->pageCount() == 3);
+  CHECK(d->pageText(2).find("Hello World page 3") != std::string::npos);
+  CHECK(darkPixels(d->renderPage(1, 1.0f)) > 300);
+  CHECK(d->search("quick").size() == 3);
+  CHECK(d->sourceBytes() == fileBytes("t_stream.pdf"));
+  // Edit and save to another file: the source stays as it was.
+  CHECK(d->addNote(0, {100, 100}, "Hello World"));
+  CHECK(d->save("t_stream_copy.pdf"));
+  CHECK(d->isStreamed());
+  auto c = Document::open("t_stream_copy.pdf");
+  CHECK(c && c->pageCount() == 3 && c->annotations(0).size() == 1);
+  CHECK(Document::open("t_stream.pdf")->annotations(0).empty());
+  // clone() and an incremental save read the original bytes through the file.
+  auto cl = d->clone();
+  CHECK(cl && cl->annotations(0).size() == 1 && !cl->isStreamed());
+  const auto orig = fileBytes("t_stream.pdf");
+  const auto inc = d->saveToMemory(true);
+  CHECK(inc.size() > orig.size() && std::equal(orig.begin(), orig.end(), inc.begin()));
+  CHECK(Document::openMemory(inc)->annotations(0).size() == 1);
+}
+
+TEST(stream_save_over_itself) {
+  CHECK(makeTextDoc(2)->save("t_stream_self.pdf"));
+  setStreamMinMb("0");
+  auto d = Document::open("t_stream_self.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(d && d->isStreamed());
+  if (!d) return;
+  const auto before = fileBytes("t_stream_self.pdf");
+  CHECK(d->detachFromFile());
+  CHECK(!d->isStreamed() && !d->streamsFrom("t_stream_self.pdf"));
+  CHECK(d->detachFromFile());  // idempotent
+  CHECK(d->sourceBytes() == before);
+  CHECK(d->addNote(1, {100, 100}, "Hello World"));
+  CHECK(d->save("t_stream_self.pdf"));
+  CHECK(d->pageText(0).find("Hello World page 1") != std::string::npos);
+  auto r = Document::open("t_stream_self.pdf");
+  CHECK(r && r->pageCount() == 2 && r->annotations(1).size() == 1);
+  r.reset();
+  // Saving over the open file without detaching first (save() takes care of it).
+  setStreamMinMb("0");
+  auto e = Document::open("t_stream_self.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(e && e->isStreamed());
+  if (!e) return;
+#ifdef _WIN32
+  // While streamed, other writers are shut out: the file can be neither changed nor replaced.
+  CHECK(!std::ofstream("t_stream_self.pdf", std::ios::binary | std::ios::app));
+  CHECK(makeTextDoc(1)->save("t_stream_tmp.pdf"));
+  CHECK(!MoveFileExW(L"t_stream_tmp.pdf", L"t_stream_self.pdf", MOVEFILE_REPLACE_EXISTING));
+  CHECK(std::ifstream("t_stream_self.pdf", std::ios::binary).good());  // readers are welcome
+#endif
+  CHECK(e->rotatePage(0, 1));
+  CHECK(e->save("t_stream_self.pdf"));
+  CHECK(e->pageText(1).find("Hello World page 2") != std::string::npos);  // still readable
+  CHECK(e->save("t_stream_self.pdf"));  // and again
+  auto r2 = Document::open("t_stream_self.pdf");
+  CHECK(r2 && r2->pageRotation(0) == 1 && r2->annotations(1).size() == 1);
+}
+
+TEST(stream_release_before_rewrite_in_place) {
+  CHECK(makeTextDoc(2)->save("t_stream_inplace.pdf"));
+  CHECK(makeTextDoc(1)->save("t_stream_other.pdf"));
+  setStreamMinMb("0");
+  auto d = Document::open("t_stream_inplace.pdf");
+  auto other = Document::open("t_stream_other.pdf");
+  setStreamMinMb(nullptr);
+  CHECK(d && d->isStreamed() && other && other->isStreamed());
+  if (!d || !other) return;
+  Document::releaseFile("t_stream_inplace.pdf", true);
+  CHECK(!d->isStreamed());
+  CHECK(other->isStreamed());  // another file: untouched
+  // The file is now overwritten in place (truncated first); the document no longer reads it.
+  {
+    std::ofstream f("t_stream_inplace.pdf", std::ios::binary | std::ios::trunc);
+    f << "not a pdf";
+  }
+  CHECK(d->pageCount() == 2 && d->pageText(1).find("Hello World page 2") != std::string::npos);
+  CHECK(darkPixels(d->renderPage(1, 1.0f)) > 300);
+  CHECK(Document::openMemory(d->saveToMemory())->pageCount() == 2);
+}
+
+#if EASYPDF_WITH_QPDF_TEST
+TEST(stream_encrypted) {
+  auto d = makeTextDoc(2);
+  Document::WriteOptions o;
+  o.encrypt = true;
+  o.userPassword = "secret";
+  std::string err;
+  CHECK(d->saveWithQpdf("t_stream_enc.pdf", o, &err));
+  setStreamMinMb("0");
+  bool needPw = false;
+  CHECK(!Document::open("t_stream_enc.pdf", {}, &err, &needPw));
+  CHECK(needPw);
+  CHECK(!Document::open("t_stream_enc.pdf", "wrong", &err, &needPw) && needPw);
+  auto e = Document::open("t_stream_enc.pdf", "secret", &err, &needPw);
+  setStreamMinMb(nullptr);
+  CHECK(e && e->isStreamed() && e->isEncrypted() && !needPw);
+  if (!e) return;
+  CHECK(e->pageText(1).find("Hello World page 2") != std::string::npos);
+  CHECK(darkPixels(e->renderPage(0, 1.0f)) > 300);
+  auto c = e->clone();
+  CHECK(c && c->pageCount() == 2);
+  CHECK(e->addNote(0, {100, 100}, "Hello World"));
+  const auto inc = e->saveToMemory(true);
+  const auto orig = fileBytes("t_stream_enc.pdf");
+  CHECK(inc.size() > orig.size() && std::equal(orig.begin(), orig.end(), inc.begin()));
+  auto r = Document::openMemory(inc, "secret");
+  CHECK(r && r->annotations(0).size() == 1);
+  // Saving over itself: qpdf rewrites the file, the document keeps working.
+  Document::WriteOptions plain;
+  CHECK(e->saveWithQpdf("t_stream_enc.pdf", plain, &err));
+  CHECK(e->pageText(0).find("Hello World page 1") != std::string::npos);
+  auto p = Document::open("t_stream_enc.pdf");
+  CHECK(p && !p->isEncrypted() && p->annotations(0).size() == 1);
 }
 #endif
 

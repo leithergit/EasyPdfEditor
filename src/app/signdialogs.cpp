@@ -310,6 +310,7 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
     QMessageBox::warning(parent, title, SignDialogs::tr("The document was not signed: %1").arg(errorText(err)));
     return false;
   }
+  Document::releaseFile(outPath.toStdString());  // e.g. signed in place: our own open file
   QSaveFile f(outPath);
   if (!f.open(QIODevice::WriteOnly) ||
       f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) != qint64(out.size()) || !f.commit()) {

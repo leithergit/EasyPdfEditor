@@ -109,6 +109,10 @@ class PageView : public QAbstractScrollArea {
   // Rendered pages held (at most 24 while shown; a hidden view keeps only the pages it showed,
   // so tabs in the background cost about one screenful each).
   int cachedPages() const { return int(cache_.size()); }
+  // Parsed pages (PDFium) are dropped after a paint once more than this many are loaded,
+  // keeping the visible ones +-2 and those holding a selection, form focus or search hit.
+  static constexpr int kMaxLoadedPages = 32;
+  void trimLoadedPages();
 
  signals:
   void currentPageChanged(int page);
@@ -136,6 +140,8 @@ class PageView : public QAbstractScrollArea {
 
  private:
   void relayout();
+  // Pages whose rects may meet content rows [top, bottom): [*first, *last), by binary search.
+  void pagesInRows(int top, int bottom, int* first, int* last) const;
   int pageAt(const QPoint& viewportPos) const;
   QPixmap pagePixmap(int page);
   void updateTextSelection(const QPoint& pos);
@@ -154,6 +160,8 @@ class PageView : public QAbstractScrollArea {
   FitMode fit_ = FitMode::Width;
   QVector<QRect> layout_;  // page rects in content coordinates (logical px)
   QSize contentSize_;
+  int maxPageH_ = 0;  // tallest page rect in layout_
+  bool trimQueued_ = false;
   QHash<int, QPixmap> cache_;
   QList<int> cacheOrder_;
   int lastReportedPage_ = -1;

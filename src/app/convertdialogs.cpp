@@ -9,6 +9,7 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSettings>
 #include <QUrl>
 
@@ -61,9 +62,12 @@ bool readFile(const QString& path, std::vector<uint8_t>* out) {
   return true;
 }
 
+// Through a temporary file, so a failed write leaves the old file; an open document that
+// streams from `path` is read into memory first (needed on Windows).
 bool writeFile(const QString& path, const char* d, size_t n) {
-  QFile f(path);
-  return f.open(QIODevice::WriteOnly) && f.write(d, qint64(n)) == qint64(n) && f.flush();
+  easypdf::Document::releaseFile(path.toStdString());
+  QSaveFile f(path);
+  return f.open(QIODevice::WriteOnly) && f.write(d, qint64(n)) == qint64(n) && f.commit();
 }
 
 // Points the office plugin at a LibreOffice the user picked earlier (portable or installed).
@@ -105,6 +109,7 @@ QString convertToPdfDialog(QWidget* parent) {
     bool ok;
     {
       Progress progress(parent, Convert::tr("Converting %1...").arg(fi.fileName()));
+      easypdf::Document::releaseFile(out.toStdString(), true);  // the converter writes in place
       ok = easypdf::convertFile(in.toStdString(), out.toStdString(), &err, progress.callback(), &log);
       if (!ok && progress.cancelled()) return {};
     }
@@ -249,6 +254,7 @@ QString xfaLayoutDialog(QWidget* parent, const QString& pdfPath, const QString& 
   bool ok;
   {
     Progress progress(parent, Convert::tr("Laying out %1...").arg(fi.fileName()));
+    easypdf::Document::releaseFile(out.toStdString(), true);  // the helper writes in place
     ok = easypdf::xfaFlatten(pdfPath.toStdString(), password.toStdString(), out.toStdString(), 150, &err,
                              progress.callback());
     if (!ok && progress.cancelled()) return {};

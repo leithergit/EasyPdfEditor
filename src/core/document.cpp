@@ -18,9 +18,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cerrno>
+#include <cstdlib>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <set>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #ifdef EASYPDF_WITH_HARFBUZZ
 #include <hb-ot.h>
@@ -306,13 +315,9 @@ struct FormInfo : FPDF_FORMFILLINFO {
 void ffiInvalidate(FPDF_FORMFILLINFO* info, FPDF_PAGE page, double, double, double, double) {
   auto* fi = static_cast<FormInfo*>(info);
   if (!fi->owner || !fi->owner->onFormInvalidate) return;
-  // Find the page index for this handle.
-  for (int i = 0; i < fi->owner->pageCount(); ++i) {
-    if (fi->owner->page(i) == page) {
-      fi->owner->onFormInvalidate(i);
-      return;
-    }
-  }
+  // The page is loaded (PDFium got it from us): look in the cache, never load every page.
+  const int i = fi->owner->loadedPageIndex(page);
+  if (i >= 0) fi->owner->onFormInvalidate(i);
 }
 void ffiOutputSelectedRect(FPDF_FORMFILLINFO*, FPDF_PAGE, double, double, double, double) {}
 void ffiSetCursor(FPDF_FORMFILLINFO*, int) {}
@@ -381,19 +386,244 @@ void Document::destroyForm() {
 // ---------------------------------------------------------------------------
 // Document lifecycle
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Streamed files
+// ---------------------------------------------------------------------------
+// PDFium reads a streamed document through this: positioned reads on a handle kept open, or
+// from Document::data_ once detached. PDFium asks for 512 bytes at a time while it parses
+// objects, so small reads go through 32 cached 16 KB blocks (one system call per block; 16 KB
+// beat 4 and 64 KB on a 20 000-bookmark file).
+struct Document::FileSource : FPDF_FILEACCESS {
+  static constexpr size_t kBlock = size_t(1) << 14;
+  static constexpr int kBlocks = 32;
+  struct Block {
+    uint64_t pos = UINT64_MAX;
+    unsigned age = 0;
+    std::vector<uint8_t> bytes;
+  };
+#ifdef _WIN32
+  HANDLE h = INVALID_HANDLE_VALUE;
+#else
+  int fd = -1;
+#endif
+  uint64_t size = 0;
+  const std::vector<uint8_t>* mem = nullptr;  // set by detachFromFile()
+  mutable Block blocks[kBlocks];
+  mutable unsigned clock = 0;
+
+  ~FileSource() { closeFile(); }
+  bool isOpen() const {
+#ifdef _WIN32
+    return h != INVALID_HANDLE_VALUE;
+#else
+    return fd >= 0;
+#endif
+  }
+  bool openFile(const std::string& path) {
+#ifdef _WIN32
+    // Others may read the file while it is open, not change, rename or delete it (as in
+    // Acrobat); EasyPdf itself detaches first (Document::releaseFile).
+    h = CreateFileW(fileio::widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LARGE_INTEGER n;
+    if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &n)) return closeFile(), false;
+    size = uint64_t(n.QuadPart);
+#else
+    fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return closeFile(), false;
+    size = uint64_t(st.st_size);
+#endif
+    return true;
+  }
+  void closeFile() {
+    for (Block& b : blocks) b = Block();
+#ifdef _WIN32
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    h = INVALID_HANDLE_VALUE;
+#else
+    if (fd >= 0) ::close(fd);
+    fd = -1;
+#endif
+  }
+  bool readAt(uint64_t pos, void* buf, size_t n) const {
+    if (pos > size || n > size - pos) return false;
+    if (mem) {
+      if (n) std::memcpy(buf, mem->data() + pos, n);
+      return true;
+    }
+    const uint64_t first = pos / kBlock * kBlock;
+    if (n <= kBlock / 4 && (pos + n - 1) / kBlock * kBlock == first) {  // small, in one block
+      Block* b = &blocks[0];
+      for (Block& c : blocks) {
+        if (c.pos == first) { b = &c; break; }
+        if (c.age < b->age) b = &c;  // least recently used (or never used: age 0)
+      }
+      if (b->pos != first) {
+        const size_t len = size_t(std::min<uint64_t>(kBlock, size - first));
+        b->bytes.resize(len);
+        b->pos = UINT64_MAX;
+        if (!readFile(first, b->bytes.data(), len)) return false;
+        b->pos = first;
+      }
+      b->age = ++clock;
+      std::memcpy(buf, b->bytes.data() + (pos - first), n);
+      return true;
+    }
+    return readFile(pos, buf, n);
+  }
+  bool readFile(uint64_t pos, void* buf, size_t n) const {
+    auto* p = static_cast<uint8_t*>(buf);
+    while (n > 0) {
+      const size_t chunk = std::min<size_t>(n, size_t(1) << 30);
+#ifdef _WIN32
+      OVERLAPPED ov{};
+      ov.Offset = DWORD(pos);
+      ov.OffsetHigh = DWORD(pos >> 32);
+      DWORD got = 0;
+      if (!ReadFile(h, p, DWORD(chunk), &got, &ov) || got == 0) return false;
+#else
+      ssize_t got = ::pread(fd, p, chunk, off_t(pos));
+      if (got < 0 && errno == EINTR) continue;
+      if (got <= 0) return false;
+#endif
+      p += got;
+      pos += uint64_t(got);
+      n -= size_t(got);
+    }
+    return true;
+  }
+  // Same file as `path` (identity, so another spelling, case or a hard link also matches).
+  bool sameFile(const std::string& path) const {
+    if (!isOpen()) return false;
+#ifdef _WIN32
+    // No access asked: works although our handle denies others write access.
+    HANDLE o = CreateFileW(fileio::widen(path).c_str(), 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (o == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION a, b;
+    const bool same = GetFileInformationByHandle(h, &a) && GetFileInformationByHandle(o, &b) &&
+                      a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+                      a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+    CloseHandle(o);
+    return same;
+#else
+    struct stat a, b;
+    return fstat(fd, &a) == 0 && ::stat(path.c_str(), &b) == 0 && a.st_dev == b.st_dev &&
+           a.st_ino == b.st_ino;
+#endif
+  }
+  static int getBlock(void* param, unsigned long pos, unsigned char* buf, unsigned long n) {
+    return static_cast<const FileSource*>(param)->readAt(pos, buf, n) ? 1 : 0;
+  }
+};
+
+namespace {
+// Documents that keep their file open, for Document::releaseFile().
+std::mutex g_streamedMutex;
+std::vector<Document*> g_streamed;
+
+void unregisterStreamed(Document* d) {
+  std::lock_guard<std::mutex> lock(g_streamedMutex);
+  g_streamed.erase(std::remove(g_streamed.begin(), g_streamed.end(), d), g_streamed.end());
+}
+
+uint64_t streamMinBytes() {
+  const char* e = std::getenv("EASYPDF_STREAM_MIN_MB");
+  if (e && *e) return uint64_t(std::strtoull(e, nullptr, 10)) << 20;
+  return uint64_t(32) << 20;
+}
+}  // namespace
+
+Document::Document() = default;
+
 Document::~Document() {
+  if (src_) unregisterStreamed(this);
   destroyForm();
   if (doc_) FPDF_CloseDocument(doc_);
 }
 
+bool Document::isStreamed() const { return src_ && !src_->mem; }
+
+bool Document::streamsFrom(const std::string& path) const {
+  return isStreamed() && src_->sameFile(path);
+}
+
+bool Document::detachFromFile() {
+  if (!isStreamed()) return true;
+  std::vector<uint8_t> all(size_t(src_->size));
+  if (!src_->readAt(0, all.data(), all.size())) return false;
+  data_ = std::move(all);
+  src_->mem = &data_;
+  src_->closeFile();
+  unregisterStreamed(this);
+  return true;
+}
+
+void Document::releaseFile(const std::string& path, bool inPlace) {
+#ifndef _WIN32
+  if (!inPlace) return;  // rename() leaves an open file's old contents readable
+#endif
+  (void)inPlace;
+  std::vector<Document*> hit;
+  {
+    std::lock_guard<std::mutex> lock(g_streamedMutex);
+    for (Document* d : g_streamed)
+      if (d->src_->sameFile(path)) hit.push_back(d);
+  }
+  for (Document* d : hit) d->detachFromFile();
+}
+
+std::vector<uint8_t> Document::sourceBytes() const {
+  if (!isStreamed()) return data_;
+  std::vector<uint8_t> all(size_t(src_->size));
+  if (!src_->readAt(0, all.data(), all.size())) all.clear();
+  return all;
+}
+
 std::unique_ptr<Document> Document::open(const std::string& path, const std::string& password,
                                          std::string* error, bool* needsPassword) {
-  std::vector<uint8_t> data;
-  if (!readFile(path, &data)) {
+  initLibrary();
+  if (needsPassword) *needsPassword = false;
+  auto src = std::make_unique<FileSource>();
+  if (!src->openFile(path)) {
     if (error) *error = "cannot read file: " + path;
     return nullptr;
   }
-  return openMemory(std::move(data), password, error, needsPassword);
+  // FPDF_FILEACCESS holds the length in an unsigned long (32 bits on Windows).
+  if (src->size < streamMinBytes() || src->size > std::numeric_limits<unsigned long>::max()) {
+    std::vector<uint8_t> data(size_t(src->size));  // exact size: no growing, no copies
+    if (!src->readAt(0, data.data(), data.size())) {
+      if (error) *error = "cannot read file: " + path;
+      return nullptr;
+    }
+    src.reset();
+    auto d = openMemory(std::move(data), password, error, needsPassword);
+    if (d) d->sourcePath_ = path;
+    return d;
+  }
+  std::unique_ptr<Document> d(new Document());
+  d->src_ = std::move(src);
+  FileSource* fs = d->src_.get();
+  fs->m_FileLen = static_cast<unsigned long>(fs->size);
+  fs->m_GetBlock = &FileSource::getBlock;
+  fs->m_Param = fs;
+  d->doc_ = FPDF_LoadCustomDocument(fs, password.empty() ? nullptr : password.c_str());
+  if (!d->doc_) {
+    if (needsPassword) *needsPassword = FPDF_GetLastError() == FPDF_ERR_PASSWORD;
+    if (error) *error = lastErrorString();
+    return nullptr;
+  }
+  d->sourcePath_ = path;
+  d->encrypted_ = FPDF_GetSecurityHandlerRevision(d->doc_) >= 0;
+  d->password_ = password;
+  {
+    std::lock_guard<std::mutex> lock(g_streamedMutex);
+    g_streamed.push_back(d.get());
+  }
+  d->initForm();
+  return d;
 }
 
 std::unique_ptr<Document> Document::openMemory(std::vector<uint8_t> data,
@@ -434,6 +664,12 @@ fpdf_page_t__* Document::page(int index) {
   }
   pages_[index] = p;
   return p;
+}
+
+int Document::loadedPageIndex(const fpdf_page_t__* p) const {
+  for (const auto& kv : pages_)
+    if (kv.second == p) return kv.first;
+  return -1;
 }
 
 fpdf_textpage_t__* Document::textPage(int index) {
@@ -484,6 +720,8 @@ std::vector<uint8_t> Document::saveToMemory(bool incremental) {
   // Make sure in-progress form edits are committed.
   if (form_) FORM_ForceToKillFocus(form_);
   std::vector<uint8_t> out;
+  // About the size of the file: a big document is not copied while the buffer doubles.
+  out.reserve(size_t(src_ ? src_->size : data_.size()) + (size_t(1) << 16));
   BufferWriter w;
   w.version = 1;
   w.WriteBlock = writeBlock;
@@ -501,6 +739,7 @@ bool Document::save(const std::string& path, bool incremental, std::string* erro
     if (error) *error = "PDFium failed to serialise the document";
     return false;
   }
+  releaseFile(path);  // Windows: our own (or another document's) open file cannot be replaced
   if (!writeFile(path, bytes)) {
     if (error) *error = "cannot write file: " + path;
     return false;
@@ -649,7 +888,11 @@ Image Document::renderThumbnail(int index, int maxSide) {
   SizeF s = pageSize(index);
   float m = std::max(s.width, s.height);
   float scale = m > 0 ? maxSide / m : 1.f;
-  return renderPage(index, scale, true, false);
+  // Thumbnails are drawn for every page in turn: a page loaded only for this is dropped again.
+  const bool loaded = isPageLoaded(index);
+  Image img = renderPage(index, scale, true, false);
+  if (!loaded) releasePage(index);
+  return img;
 }
 
 PointF Document::deviceToPage(int index, float scale, float dx, float dy) {
@@ -728,11 +971,11 @@ std::vector<SearchHit> Document::search(const std::string& utf8, bool matchCase,
   std::u16string q = utf8ToUtf16(utf8);
   unsigned long flags = (matchCase ? FPDF_MATCHCASE : 0) | (wholeWord ? FPDF_MATCHWHOLEWORD : 0);
   for (int i = 0; i < pageCount() && static_cast<int>(hits.size()) < maxHits; ++i) {
+    // A page loaded only for the search is dropped again: 5000 parsed pages would stay.
+    const bool loaded = isPageLoaded(i);
     FPDF_TEXTPAGE tp = textPage(i);
-    if (!tp) continue;
-    FPDF_SCHHANDLE sh = FPDFText_FindStart(tp, wide(q), flags, 0);
-    if (!sh) continue;
-    while (FPDFText_FindNext(sh) && static_cast<int>(hits.size()) < maxHits) {
+    FPDF_SCHHANDLE sh = tp ? FPDFText_FindStart(tp, wide(q), flags, 0) : nullptr;
+    while (sh && FPDFText_FindNext(sh) && static_cast<int>(hits.size()) < maxHits) {
       SearchHit h;
       h.page = i;
       h.charIndex = FPDFText_GetSchResultIndex(sh);
@@ -740,7 +983,8 @@ std::vector<SearchHit> Document::search(const std::string& utf8, bool matchCase,
       h.rects = textRects(i, h.charIndex, h.charCount);
       hits.push_back(std::move(h));
     }
-    FPDFText_FindClose(sh);
+    if (sh) FPDFText_FindClose(sh);
+    if (!loaded) releasePage(i);
   }
   return hits;
 }
@@ -1490,6 +1734,7 @@ bool Document::saveWithQpdf(const std::string& path, const WriteOptions& opt, st
       if (opt.linearize) w.setLinearization(true);
       w.write();
     }
+    releaseFile(path);
     if (!fileio::replace(tmp, path)) {
       if (error) *error = "cannot write file: " + path;
       return false;
@@ -1510,17 +1755,34 @@ bool Document::saveWithQpdf(const std::string& path, const WriteOptions& opt, st
 // ---------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------
+// Oldest undo steps go first, then the redo steps furthest away; the newest undo step and the
+// next redo step stay.
+void History::trim() {
+  size_t drop = 0;
+  while (undo_.size() - drop > 1 && (undo_.size() - drop > max_ || bytes_ > maxBytes_))
+    bytes_ -= undo_[drop++].size();
+  undo_.erase(undo_.begin(), undo_.begin() + std::ptrdiff_t(drop));
+  drop = 0;
+  while (drop + 1 < redo_.size() && bytes_ > maxBytes_) bytes_ -= redo_[drop++].size();
+  redo_.erase(redo_.begin(), redo_.begin() + std::ptrdiff_t(drop));
+}
+
 void History::push(std::vector<uint8_t> snapshot) {
-  undo_.push_back(std::move(snapshot));
-  if (undo_.size() > max_) undo_.erase(undo_.begin());
+  for (const auto& r : redo_) bytes_ -= r.size();
   redo_.clear();
+  bytes_ += snapshot.size();
+  undo_.push_back(std::move(snapshot));
+  trim();
 }
 
 std::vector<uint8_t> History::undo(std::vector<uint8_t> current) {
   if (undo_.empty()) return {};
   auto s = std::move(undo_.back());
   undo_.pop_back();
+  bytes_ += current.size();
+  bytes_ -= s.size();
   redo_.push_back(std::move(current));
+  trim();
   return s;
 }
 
@@ -1528,7 +1790,10 @@ std::vector<uint8_t> History::redo(std::vector<uint8_t> current) {
   if (redo_.empty()) return {};
   auto s = std::move(redo_.back());
   redo_.pop_back();
+  bytes_ += current.size();
+  bytes_ -= s.size();
   undo_.push_back(std::move(current));
+  trim();
   return s;
 }
 
