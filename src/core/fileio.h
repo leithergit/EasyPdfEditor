@@ -17,6 +17,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 namespace easypdf {
@@ -75,6 +78,35 @@ inline void remove(const std::string& path) {
 #else
   std::remove(path.c_str());
 #endif
+}
+
+// Names in `dir` (no "." entries): sub-folders when `dirs`, otherwise files.
+inline std::vector<std::string> listDir(const std::string& dir, bool dirs) {
+  std::vector<std::string> out;
+#ifdef _WIN32
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(widen(dir + "\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return out;
+  do {
+    if (bool(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == dirs && fd.cFileName[0] != L'.') {
+      int n = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, nullptr, 0, nullptr, nullptr);
+      std::string s(size_t(n > 0 ? n - 1 : 0), '\0');
+      if (n > 1) WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, &s[0], n, nullptr, nullptr);
+      out.push_back(s);
+    }
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+#else
+  if (DIR* d = opendir(dir.c_str())) {
+    while (dirent* e = readdir(d)) {
+      if (e->d_name[0] == '.') continue;
+      struct stat st;
+      if (stat((dir + "/" + e->d_name).c_str(), &st) == 0 && S_ISDIR(st.st_mode) == dirs) out.push_back(e->d_name);
+    }
+    closedir(d);
+  }
+#endif
+  return out;
 }
 
 // Moves `from` over `to`, replacing `to` if it exists.

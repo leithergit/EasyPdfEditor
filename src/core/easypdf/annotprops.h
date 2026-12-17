@@ -44,7 +44,29 @@ struct AnnotProps {
   StampShape shape = StampShape::Rect;
   std::string ringText;   // text set along the edge (Circle / Ellipse / Triangle shapes)
   std::string subText;    // smaller line under the centre text (e.g. a date)
+  // Added in 0.5 (after the first contract):
+  // Line: {{from, to}}; Ink: the strokes. rect is their bounding box: setting another rect
+  // moves/scales the points, setting other strokes replaces them.
+  std::vector<std::vector<PointF>> strokes;
+  // Highlight/Underline/StrikeOut/Squiggly: one rect per text run (from Document::textRects).
+  // Fixed once created (rect is their union and cannot move them).
+  std::vector<RectF> quads;
 };
+
+// Notes on rect (page space, top > bottom):
+//  - Stamp / text box: the unrotated box; /Rect is its rotated bounding box. A rect with zero
+//    width or height gives a stamp its natural size around the rect's centre (also how a
+//    template is placed). A stamp whose text, font, size, shape or width changes while rect
+//    stays the same is fitted again around its centre; a text box grows downwards to fit.
+//  - Square / Circle / Note: /Rect.
+
+// The props as "key=value" lines (the template and /EasyPdfProps format; also what the CLI
+// prints): kind, color/fill (RRGGBBAA), opacity, width, style, ends, size, font, rotation,
+// shape, text, ring, sub, rect. Only the keys of the kind's fields are written.
+std::string annotPropsToText(const AnnotProps& p);
+// Applies "key=value" lines onto *p (other keys keep their values). False when a line is not
+// understood (the other lines are still applied).
+bool annotPropsFromText(const std::string& text, AnnotProps* p);
 
 // Stamp templates: one file per template, plain "key=value" lines (UTF-8), so users can copy
 // them between computers. dir is chosen by the app (settings folder/stamps).

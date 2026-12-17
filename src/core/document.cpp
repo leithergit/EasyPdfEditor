@@ -1,4 +1,5 @@
 // EasyPdf Editor - core library implementation.
+#include "easypdf/annotprops.h"
 #include "easypdf/document.h"
 #include "fileio.h"
 #include "internal.h"
@@ -986,16 +987,25 @@ int Document::charIndexAt(int index, PointF p, float tol) {
   return FPDFText_GetCharIndexAtPos(tp, p.x, p.y, tol, tol);
 }
 
+// One rect per run of characters on a line, from the characters' loose boxes (font ascent to
+// descent, full advance): markup covers whole glyphs and has no gaps between characters, even
+// where every character is its own text object.
 std::vector<RectF> Document::textRects(int index, int start, int count) {
   std::vector<RectF> out;
   FPDF_TEXTPAGE tp = textPage(index);
   if (!tp || count <= 0) return out;
-  int n = FPDFText_CountRects(tp, start, count);
-  for (int i = 0; i < n; ++i) {
-    double l, t, r, b;
-    if (FPDFText_GetRect(tp, i, &l, &t, &r, &b))
-      out.push_back({static_cast<float>(l), static_cast<float>(t), static_cast<float>(r),
-                     static_cast<float>(b)});
+  const int end = std::min(FPDFText_CountChars(tp), start + count);
+  for (int i = std::max(0, start); i < end; ++i) {
+    if (FPDFText_IsGenerated(tp, i) == 1) continue;  // inserted spaces and line breaks
+    FS_RECTF b;
+    if (!FPDFText_GetLooseCharBox(tp, i, &b)) continue;
+    RectF r{b.left, b.top, b.right, b.bottom};
+    if (r.normalized().height() <= 0) {  // no font metrics: the glyph's own box
+      double l, rr, bo, t;
+      if (!FPDFText_GetCharBox(tp, i, &l, &rr, &bo, &t)) continue;
+      r = {float(l), float(t), float(rr), float(bo)};
+    }
+    mergeTextRun(&out, r);
   }
   return out;
 }
@@ -1122,6 +1132,8 @@ std::vector<AnnotInfo> Document::annotations(int index) {
     if (FPDFAnnot_GetColor(a, FPDFANNOT_COLORTYPE_Color, &R, &G, &B, &A))
       info.color = {static_cast<uint8_t>(R), static_cast<uint8_t>(G), static_cast<uint8_t>(B),
                     static_cast<uint8_t>(A)};
+    else
+      storedAnnotColor(a, &info.color);
     auto getStr = [&](const char* key) {
       return readUtf8([&](unsigned short* b, unsigned long n) {
         return FPDFAnnot_GetStringValue(a, key, b, n);
@@ -1148,99 +1160,58 @@ int Document::annotationAt(int index, PointF pt) {
   return -1;
 }
 
-static void setCommon(FPDF_ANNOTATION a, Color c, const std::string& contents) {
-  FPDFAnnot_SetColor(a, FPDFANNOT_COLORTYPE_Color, c.r, c.g, c.b, c.a);
-  FPDFAnnot_SetFlags(a, FPDF_ANNOT_FLAG_PRINT);
-  if (!contents.empty()) {
-    auto w = utf8ToUtf16(contents);
-    FPDFAnnot_SetStringValue(a, "Contents", wide(w));
-  }
-}
-
 bool Document::addMarkup(int index, AnnotType type, const std::vector<RectF>& rects, Color c,
                          const std::string& contents) {
-  FPDF_PAGE p = page(index);
-  if (!p || rects.empty()) return false;
   if (type != AnnotType::Highlight && type != AnnotType::Underline &&
       type != AnnotType::StrikeOut && type != AnnotType::Squiggly)
     return false;
-  FPDF_ANNOTATION a = FPDFPage_CreateAnnot(p, toSubtype(type));
-  if (!a) return false;
-  RectF bounds = rects.front().normalized();
-  for (const auto& r0 : rects) {
-    RectF r = r0.normalized();
-    bounds = bounds.united(r);
-    FS_QUADPOINTSF q{r.left, r.top, r.right, r.top, r.left, r.bottom, r.right, r.bottom};
-    FPDFAnnot_AppendAttachmentPoints(a, &q);
-  }
-  FS_RECTF fr{bounds.left, bounds.top, bounds.right, bounds.bottom};
-  FPDFAnnot_SetRect(a, &fr);
-  setCommon(a, c, contents);
-  FPDFPage_CloseAnnot(a);
-  modified_ = true;
-  return true;
+  AnnotProps p;
+  p.type = type;
+  p.color = {c.r, c.g, c.b, 255};
+  p.opacity = c.a / 255.f;
+  p.quads = rects;
+  int at = addAnnot(index, p);
+  return at >= 0 && (contents.empty() || setAnnotationContents(index, at, contents));
 }
 
 bool Document::addInk(int index, const std::vector<std::vector<PointF>>& strokes, Color c,
                       float width) {
-  FPDF_PAGE p = page(index);
-  if (!p || strokes.empty()) return false;
-  FPDF_ANNOTATION a = FPDFPage_CreateAnnot(p, FPDF_ANNOT_INK);
-  if (!a) return false;
-  bool first = true;
-  RectF bounds;
-  for (const auto& s : strokes) {
-    if (s.empty()) continue;
-    std::vector<FS_POINTF> pts;
-    pts.reserve(s.size());
-    for (const auto& pt : s) {
-      pts.push_back({pt.x, pt.y});
-      RectF r{pt.x, pt.y, pt.x, pt.y};
-      bounds = first ? r : bounds.united(r);
-      first = false;
-    }
-    FPDFAnnot_AddInkStroke(a, pts.data(), pts.size());
-  }
-  float pad = width;
-  FS_RECTF fr{bounds.left - pad, bounds.top + pad, bounds.right + pad, bounds.bottom - pad};
-  FPDFAnnot_SetRect(a, &fr);
-  FPDFAnnot_SetBorder(a, 0, 0, width);
-  setCommon(a, c, {});
-  FPDFPage_CloseAnnot(a);
-  modified_ = true;
-  return true;
+  AnnotProps p;
+  p.type = AnnotType::Ink;
+  p.color = {c.r, c.g, c.b, 255};
+  p.opacity = c.a / 255.f;
+  p.width = width;
+  for (const auto& st : strokes)
+    if (!st.empty()) p.strokes.push_back(st);
+  return addAnnot(index, p) >= 0;
 }
 
 bool Document::addShape(int index, AnnotType type, RectF r, Color c, float width) {
-  FPDF_PAGE p = page(index);
-  if (!p || (type != AnnotType::Square && type != AnnotType::Circle)) return false;
-  FPDF_ANNOTATION a = FPDFPage_CreateAnnot(p, toSubtype(type));
-  if (!a) return false;
-  r = r.normalized();
-  FS_RECTF fr{r.left, r.top, r.right, r.bottom};
-  FPDFAnnot_SetRect(a, &fr);
-  FPDFAnnot_SetBorder(a, 0, 0, width);
-  setCommon(a, c, {});
-  FPDFPage_CloseAnnot(a);
-  modified_ = true;
-  return true;
+  if (type != AnnotType::Square && type != AnnotType::Circle) return false;
+  AnnotProps p;
+  p.type = type;
+  p.rect = r;
+  p.color = {c.r, c.g, c.b, 255};
+  p.opacity = c.a / 255.f;
+  p.width = width;
+  return addAnnot(index, p) >= 0;
 }
 
 bool Document::addNote(int index, PointF at, const std::string& text, Color c,
                        const std::string& author) {
-  FPDF_PAGE p = page(index);
-  if (!p) return false;
-  FPDF_ANNOTATION a = FPDFPage_CreateAnnot(p, FPDF_ANNOT_TEXT);
-  if (!a) return false;
-  FS_RECTF fr{at.x, at.y, at.x + 20, at.y - 20};
-  FPDFAnnot_SetRect(a, &fr);
-  setCommon(a, c, text);
+  AnnotProps p;
+  p.type = AnnotType::Text;
+  p.rect = {at.x, at.y, at.x + 20, at.y - 20};
+  p.color = c;
+  p.text = text;
+  int i = addAnnot(index, p);
+  if (i < 0) return false;
   if (!author.empty()) {
+    FPDF_ANNOTATION a = FPDFPage_GetAnnot(page(index), i);
     auto w = utf8ToUtf16(author);
     FPDFAnnot_SetStringValue(a, "T", wide(w));
+    FPDFPage_CloseAnnot(a);
   }
-  FPDFPage_CloseAnnot(a);
-  modified_ = true;
   return true;
 }
 

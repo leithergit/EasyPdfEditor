@@ -136,6 +136,7 @@ if(NOT MSVC)
     src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/core/ocr.cpp
     src/core/structure.cpp  # autotag: 300 pages in ~45 ms at -Os and at -O3 alike
     src/core/signature.cpp  # signing / checking is bound by qpdf parsing and hashing
+    src/core/shapes.cpp     # annotation appearances: a stamp edit is ~0.5 ms either way
     PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 

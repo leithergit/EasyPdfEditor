@@ -136,6 +136,24 @@ has "annots textbox" "\"Box text here\"" annots a.pdf
 has "annots stamp" "\"APPROVED\"" annots a.pdf
 has "annots page 2" "page 2 #0" annots a.pdf
 rc "textbox non-Latin without font" 1 textbox d.pdf 1 100 100 300 200 "中文" bad.pdf
+# 0.5 properties: shapes, ring text, line styles and ends; read and set as key=value
+ok "stamp --shape --ring" stamp d.pdf 1 300 400 OK p.pdf --shape circle --ring "HELLO WORLD" --sub 2026 --rotate 15
+has "annot-props stamp" "ring=HELLO WORLD" annot-props p.pdf 1 0
+has "annot-props shape" "shape=circle" annot-props p.pdf 1 0
+has "annot-props rotation" "rotation=15" annot-props p.pdf 1 0
+ok "rect --style --fill" rect p.pdf 1 100 100 200 200 p.pdf --style dashed --fill "#ffff00" --opacity 0.5
+has "rect style" "style=dashed" annot-props p.pdf 1 1
+has "rect fill" "fill=ffff00ff" annot-props p.pdf 1 1
+ok "line --ends" line p.pdf 1 100 300 300 300 p.pdf --ends circle,closed --style dotted
+has "line ends" "ends=circle,closed" annot-props p.pdf 1 2
+ok "set-annot" set-annot p.pdf 1 0 p2.pdf "color=#0000ff" shape=triangle "text=Hello World"
+has "set-annot color" "color=0000ffff" annot-props p2.pdf 1 0
+has "set-annot text" "text=Hello World" annot-props p2.pdf 1 0
+has "set-annot keeps ring" "ring=HELLO WORLD" annot-props p2.pdf 1 0
+has "set-annot keeps index" "page 1 #2 Ink" annots p2.pdf
+rc "set-annot bad key" 1 set-annot p.pdf 1 0 bad.pdf colour=red
+rc "stamp bad shape" 1 stamp d.pdf 1 300 400 OK bad.pdf --shape hexagon
+rc "annot-props not editable" 1 annot-props a.pdf 1 0
 
 # ---- page geometry ------------------------------------------------------------------------
 ok "crop" crop d.pdf 1-2 50 50 545 792 c.pdf

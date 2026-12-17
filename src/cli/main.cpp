@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "easypdf/annotprops.h"
 #include "easypdf/convert.h"
 #include "easypdf/document.h"
 #include "easypdf/signature.h"
@@ -179,6 +180,25 @@ Color parseColor(const std::string& s, Color def) {
   return {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v), 255};
 }
 
+// Options as "key=value" lines of annotprops.h, set on the annotation just added (the last
+// one on the page): the old commands keep their arguments and gain the 0.5 properties.
+bool setOpts(Document& d, int pg, const Args& a, std::initializer_list<std::pair<const char*, const char*>> keys) {
+  std::string text;
+  for (const auto& k : keys)
+    if (a.has(k.first)) {
+      std::string v = a.get(k.first), e;
+      for (char c : v) e += c == '\\' ? "\\\\" : c == '\n' ? "\\n" : std::string(1, c);
+      text += std::string(k.second) + "=" + e + "\n";
+    }
+  if (text.empty()) return true;
+  const int idx = int(d.annotations(pg).size()) - 1;
+  AnnotProps pr;
+  std::string err;
+  if (d.annotProps(pg, idx, &pr) && annotPropsFromText(text, &pr) && d.setAnnotProps(pg, idx, pr, &err)) return true;
+  std::cerr << "error: bad option value" << (err.empty() ? "" : ": " + err) << "\n";
+  return false;
+}
+
 // Index of the attachment called `name`, -1 (with a message) when there is none.
 int attachmentIndex(Document& d, const std::string& name) {
   auto list = d.attachments();
@@ -270,15 +290,20 @@ Pages
   img2pdf OUT IMG1 IMG2 ... [--a4]      images to PDF
 
 Annotations
-  highlight IN QUERY OUT [--color #ffee00] [--type highlight|underline|strikeout]
+  highlight IN QUERY OUT [--color #ffee00] [--type highlight|underline|strikeout|squiggly]
   note IN PAGE X Y TEXT OUT             sticky-note annotation
-  rect IN PAGE X1 Y1 X2 Y2 OUT [--ellipse] [--color #ff0000] [--width 2]
+  rect IN PAGE X1 Y1 X2 Y2 OUT [--ellipse] [--color #ff0000] [--width 2] [--fill #rrggbb]
+        [--style solid|dashed|dotted] [--opacity 1]
   ink IN PAGE OUT X1,Y1 X2,Y2 ...       freehand ink stroke
-  line IN PAGE X1 Y1 X2 Y2 OUT [--arrow] [--color #dc0000] [--width 2]
+  line IN PAGE X1 Y1 X2 Y2 OUT [--arrow] [--color #dc0000] [--width 2] [--style S]
+        [--ends START,END]   ends: none open closed circle square diamond [--fill #rrggbb]
   link IN PAGE X1 Y1 X2 Y2 URL OUT      web link over a rectangle
   textbox IN PAGE X1 Y1 X2 Y2 TEXT OUT [--size 12] [--color] [--font F.ttf] [--no-border]
-  stamp IN PAGE X Y TEXT OUT [--color #d00000] [--size 22] [--font F]
+  stamp IN PAGE X Y TEXT OUT [--color #d00000] [--size 22] [--font F] [--width 2.5]
+        [--shape rect|roundrect|circle|ellipse|triangle] [--ring TEXT] [--sub TEXT] [--rotate DEG]
   annots IN                             list annotations
+  annot-props IN PAGE INDEX             editable properties as key=value lines
+  set-annot IN PAGE INDEX OUT KEY=VALUE...   change them (e.g. color=#0000ff rotation=15)
   delete-annot IN PAGE INDEX OUT        remove an annotation
 
 Content
@@ -567,8 +592,9 @@ static int run(int argc, char** argv) {
     auto d = load(p[0], a);
     if (!d) return 1;
     std::string t = a.get("type", "highlight");
-    AnnotType type = t == "underline" ? AnnotType::Underline
+    AnnotType type = t == "underline"   ? AnnotType::Underline
                      : t == "strikeout" ? AnnotType::StrikeOut
+                     : t == "squiggly"  ? AnnotType::Squiggly
                                         : AnnotType::Highlight;
     Color c = parseColor(a.get("color"), type == AnnotType::Highlight ? Color{255, 230, 0, 255}
                                                                        : Color{220, 0, 0, 255});
@@ -593,9 +619,11 @@ static int run(int argc, char** argv) {
     auto d = load(p[0], a);
     if (!d) return 1;
     RectF r{std::stof(p[2]), std::stof(p[3]), std::stof(p[4]), std::stof(p[5])};
-    if (!d->addShape(std::stoi(p[1]) - 1, a.has("ellipse") ? AnnotType::Circle : AnnotType::Square,
-                     r, parseColor(a.get("color"), {220, 0, 0, 255}), a.getf("width", 2)))
+    const int pg = std::stoi(p[1]) - 1;
+    if (!d->addShape(pg, a.has("ellipse") ? AnnotType::Circle : AnnotType::Square, r,
+                     parseColor(a.get("color"), {220, 0, 0, 255}), a.getf("width", 2)))
       return fail("shape failed");
+    if (!setOpts(*d, pg, a, {{"fill", "fill"}, {"style", "style"}, {"opacity", "opacity"}})) return 1;
     return save(*d, p[6], a) ? 0 : 1;
   }
 
@@ -626,6 +654,26 @@ static int run(int argc, char** argv) {
                   << an.rect.top << "]" << (an.contents.empty() ? "" : " \"" + an.contents + "\"")
                   << "\n";
     return 0;
+  }
+
+  if (cmd == "annot-props" || cmd == "set-annot") {
+    const bool set = cmd == "set-annot";
+    if (!need(set ? 5 : 3)) return 1;
+    auto d = load(p[0], a);
+    if (!d) return 1;
+    int pg = pageArg(*d, p[1]);
+    if (pg < 0) return 1;
+    AnnotProps pr;
+    if (!d->annotProps(pg, std::stoi(p[2]), &pr)) return fail("annotation " + p[2] + " cannot be edited");
+    if (!set) {
+      std::cout << annotPropsToText(pr);
+      return 0;
+    }
+    std::string text, err;
+    for (size_t i = 4; i < p.size(); ++i) text += p[i] + "\n";
+    if (!annotPropsFromText(text, &pr)) return fail("bad KEY=VALUE (see annot-props for the keys)");
+    if (!d->setAnnotProps(pg, std::stoi(p[2]), pr, &err)) return fail(cmd, err);
+    return save(*d, p[3], a) ? 0 : 1;
   }
 
   if (cmd == "delete-annot") {
@@ -773,7 +821,8 @@ static int run(int argc, char** argv) {
       // Not normalised: the arrow points from (X1,Y1) to (X2,Y2).
       ok = d->addLine(pg, {std::stof(p[2]), std::stof(p[3])}, {std::stof(p[4]), std::stof(p[5])},
                       parseColor(a.get("color"), {220, 0, 0, 255}), a.getf("width", 2),
-                      a.has("arrow"));
+                      a.has("arrow")) &&
+           setOpts(*d, pg, a, {{"style", "style"}, {"ends", "ends"}, {"fill", "fill"}});
     } else {
       ok = d->addTextBox(pg, r, p[6], a.getf("size", 12), parseColor(a.get("color"), {0, 0, 0, 255}),
                          a.get("font"), !a.has("no-border"), &err);
@@ -793,6 +842,9 @@ static int run(int argc, char** argv) {
                      parseColor(a.get("color"), {208, 0, 0, 255}), a.get("font"),
                      a.getf("size", 22), &err))
       return fail(cmd, err);
+    if (!setOpts(*d, pg, a,
+                 {{"shape", "shape"}, {"ring", "ring"}, {"sub", "sub"}, {"rotate", "rotation"}, {"width", "width"}}))
+      return 1;
     return save(*d, p[5], a) ? 0 : 1;
   }
 

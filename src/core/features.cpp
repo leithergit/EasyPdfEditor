@@ -20,6 +20,7 @@
 #include <sstream>
 #include <unordered_map>
 
+#include "easypdf/annotprops.h"
 #include "easypdf/document.h"
 #include "internal.h"
 #include "easypdf/structure.h"
@@ -40,11 +41,6 @@ bool contains(const RectF& outer0, const RectF& inner0, float tol = 0.5f) {
   return i.left >= o.left - tol && i.right <= o.right + tol && i.bottom >= o.bottom - tol &&
          i.top <= o.top + tol;
 }
-RectF objBounds(FPDF_PAGEOBJECT o) {
-  float l = 0, b = 0, r = 0, t = 0;
-  FPDFPageObj_GetBounds(o, &l, &b, &r, &t);
-  return {l, t, r, b};
-}
 std::string replaceAll(std::string s, const std::string& from, const std::string& to) {
   if (from.empty()) return s;
   for (size_t pos = 0; (pos = s.find(from, pos)) != std::string::npos; pos += to.size())
@@ -64,6 +60,12 @@ std::string today() {
   return buf;
 }
 }  // namespace
+
+RectF objBounds(FPDF_PAGEOBJECT o) {
+  float l = 0, b = 0, r = 0, t = 0;
+  FPDFPageObj_GetBounds(o, &l, &b, &r, &t);
+  return {l, t, r, b};
+}
 
 // ------------------------------------------------------------------ labels, boxes, pages
 std::string Document::pageLabel(int index) {
@@ -251,165 +253,51 @@ int Document::linkAt(int index, PointF pt, std::string* uri, int* destPage) {
   return at;
 }
 
+// Lines, text boxes and stamps are AnnotShape kinds (shapes.cpp); these keep the older API.
 bool Document::addLine(int index, PointF a, PointF b, Color c, float width, bool arrow,
                        const std::string& contents) {
-  std::vector<std::vector<PointF>> strokes = {{a, b}};
-  if (arrow) {
-    double ang = std::atan2(b.y - a.y, b.x - a.x);
-    double len = std::max(6.0, width * 4.0);
-    for (double d : {M_PI * 5 / 6, -M_PI * 5 / 6}) {
-      PointF tip{float(b.x + len * std::cos(ang + d)), float(b.y + len * std::sin(ang + d))};
-      strokes.push_back({b, tip});
-    }
-  }
-  if (!addInk(index, strokes, c, width)) return false;
-  if (!contents.empty()) {
-    int n = FPDFPage_GetAnnotCount(page(index));
-    setAnnotationContents(index, n - 1, contents);
-  }
-  return true;
+  AnnotProps p;
+  p.type = AnnotType::Line;
+  p.isArrow = arrow;
+  p.endEnd = arrow ? LineEnd::OpenArrow : LineEnd::None;
+  p.strokes = {{a, b}};
+  p.color = {c.r, c.g, c.b, 255};
+  p.opacity = c.a / 255.f;
+  p.width = width;
+  int at = addAnnot(index, p);
+  return at >= 0 && (contents.empty() || setAnnotationContents(index, at, contents));
 }
-
-namespace {
-// Greedy line breaking measured with real text objects.
-std::vector<std::string> wrapText(FPDF_DOCUMENT doc, const std::string& text, float size,
-                                  const std::string& fontFile, float maxWidth) {
-  std::vector<std::string> lines;
-  std::stringstream ss(text);
-  std::string para;
-  auto width = [&](const std::string& s) -> float {
-    if (s.empty()) return 0;
-    FPDF_PAGEOBJECT o = makeText(doc, s, size, {0, 0, 0, 255}, fontFile, nullptr);
-    if (!o) return 0;
-    RectF b = objBounds(o);
-    FPDFPageObj_Destroy(o);
-    return b.width();
-  };
-  while (std::getline(ss, para, '\n')) {
-    if (!para.empty() && para.back() == '\r') para.pop_back();
-    std::u16string w = utf8ToUtf16(para);
-    // Tokens: words for Latin text, single characters for CJK.
-    std::vector<std::u16string> tokens;
-    std::u16string cur;
-    for (char16_t ch : w) {
-      bool cjk = ch >= 0x2E80;
-      if (cjk) {
-        if (!cur.empty()) tokens.push_back(cur), cur.clear();
-        tokens.push_back(std::u16string(1, ch));
-      } else if (ch == u' ') {
-        cur.push_back(ch);
-        tokens.push_back(cur);
-        cur.clear();
-      } else {
-        cur.push_back(ch);
-      }
-    }
-    if (!cur.empty()) tokens.push_back(cur);
-    std::u16string line;
-    for (const auto& t : tokens) {
-      std::u16string next = line + t;
-      if (!line.empty() && maxWidth > 0 && width(utf16ToUtf8(next)) > maxWidth) {
-        lines.push_back(utf16ToUtf8(line));
-        line = t;
-        while (!line.empty() && line.front() == u' ') line.erase(line.begin());
-      } else {
-        line = next;
-      }
-    }
-    lines.push_back(utf16ToUtf8(line));
-  }
-  return lines;
-}
-}  // namespace
 
 bool Document::addTextBox(int index, RectF r, const std::string& text, float fontSize, Color c,
                           const std::string& fontFile, bool border, std::string* error) {
-  FPDF_PAGE p = page(index);
-  if (!p || text.empty()) return false;
-  r = r.normalized();
-  const float pad = 4;
-  auto lines = wrapText(doc_, text, fontSize, fontFile, r.width() - 2 * pad);
-  const float lineH = fontSize * 1.25f;
-  float needH = lines.size() * lineH + 2 * pad;
-  if (r.height() < needH) r.bottom = r.top - needH;
-  FPDF_ANNOTATION a = FPDFPage_CreateAnnot(p, FPDF_ANNOT_STAMP);
-  if (!a) return false;
-  FS_RECTF fr{r.left, r.top, r.right, r.bottom};
-  FPDFAnnot_SetRect(a, &fr);
-  bool ok = true;
-  if (border) {
-    FPDF_PAGEOBJECT b = FPDFPageObj_CreateNewRect(r.left + 0.5f, r.bottom + 0.5f, r.width() - 1,
-                                                  r.height() - 1);
-    FPDFPageObj_SetFillColor(b, 255, 255, 255, 255);
-    FPDFPageObj_SetStrokeColor(b, c.r, c.g, c.b, 255);
-    FPDFPageObj_SetStrokeWidth(b, 1);
-    FPDFPath_SetDrawMode(b, FPDF_FILLMODE_WINDING, true);
-    ok &= bool(FPDFAnnot_AppendObject(a, b));
-  }
-  float y = r.top - pad - fontSize;
-  for (const auto& ln : lines) {
-    if (!ln.empty()) {
-      FPDF_PAGEOBJECT o = makeText(doc_, ln, fontSize, c, fontFile, error);
-      if (!o) {
-        ok = false;
-        break;
-      }
-      FPDFPageObj_Transform(o, 1, 0, 0, 1, r.left + pad, y + fontSize * 0.2f);
-      ok &= bool(FPDFAnnot_AppendObject(a, o));
-    }
-    y -= lineH;
-  }
-  FPDFAnnot_SetColor(a, FPDFANNOT_COLORTYPE_Color, c.r, c.g, c.b, 255);
-  FPDFAnnot_SetFlags(a, FPDF_ANNOT_FLAG_PRINT);
-  auto w = utf8ToUtf16(text);
-  FPDFAnnot_SetStringValue(a, "Contents", wide(w));
-  FPDFAnnot_SetStringValue(a, "Subj", wide(u"Text Box"));
-  FPDFPage_CloseAnnot(a);
-  if (!ok) {
-    removeAnnotation(index, FPDFPage_GetAnnotCount(p) - 1);
-    return false;
-  }
-  modified_ = true;
-  return true;
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.isTextBox = true;
+  p.rect = r;
+  p.text = text;
+  p.fontSize = fontSize;
+  p.fontFile = fontFile;
+  p.color = {c.r, c.g, c.b, 255};
+  p.fill = border ? Color{255, 255, 255, 255} : Color{0, 0, 0, 0};
+  p.width = border ? 1.f : 0.f;
+  return addAnnot(index, p, error) >= 0;
 }
 
 bool Document::addStamp(int index, PointF center, const std::string& text, Color c,
                         const std::string& fontFile, float fontSize, std::string* error) {
-  FPDF_PAGE p = page(index);
-  if (!p || text.empty()) {
-    if (error) *error = text.empty() ? "stamp text is empty" : "invalid page";
+  if (text.empty()) {
+    if (error) *error = "stamp text is empty";
     return false;
   }
-  FPDF_PAGEOBJECT t = makeText(doc_, text, fontSize, c, fontFile, error);
-  if (!t) return false;
-  RectF tb = objBounds(t);
-  const float padX = fontSize * 0.5f, padY = fontSize * 0.35f;
-  float w = tb.width() + 2 * padX, h = fontSize + 2 * padY;
-  RectF r{center.x - w / 2, center.y + h / 2, center.x + w / 2, center.y - h / 2};
-  FPDF_ANNOTATION a = FPDFPage_CreateAnnot(p, FPDF_ANNOT_STAMP);
-  if (!a) {
-    FPDFPageObj_Destroy(t);
-    return false;
-  }
-  FS_RECTF fr{r.left, r.top, r.right, r.bottom};
-  FPDFAnnot_SetRect(a, &fr);
-  for (float inset : {1.5f, 4.f}) {
-    FPDF_PAGEOBJECT b = FPDFPageObj_CreateNewRect(r.left + inset, r.bottom + inset,
-                                                  w - 2 * inset, h - 2 * inset);
-    FPDFPageObj_SetStrokeColor(b, c.r, c.g, c.b, 255);
-    FPDFPageObj_SetStrokeWidth(b, inset < 2 ? 2.5f : 0.8f);
-    FPDFPath_SetDrawMode(b, FPDF_FILLMODE_NONE, true);
-    FPDFAnnot_AppendObject(a, b);
-  }
-  FPDFPageObj_Transform(t, 1, 0, 0, 1, r.left + padX - tb.left, r.bottom + padY + fontSize * 0.18f - (tb.bottom > -1 ? 0 : 0));
-  FPDFAnnot_AppendObject(a, t);
-  FPDFAnnot_SetColor(a, FPDFANNOT_COLORTYPE_Color, c.r, c.g, c.b, 255);
-  FPDFAnnot_SetFlags(a, FPDF_ANNOT_FLAG_PRINT);
-  auto wt = utf8ToUtf16(text);
-  FPDFAnnot_SetStringValue(a, "Contents", wide(wt));
-  FPDFPage_CloseAnnot(a);
-  modified_ = true;
-  return true;
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.rect = {center.x, center.y, center.x, center.y};  // natural size around the centre
+  p.text = text;
+  p.fontSize = fontSize;
+  p.fontFile = fontFile;
+  p.color = {c.r, c.g, c.b, 255};
+  p.width = 2.5f;
+  return addAnnot(index, p, error) >= 0;
 }
 
 // ------------------------------------------------------------------ header / footer / Bates

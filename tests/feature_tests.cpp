@@ -3,11 +3,16 @@
 // stamps, boxes, header/footer, object editing, redaction, comparison).
 #include <fpdf_formfill.h>
 
+#include "easypdf/annotprops.h"
+
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <set>
+#include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -1628,6 +1633,514 @@ TEST(add_text_same_font_twice) {
   for (int y = 170; y < 200; ++y)
     for (int x = 72; x < 260; ++x) diff += (pixel(img, x, y).r < 128) != (pixel(ref, x, y).r < 128);
   CHECK(diff < 20);
+}
+
+// --------------------------------------------------------------- annotation properties (0.5)
+static bool near(float a, float b, float tol = 0.05f) { return std::abs(a - b) <= tol; }
+static bool sameRect(RectF a, RectF b, float tol = 0.05f) {
+  a = a.normalized(), b = b.normalized();
+  return near(a.left, b.left, tol) && near(a.right, b.right, tol) && near(a.top, b.top, tol) &&
+         near(a.bottom, b.bottom, tol);
+}
+static bool sameColor(Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+// Every field the kind has, as written (rect too, unless skipRect).
+static bool sameProps(const AnnotProps& a, const AnnotProps& b, bool skipRect = false) {
+  bool ok = a.type == b.type && a.isTextBox == b.isTextBox && a.fields == b.fields;
+  const uint32_t f = a.fields;
+  if (f & kFieldColor) ok &= sameColor(a.color, b.color);
+  if (f & kFieldFill) ok &= a.fill.a == b.fill.a && (a.fill.a == 0 || sameColor(a.fill, b.fill));
+  if (f & kFieldOpacity) ok &= near(a.opacity, b.opacity, 0.01f);
+  if (f & kFieldWidth) ok &= near(a.width, b.width, 0.01f);
+  if (f & kFieldLineStyle) ok &= a.lineStyle == b.lineStyle;
+  if (f & kFieldLineEnds) ok &= a.startEnd == b.startEnd && a.endEnd == b.endEnd && a.isArrow == b.isArrow;
+  if (f & kFieldText) ok &= a.text == b.text;
+  if (f & kFieldFont) ok &= near(a.fontSize, b.fontSize, 0.01f) && a.fontFile == b.fontFile;
+  if (f & kFieldRotation) ok &= near(a.rotation, b.rotation, 0.01f);
+  if (f & kFieldStamp) ok &= a.shape == b.shape && a.ringText == b.ringText && a.subText == b.subText;
+  if (!skipRect) ok &= sameRect(a.rect, b.rect);
+  ok &= a.strokes.size() == b.strokes.size() && a.quads.size() == b.quads.size();
+  for (size_t i = 0; ok && i < a.strokes.size(); ++i) {
+    ok &= a.strokes[i].size() == b.strokes[i].size();
+    for (size_t j = 0; ok && j < a.strokes[i].size(); ++j)
+      ok &= near(a.strokes[i][j].x, b.strokes[i][j].x) && near(a.strokes[i][j].y, b.strokes[i][j].y);
+  }
+  for (size_t i = 0; ok && i < a.quads.size(); ++i) ok &= sameRect(a.quads[i], b.quads[i]);
+  if (!ok) std::cerr << "  props differ:\n" << annotPropsToText(a) << "--\n" << annotPropsToText(b);
+  return ok;
+}
+static AnnotProps propsOf(AnnotType t, bool textBox = false) {
+  AnnotProps p;
+  p.type = t;
+  p.isTextBox = textBox;
+  return p;
+}
+static AnnotProps readProps(Document& d, int page, int index) {
+  AnnotProps p;
+  CHECK(d.annotProps(page, index, &p));
+  return p;
+}
+
+// One of every kind: each field reads back as written, after a save and after an edit.
+TEST(annot_props_round_trip_every_kind) {
+  auto d = makeTextDoc(1);
+  std::vector<AnnotProps> in;
+  AnnotProps sq = propsOf(AnnotType::Square);
+  sq.rect = {100, 600, 200, 540}, sq.color = {0, 0, 255, 255}, sq.fill = {255, 255, 0, 255};
+  sq.opacity = 0.5f, sq.width = 3, sq.lineStyle = LineStyle::Dashed;
+  in.push_back(sq);
+  AnnotProps ci = propsOf(AnnotType::Circle);
+  ci.rect = {220, 600, 320, 540}, ci.color = {0, 128, 0, 255}, ci.width = 2, ci.lineStyle = LineStyle::Dotted;
+  in.push_back(ci);
+  AnnotProps ln = propsOf(AnnotType::Line);
+  ln.strokes = {{{100, 500}, {250, 450}}}, ln.color = {200, 0, 0, 255}, ln.width = 2, ln.isArrow = true;
+  ln.lineStyle = LineStyle::Dashed, ln.startEnd = LineEnd::Circle, ln.endEnd = LineEnd::ClosedArrow;
+  ln.fill = {0, 200, 0, 255}, ln.opacity = 0.75f;
+  in.push_back(ln);
+  AnnotProps ink = propsOf(AnnotType::Ink);
+  ink.strokes = {{{300, 500}, {320, 480}, {340, 500}}, {{350, 500}, {380, 470}}};
+  ink.color = {0, 0, 0, 255}, ink.width = 4, ink.opacity = 0.7f;
+  in.push_back(ink);
+  const std::vector<RectF> runs = d->textRects(0, 0, 11);
+  CHECK(runs.size() == 1);
+  for (AnnotType t : {AnnotType::Highlight, AnnotType::Underline, AnnotType::StrikeOut, AnnotType::Squiggly}) {
+    AnnotProps m = propsOf(t);
+    m.quads = runs, m.color = {255, 200, 0, 255}, m.opacity = 0.6f;
+    in.push_back(m);
+  }
+  AnnotProps note = propsOf(AnnotType::Text);
+  note.rect = {450, 600, 470, 580}, note.color = {255, 220, 0, 255}, note.text = "Hello World";
+  in.push_back(note);
+  AnnotProps tb = propsOf(AnnotType::Stamp, true);
+  tb.rect = {100, 400, 300, 340}, tb.text = "Hello World in a text box", tb.fontSize = 14;
+  tb.color = {0, 0, 128, 255}, tb.fill = {240, 240, 255, 255}, tb.width = 2, tb.lineStyle = LineStyle::Dashed;
+  tb.rotation = 15;
+  in.push_back(tb);
+  AnnotProps st = propsOf(AnnotType::Stamp);
+  st.rect = {400, 300, 400, 300}, st.shape = StampShape::Circle, st.text = "OK", st.ringText = "HELLO WORLD";
+  st.subText = "2026-12-17", st.color = {0, 90, 200, 255}, st.width = 2, st.rotation = -20, st.opacity = 0.8f;
+  st.fontSize = 18;
+  in.push_back(st);
+
+  std::vector<AnnotProps> first;
+  for (const AnnotProps& p : in) {
+    std::string err;
+    int idx = d->addAnnot(0, p, &err);
+    CHECK(idx >= 0);
+    if (idx < 0) {
+      std::cerr << "  " << err << "\n";
+      return;
+    }
+    AnnotProps got = readProps(*d, 0, idx);
+    CHECK(got.fields != 0);
+    AnnotProps want = p;
+    want.fields = got.fields;
+    // Geometry the core derives: the bounds of strokes/quads, a stamp's natural size.
+    const bool derived = !p.strokes.empty() || !p.quads.empty() || p.rect.width() == 0;
+    CHECK(sameProps(want, got, derived));
+    first.push_back(got);
+  }
+  CHECK(first[4].quads.size() == 1 && sameRect(first[4].quads[0], runs[0], 0.01f));
+  CHECK(std::abs(first[10].rect.width() - first[10].rect.height()) < 0.5f);  // a circle stamp is round
+  auto r = roundTrip(*d);
+  const int base = int(r->annotations(0).size()) - int(in.size());
+  for (size_t i = 0; i < first.size(); ++i) CHECK(sameProps(first[i], readProps(*r, 0, base + int(i))));
+
+  // Edit each in place: new values read back, the index and the count stay.
+  const size_t count = r->annotations(0).size();
+  for (size_t i = 0; i < first.size(); ++i) {
+    AnnotProps p = first[i];
+    p.color = {10, 20, 30, 255};
+    if (p.fields & kFieldOpacity) p.opacity = 0.4f;
+    if (p.fields & kFieldWidth) p.width = 1.5f;
+    if (p.fields & kFieldLineStyle) p.lineStyle = LineStyle::Solid;
+    if (p.fields & kFieldLineEnds) p.startEnd = LineEnd::Diamond, p.endEnd = LineEnd::OpenArrow;
+    if (p.fields & kFieldRotation) p.rotation = 40;
+    if (p.fields & kFieldText) p.text = p.text + " 2";
+    if (p.fields & kFieldStamp) p.shape = StampShape::Triangle, p.ringText = "HELLO";
+    std::string err;
+    CHECK(r->setAnnotProps(0, base + int(i), p, &err));
+    AnnotProps got = readProps(*r, 0, base + int(i));
+    p.fields = got.fields;
+    CHECK(sameProps(p, got, p.type == AnnotType::Stamp));  // a stamp is fitted again
+  }
+  CHECK(r->annotations(0).size() == count);
+  auto r2 = roundTrip(*r);
+  CHECK(r2->annotations(0).size() == count);
+  for (size_t i = 0; i < first.size(); ++i) {
+    AnnotProps a = readProps(*r, 0, base + int(i)), b = readProps(*r2, 0, base + int(i));
+    CHECK(sameProps(a, b));
+  }
+  // The type cannot change, and a stamp's text cannot become empty.
+  AnnotProps bad = first[0];
+  bad.type = AnnotType::Circle;
+  CHECK(!r->setAnnotProps(0, base, bad));
+  AnnotProps empty = first[10];
+  empty.text.clear(), empty.ringText.clear(), empty.subText.clear();
+  std::string err;
+  CHECK(!r->setAnnotProps(0, base + 10, empty, &err) && !err.empty());
+  CHECK(!r->annotProps(0, 99, nullptr));
+}
+
+// Contents, author, popup and annotation order survive an edit; /M is updated.
+TEST(set_annot_props_keeps_contents_popup_index) {
+  std::string pdf = buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R 6 0 R] >>",
+      "<< /Type /Annot /Subtype /Square /Rect [100 600 200 500] /C [1 0 0] /IC [0 0 1] /CA 0.5 "
+      "/Border [0 0 3] /T (Alice) /Contents (Hello World) /Popup 5 0 R /M (D:20200101000000Z) "
+      "/AP << /N 7 0 R >> >>",
+      "<< /Type /Annot /Subtype /Popup /Rect [300 600 400 500] /Parent 4 0 R >>",
+      "<< /Type /Annot /Subtype /Line /Rect [90 390 310 410] /L [100 400 300 400] /C [0 0 1] "
+      "/Border [0 0 2] /LE [/None /OpenArrow] >>",
+      stream("/Type /XObject /Subtype /Form /BBox [100 500 200 600]",
+             "1 0 0 RG 0 0 1 rg 3 w [6 3] 0 d 101.5 501.5 97 97 re B"),
+  });
+  auto d = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(d);
+  if (!d) return;
+  // Foreign annotations read sensibly: from the keys and the appearance.
+  AnnotProps sq = readProps(*d, 0, 0);
+  CHECK(sq.type == AnnotType::Square);
+  CHECK(sq.color.r == 255 && sq.color.g == 0 && sq.color.b == 0);
+  CHECK(sq.fill.a == 255 && sq.fill.b == 255 && sq.fill.r == 0);
+  CHECK(near(sq.opacity, 0.5f, 0.01f) && near(sq.width, 3, 0.01f));
+  CHECK(sq.lineStyle == LineStyle::Dashed);
+  CHECK(sameRect(sq.rect, {100, 600, 200, 500}));
+  AnnotProps ln = readProps(*d, 0, 2);
+  CHECK(ln.type == AnnotType::Line && ln.strokes.size() == 1 && ln.strokes[0].size() == 2);
+  CHECK(near(ln.strokes[0][0].x, 100) && near(ln.strokes[0][1].x, 300) && near(ln.width, 2, 0.01f));
+  CHECK(ln.color.b == 255);
+  AnnotProps pop;
+  CHECK(!d->annotProps(0, 1, &pop));  // a popup is not editable
+
+  sq.color = {0, 160, 0, 255}, sq.width = 5;
+  CHECK(d->setAnnotProps(0, 0, sq));
+  ln.color = {200, 0, 0, 255}, ln.endEnd = LineEnd::ClosedArrow;
+  CHECK(d->setAnnotProps(0, 2, ln));
+  auto r = roundTrip(*d);
+  auto a = r->annotations(0);
+  CHECK(a.size() == 3);
+  if (a.size() != 3) return;
+  CHECK(a[0].type == AnnotType::Square && a[0].contents == "Hello World" && a[0].author == "Alice");
+  CHECK(a[1].type == AnnotType::Popup && a[2].type == AnnotType::Line);
+  AnnotProps sq2 = readProps(*r, 0, 0);
+  CHECK(sq2.color.g == 160 && near(sq2.width, 5, 0.01f) && sq2.fill.b == 255 && sq2.lineStyle == LineStyle::Dashed);
+  CHECK(readProps(*r, 0, 2).endEnd == LineEnd::ClosedArrow);
+  const auto bytes = r->saveToMemory();
+  CHECK(rawHas(bytes, "/Popup") && rawHas(bytes, "/Parent"));
+  CHECK(!rawHas(bytes, "D:20200101000000Z"));  // /M updated
+  // Drawn: the new green border, inside the old rect.
+  Color c = pixelAtPage(*r, 0, {150, 501});
+  CHECK(c.g > c.r + 40 && c.g > c.b + 40);
+}
+
+// FreeText and stamps from other programs stay as they are (not editable here).
+TEST(annot_props_foreign_not_editable) {
+  std::string pdf = buildPdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R 6 0 R] >>",
+      "<< /Type /Annot /Subtype /FreeText /Rect [100 600 300 560] /DA (/Helv 12 Tf 0 g) "
+      "/Contents (Hello World) >>",
+      "<< /Type /Annot /Subtype /Stamp /Rect [100 500 200 450] /Name /Approved >>",
+      "<< /Type /Annot /Subtype /Highlight /Rect [100 400 200 380] /C [1 1 0] "
+      "/QuadPoints [100 400 200 400 100 380 200 380] >>",
+  });
+  auto d = Document::openMemory(std::vector<uint8_t>(pdf.begin(), pdf.end()));
+  CHECK(d);
+  if (!d) return;
+  AnnotProps p;
+  CHECK(!d->annotProps(0, 0, &p));
+  CHECK(!d->annotProps(0, 1, &p));
+  CHECK(d->annotProps(0, 2, &p) && p.type == AnnotType::Highlight && p.quads.size() == 1);
+  CHECK(sameRect(p.quads[0], {100, 400, 200, 380}) && p.color.r == 255 && p.color.b == 0);
+}
+
+// A rotated text box: /Rect is the rotated bounding box, props.rect the box itself.
+TEST(annot_rotation_bounds) {
+  auto d = makeTextDoc(1);
+  AnnotProps tb = propsOf(AnnotType::Stamp, true);
+  tb.rect = {200, 400, 400, 350}, tb.text = "Hello World", tb.width = 1, tb.rotation = 30;
+  tb.color = {0, 0, 0, 255};
+  int i = d->addAnnot(0, tb);
+  CHECK(i >= 0);
+  AnnotProps got = readProps(*d, 0, i);
+  CHECK(sameRect(got.rect, tb.rect, 0.1f));
+  RectF ar = d->annotations(0)[i].rect;
+  const float c = std::cos(30 * 3.14159265f / 180), s = std::sin(30 * 3.14159265f / 180);
+  CHECK(std::abs(ar.width() - (200 * c + 50 * s)) < 4 && std::abs(ar.height() - (200 * s + 50 * c)) < 4);
+  CHECK(std::abs((ar.left + ar.right) / 2 - 300) < 1 && std::abs((ar.top + ar.bottom) / 2 - 375) < 1);
+  // The frame is drawn rotated: the unrotated box's top-left corner stays empty.
+  CHECK(darkIn(*d, 0, {201, 399, 215, 394}) == 0);
+  CHECK(darkIn(*d, 0, ar) > 50);
+  // Rotating back to 0: /Rect is the box again (plus the stroke).
+  got.rotation = 0;
+  CHECK(d->setAnnotProps(0, i, got));
+  ar = d->annotations(0)[i].rect;
+  CHECK(std::abs(ar.width() - 200) < 3 && std::abs(ar.height() - 50) < 3);
+}
+
+// Line ends and dashes are drawn; colours follow the props.
+TEST(annot_line_ends_and_dash) {
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  AnnotProps ln = propsOf(AnnotType::Line);
+  ln.strokes = {{{100, 400}, {400, 400}}}, ln.color = {255, 0, 0, 255}, ln.width = 3;
+  ln.lineStyle = LineStyle::Dashed, ln.startEnd = LineEnd::Circle, ln.endEnd = LineEnd::ClosedArrow;
+  int i = d->addAnnot(0, ln);
+  CHECK(i >= 0);
+  Image img = d->renderPage(0, 1.f);
+  auto red = [&](float x, float y) {
+    Color c = pixel(img, int(x), int(792 - y));
+    return c.r > 180 && c.g < 120 && c.b < 120;
+  };
+  int on = 0, off = 0;
+  for (int x = 150; x < 350; ++x) red(x, 400) ? ++on : ++off;
+  CHECK(on > 40 && off > 20);  // dashed
+  // Closed arrow: filled a few points behind the tip and above the axis.
+  CHECK(red(390, 401.5f) && red(392, 403) && !red(385, 403));
+  // Circle at the start: its outline above and below the end point.
+  CHECK(red(100, 400 + 5.25f) || red(100, 400 + 4.5f));
+  RectF ar = d->annotations(0)[i].rect;
+  CHECK(ar.left < 95 && ar.right > 400);
+  // Solid: no gaps.
+  AnnotProps p = readProps(*d, 0, i);
+  p.lineStyle = LineStyle::Solid, p.endEnd = LineEnd::None, p.startEnd = LineEnd::None;
+  CHECK(d->setAnnotProps(0, i, p));
+  img = d->renderPage(0, 1.f);
+  off = 0;
+  for (int x = 105; x < 395; ++x) off += !red(x, 400);
+  CHECK(off == 0);
+  // An arrow made with addLine is a line with an open arrow at the end.
+  CHECK(d->addLine(0, {100, 300}, {300, 300}, {0, 0, 255, 255}, 2, true));
+  AnnotProps ar2 = readProps(*d, 0, int(d->annotations(0).size()) - 1);
+  CHECK(ar2.type == AnnotType::Line && ar2.isArrow && ar2.endEnd == LineEnd::OpenArrow);
+}
+
+// Stamp shapes: outline at the shape's edge, ring text drawn inside it.
+TEST(annot_stamp_shapes_ring_text) {
+  for (StampShape shape : {StampShape::Rect, StampShape::RoundRect, StampShape::Circle, StampShape::Ellipse,
+                           StampShape::Triangle}) {
+    auto make = [&](const std::string& ring, const std::string& sub) {
+      auto d = Document::createNew();
+      d->insertBlankPage(0, 612, 792);
+      AnnotProps st = propsOf(AnnotType::Stamp);
+      st.rect = {300, 400, 300, 400}, st.shape = shape, st.text = "OK", st.ringText = ring, st.subText = sub;
+      st.color = {200, 0, 0, 255}, st.width = 2;
+      CHECK(d->addAnnot(0, st) == 0);
+      return d;
+    };
+    const bool ringShape = shape == StampShape::Circle || shape == StampShape::Ellipse || shape == StampShape::Triangle;
+    auto plain = make("", "");
+    auto ring = make(ringShape ? "HELLO WORLD" : "", ringShape ? "" : "2026-12-17");
+    AnnotProps p = readProps(*ring, 0, 0);
+    RectF r = p.rect;
+    CHECK(std::abs((r.left + r.right) / 2 - 300) < 1 && std::abs((r.top + r.bottom) / 2 - 400) < 1);
+    if (shape == StampShape::Circle) CHECK(std::abs(r.width() - r.height()) < 0.5f);
+    if (shape == StampShape::Ellipse) CHECK(r.width() > r.height() * 1.15f);
+    // The outline: red pixels just inside the top edge at the centre (a triangle's apex).
+    Image img = ring->renderPage(0, 1.f);
+    int edge = 0;
+    for (int y = int(792 - r.top); y < int(792 - r.top) + 4; ++y)
+      for (int x = 297; x < 304; ++x) edge += pixel(img, x, y).r > 150 && pixel(img, x, y).g < 100;
+    CHECK(edge > 0);
+    // The ring text / sub text is drawn: the stamp differs from the one without it, inside r.
+    int diff = 0, outside = 0;
+    Image a = plain->renderPage(0, 1.f);
+    RectF pr = readProps(*plain, 0, 0).rect;
+    if (ringShape) CHECK(std::abs(pr.width() - r.width()) < 0.5f || pr.width() < r.width());
+    for (int y = 0; y < img.height; ++y)
+      for (int x = 0; x < img.width; ++x) {
+        bool dark = pixel(img, x, y).g < 128;
+        bool in = x >= r.left - 2 && x <= r.right + 2 && 792 - y >= r.bottom - 2 && 792 - y <= r.top + 2;
+        if (dark && !in) ++outside;
+      }
+    for (int y = 0; y < a.height; ++y)
+      for (int x = 0; x < a.width; ++x) diff += (pixel(a, x, y).g < 128) != (pixel(img, x, y).g < 128);
+    CHECK(diff > 60);
+    CHECK(outside == 0);
+  }
+}
+
+// Ring text in a CJK font, rotated; the reused font keeps colour edits small and fast.
+TEST(annot_stamp_cjk_and_edit_cost) {
+  const std::string font = cjkFont();
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  AnnotProps st = propsOf(AnnotType::Stamp);
+  st.rect = {300, 400, 300, 400}, st.shape = StampShape::Circle, st.rotation = -15;
+  st.color = {0, 0, 160, 255};
+  st.text = font.empty() ? "OK" : "\xE4\xBD\xA0\xE5\xA5\xBD";  // 你好
+  st.ringText = font.empty() ? "HELLO WORLD" : "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C";  // 你好世界
+  st.fontFile = font;
+  int i = d->addAnnot(0, st);
+  CHECK(i == 0);
+  AnnotProps p = readProps(*d, 0, 0);
+  CHECK(p.text == st.text && p.ringText == st.ringText && near(p.rotation, -15));
+  CHECK(darkIn(*d, 0, p.rect, 450) > 40);
+  // Repeated edits: each well under 5 ms. A replaced appearance stays in the file unreferenced
+  // until a qpdf save, which drops it.
+  const size_t size0 = d->saveToMemory().size();
+  double worst = 0;
+  for (int k = 0; k < 20; ++k) {
+    AnnotProps q = readProps(*d, 0, 0);
+    q.opacity = 0.5f + 0.02f * k;
+    auto t0 = std::chrono::steady_clock::now();
+    CHECK(d->setAnnotProps(0, 0, q));
+    worst = std::max(worst, msSince(t0));
+  }
+  CHECK(worst < 5);
+  const std::string tmp = (std::filesystem::temp_directory_path() / "easypdf-stamp-edits.pdf").string();
+  CHECK(d->saveWithQpdf(tmp, Document::WriteOptions{}));
+  CHECK(std::filesystem::file_size(tmp) < size0 + 1500);
+  std::filesystem::remove(tmp);
+  for (int k = 0; k < 10; ++k) {
+    AnnotProps q = readProps(*d, 0, 0);
+    q.color = {uint8_t(10 * k), 0, 200, 255};
+    q.rotation = float(k);
+    auto t0 = std::chrono::steady_clock::now();
+    CHECK(d->setAnnotProps(0, 0, q));
+    worst = std::max(worst, msSince(t0));
+  }
+  CHECK(worst < 5);
+  std::cout << "  stamp edit worst " << worst << " ms\n";
+}
+
+// Highlight: one rect per line run, the full glyph height, no gaps between characters.
+// Underline and strike-out: continuous lines under / through the text.
+static void checkMarkup(Document& d, int start, int count) {
+  std::vector<RectF> runs = d.textRects(0, start, count);
+  CHECK(runs.size() == 1);
+  if (runs.size() != 1) return;
+  RectF r = runs[0];
+  // The loose box spans the font's ascent to descent: well above / below the glyph ink.
+  Image bare = d.renderPage(0, 2.f);
+  int inkTop = 100000, inkBottom = -1;
+  for (int y = int((792 - r.top) * 2); y < int((792 - r.bottom) * 2); ++y)
+    for (int x = int(r.left * 2); x < int(r.right * 2); ++x)
+      if (pixel(bare, x, y).r < 128) inkTop = std::min(inkTop, y), inkBottom = std::max(inkBottom, y);
+  CHECK(inkTop >= (792 - r.top) * 2 && inkBottom <= (792 - r.bottom) * 2);
+  CHECK(d.addMarkup(0, AnnotType::Highlight, runs, {255, 255, 0, 255}));
+  Image img = d.renderPage(0, 2.f);
+  int white = 0;
+  for (int y = int((792 - r.top) * 2) + 2; y < int((792 - r.bottom) * 2) - 2; ++y)
+    for (int x = int(r.left * 2) + 2; x < int(r.right * 2) - 2; ++x) {
+      Color c = pixel(img, x, y);
+      white += c.r > 200 && c.g > 200 && c.b > 200;
+    }
+  CHECK(white == 0);
+  d.removeAnnotation(0, int(d.annotations(0).size()) - 1);
+  CHECK(d.addMarkup(0, AnnotType::Underline, runs, {255, 0, 0, 255}));
+  CHECK(d.addMarkup(0, AnnotType::StrikeOut, runs, {0, 0, 255, 255}));
+  img = d.renderPage(0, 2.f);
+  int gapsU = 0, gapsS = 0, aboveBottom = 0;
+  const float mid = r.bottom + 0.45f * r.height();
+  for (int x = int(r.left * 2) + 1; x < int(r.right * 2) - 1; ++x) {
+    bool u = false, s = false;
+    for (int y = int((792 - r.bottom) * 2) - 1; y < int((792 - r.bottom) * 2) + 6; ++y) {
+      Color c = pixel(img, x, y);
+      u |= c.r > 180 && c.g < 120 && c.b < 120;
+    }
+    for (int y = int((792 - mid) * 2) - 3; y <= int((792 - mid) * 2) + 3; ++y) {
+      Color c = pixel(img, x, y);
+      s |= c.b > 180 && c.r < 120 && c.g < 120;
+    }
+    for (int y = int((792 - r.top) * 2); y < int((792 - r.bottom) * 2) - 2; ++y) {
+      Color c = pixel(img, x, y);
+      aboveBottom += c.r > 180 && c.g < 120 && c.b < 120;
+    }
+    gapsU += !u, gapsS += !s;
+  }
+  CHECK(gapsU == 0 && gapsS == 0);
+  CHECK(aboveBottom == 0);  // the underline is under the glyphs, not through them
+}
+TEST(markup_geometry_latin_cjk) {
+  auto d = makeTextDoc(1);
+  checkMarkup(*d, 0, 11);  // "Hello World" at 24 pt
+  const std::string font = cjkFont();
+  if (font.empty()) return;
+  auto c = Document::createNew();
+  c->insertBlankPage(0, 612, 792);
+  // One text object per character (as some writers make them), and one for a whole line.
+  const char* chars[] = {"\xE4\xBD\xA0", "\xE5\xA5\xBD", "\xE4\xB8\x96", "\xE7\x95\x8C"};  // 你好世界
+  for (int k = 0; k < 4; ++k) c->addText(0, {72.f + 26 * k, 700}, chars[k], 24, {0, 0, 0, 255}, font);
+  auto r = roundTrip(*c);
+  checkMarkup(*r, 0, 4);
+}
+
+// Templates: save / list / load / remove; names cannot leave the folder.
+TEST(stamp_templates) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / ("easypdf-stamps-" + std::to_string(std::rand()));
+  fs::create_directories(dir / "sub");
+  const std::string ds = dir.string() + "/sub";
+  AnnotProps st = propsOf(AnnotType::Stamp);
+  st.rect = {100, 200, 300, 100}, st.shape = StampShape::Ellipse, st.text = "Hello World";
+  st.ringText = "HELLO", st.subText = "Alice", st.color = {0, 100, 0, 255}, st.rotation = 12, st.width = 3;
+  const std::string uname = "Approved \xE2\x9C\x93";  // UTF-8
+  CHECK(saveStampTemplate(ds, uname, st));
+  CHECK(saveStampTemplate(ds, "../escape", st));
+  CHECK(saveStampTemplate(ds, "a/b\\c:d", st));
+  CHECK(saveStampTemplate(ds, "  .hidden. ", st));
+  CHECK(saveStampTemplate(ds, "con", st));
+  CHECK(saveStampTemplate(ds, std::string("bad\x01name"), st));
+  std::string err;
+  CHECK(!saveStampTemplate(ds, " .. ", st, &err) && !err.empty());
+  CHECK(!saveStampTemplate(ds, "", st));
+  std::vector<std::string> names = stampTemplateNames(ds);
+  std::set<std::string> set(names.begin(), names.end());
+  CHECK(names.size() == 6);
+  CHECK(set.count(uname) && set.count("_escape") && set.count("a_b_c_d") && set.count("hidden") &&
+        set.count("_con") && set.count("bad_name"));
+  CHECK(std::is_sorted(names.begin(), names.end()));
+  int outside = 0;
+  for (const auto& e : fs::directory_iterator(dir)) outside += e.is_regular_file();
+  CHECK(outside == 0);
+  AnnotProps back;
+  CHECK(loadStampTemplate(ds, uname, &back));
+  CHECK(back.text == st.text && back.ringText == "HELLO" && back.subText == "Alice" &&
+        back.shape == StampShape::Ellipse && near(back.rotation, 12) && near(back.width, 3, 0.01f) &&
+        back.color.g == 100 && back.rect.width() == 0);
+  CHECK(loadStampTemplate(ds, "../escape", &back));  // the same sanitised file
+  // A template places at its natural size around the rect's centre.
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  back.rect = {300, 400, 300, 400};
+  int i = d->addAnnot(0, back);
+  CHECK(i == 0);
+  RectF r = readProps(*d, 0, 0).rect;
+  CHECK(std::abs((r.left + r.right) / 2 - 300) < 1 && r.width() > 40);
+  // The file is plain key=value text.
+  std::vector<uint8_t> raw;
+  std::ifstream f(ds + "/" + uname + ".stamp", std::ios::binary);
+  std::string text((std::istreambuf_iterator<char>(f)), {});
+  CHECK(has(text, "text=Hello World\n") && has(text, "ring=HELLO\n") && !has(text, "rect="));
+  CHECK(removeStampTemplate(ds, uname));
+  CHECK(!loadStampTemplate(ds, uname, &back));
+  CHECK(stampTemplateNames(ds).size() == 5);
+  CHECK(!loadStampTemplate(ds, "missing", &back));
+  fs::remove_all(dir);
+}
+
+// The 0.4 stamps and text boxes (no stored props) are still editable.
+TEST(annot_props_legacy_stamp_textbox) {
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  CHECK(d->addStamp(0, {300, 400}, "APPROVED", {200, 0, 0, 255}));
+  CHECK(d->addTextBox(0, {100, 600, 300, 540}, "Hello World", 12, {0, 0, 0, 255}));
+  AnnotProps s = readProps(*d, 0, 0), t = readProps(*d, 0, 1);
+  CHECK(s.type == AnnotType::Stamp && !s.isTextBox && s.text == "APPROVED" && s.color.r == 200);
+  CHECK(t.isTextBox && t.text == "Hello World" && near(t.fontSize, 12, 0.01f));
+  s.shape = StampShape::RoundRect, s.rotation = 10;
+  CHECK(d->setAnnotProps(0, 0, s));
+  CHECK(readProps(*d, 0, 0).shape == StampShape::RoundRect);
+  // Text form of the props: parsing it back gives the same props.
+  AnnotProps q = propsOf(AnnotType::Stamp);
+  CHECK(annotPropsFromText(annotPropsToText(s), &q));
+  q.fields = s.fields;
+  CHECK(sameProps(s, q));
+  CHECK(!annotPropsFromText("colour=red\n", &q));
 }
 
 int main() {

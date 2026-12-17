@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "../plugin/easypdf_plugin.h"
+#include "fileio.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -60,25 +61,7 @@ bool fileExists(const std::string& p) {
 #endif
 }
 
-std::vector<std::string> listDir(const std::string& dir) {
-  std::vector<std::string> out;
-#ifdef _WIN32
-  WIN32_FIND_DATAW fd;
-  HANDLE h = FindFirstFileW(widen(dir + "\\*").c_str(), &fd);
-  if (h == INVALID_HANDLE_VALUE) return out;
-  do {
-    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') out.push_back(narrow(fd.cFileName));
-  } while (FindNextFileW(h, &fd));
-  FindClose(h);
-#else
-  if (DIR* d = opendir(dir.c_str())) {
-    while (dirent* e = readdir(d))
-      if (e->d_name[0] != '.') out.push_back(e->d_name);
-    closedir(d);
-  }
-#endif
-  return out;
-}
+std::vector<std::string> listDir(const std::string& dir) { return fileio::listDir(dir, true); }
 
 std::string libraryPath(const std::string& dir, const std::string& id) {
   return dir + "/" + id + "/" + kPrefix + id + kSuffix;
