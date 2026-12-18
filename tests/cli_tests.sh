@@ -434,8 +434,9 @@ fi
 # protected seal (0.7): the clear part of a seal file, and whether its administrator is trusted
 has "seal-info name" "seal:        Sample seal" seal-info "$SEAL/Sample seal.stamp"
 has "seal-info validity" "until 2028-01-15" seal-info "$SEAL/Sample seal.stamp"
-has "seal-info people" "             CN=Bob Example, O=Example Works Ltd" seal-info "$SEAL/Sample seal.stamp"
-has "seal-info admin" "admin:       CN=Carol Example" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info people" "authorised:  CN=Alice 123, O=Example" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info admin" "admin:       CN=Alice 123, O=Example" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info signature" "signature:   valid" seal-info "$SEAL/Sample seal.stamp"
 has "seal-info trusted" "trusted:     yes" seal-info "$SEAL/Sample seal.stamp"
 mkdir -p noadmins
 has "seal-info untrusted" "trusted:     no" seal-info "$SEAL/Sample seal.stamp" --admins noadmins
