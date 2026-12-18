@@ -1,6 +1,6 @@
 # EasyPdf Editor
 
-小巧、快速的跨平台 PDF 编辑器（Windows / macOS / Linux）。目标是覆盖 Foxit PDF Editor、Adobe Acrobat 的常用功能，而安装体积只有它们的几十分之一。
+小巧、快速的跨平台 PDF 编辑器（Windows / macOS / Linux）。
 
 ![界面截图](docs/screenshot-zh_CN.png)
 
