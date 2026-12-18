@@ -580,7 +580,7 @@ If you have a portable LibreOffice, choose its folder.</source>
         <translation>链接</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="647"/>
+        <location filename="../src/app/docdialogs.cpp" line="649"/>
         <location filename="../src/app/mainwindow.cpp" line="374"/>
         <source>Edit Object</source>
         <translation>编辑对象</translation>
@@ -1066,7 +1066,7 @@ If you have a portable LibreOffice, choose its folder.</source>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="639"/>
+        <location filename="../src/app/docdialogs.cpp" line="641"/>
         <location filename="../src/app/mainwindow.cpp" line="947"/>
         <source>Cannot write %1</source>
         <translation>无法写入 %1</translation>
@@ -1174,7 +1174,7 @@ If you have a portable LibreOffice, choose its folder.</source>
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="149"/>
-        <location filename="../src/app/docdialogs.cpp" line="664"/>
+        <location filename="../src/app/docdialogs.cpp" line="666"/>
         <source>Title:</source>
         <translation>标题：</translation>
     </message>
@@ -1703,7 +1703,7 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
     </message>
     <message>
         <location filename="../src/app/docdialogs.cpp" line="584"/>
-        <location filename="../src/app/docdialogs.cpp" line="664"/>
+        <location filename="../src/app/docdialogs.cpp" line="666"/>
         <source>Add Bookmark</source>
         <translation>添加书签</translation>
     </message>
@@ -1723,79 +1723,89 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>复制批注内容</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="604"/>
+        <location filename="../src/app/docdialogs.cpp" line="605"/>
+        <source>Unlock</source>
+        <translation>解锁</translation>
+    </message>
+    <message>
+        <location filename="../src/app/docdialogs.cpp" line="605"/>
+        <source>Lock</source>
+        <translation>锁定</translation>
+    </message>
+    <message>
+        <location filename="../src/app/docdialogs.cpp" line="606"/>
         <source>Delete Annotation</source>
         <translation>删除批注</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="614"/>
+        <location filename="../src/app/docdialogs.cpp" line="616"/>
         <source>Open Link</source>
         <translation>打开链接</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="619"/>
+        <location filename="../src/app/docdialogs.cpp" line="621"/>
         <source>Copy Link Address</source>
         <translation>复制链接地址</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="621"/>
+        <location filename="../src/app/docdialogs.cpp" line="623"/>
         <source>Delete Link</source>
         <translation>删除链接</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="630"/>
+        <location filename="../src/app/docdialogs.cpp" line="632"/>
         <source>Copy Image</source>
         <translation>复制图片</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="633"/>
+        <location filename="../src/app/docdialogs.cpp" line="635"/>
         <source>Save Image As...</source>
         <translation>图片另存为...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="634"/>
-        <location filename="../src/app/docdialogs.cpp" line="639"/>
+        <location filename="../src/app/docdialogs.cpp" line="636"/>
+        <location filename="../src/app/docdialogs.cpp" line="641"/>
         <source>Save Image As</source>
         <translation>图片另存为</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="635"/>
+        <location filename="../src/app/docdialogs.cpp" line="637"/>
         <source>PNG images (*.png)</source>
         <translation>PNG 图片 (*.png)</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="642"/>
+        <location filename="../src/app/docdialogs.cpp" line="644"/>
         <source>Edit Text...</source>
         <translation>编辑文字...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="652"/>
+        <location filename="../src/app/docdialogs.cpp" line="654"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="659"/>
+        <location filename="../src/app/docdialogs.cpp" line="661"/>
         <source>Add Note Here...</source>
         <translation>在此添加便签...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="660"/>
+        <location filename="../src/app/docdialogs.cpp" line="662"/>
         <source>Add Text Box Here...</source>
         <translation>在此添加文本框...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="661"/>
+        <location filename="../src/app/docdialogs.cpp" line="663"/>
         <source>Add Stamp Here...</source>
         <translation>在此添加图章...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="662"/>
+        <location filename="../src/app/docdialogs.cpp" line="664"/>
         <source>Add Bookmark...</source>
         <translation>添加书签...</translation>
     </message>
     <message>
-        <location filename="../src/app/docdialogs.cpp" line="665"/>
-        <location filename="../src/app/docdialogs.cpp" line="669"/>
+        <location filename="../src/app/docdialogs.cpp" line="667"/>
+        <location filename="../src/app/docdialogs.cpp" line="671"/>
         <source>Page %1</source>
         <translation>第 %1 页</translation>
     </message>
@@ -2334,139 +2344,158 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
 <context>
     <name>PageView</name>
     <message>
-        <location filename="../src/app/pageview.cpp" line="416"/>
+        <location filename="../src/app/pageview.cpp" line="448"/>
         <source>Open a PDF (Ctrl+O) or drop a file here</source>
         <translation>打开一个 PDF（Ctrl+O），或把文件拖到这里</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1116"/>
+        <location filename="../src/app/pageview.cpp" line="1217"/>
         <source>Drag across text to mark it up</source>
         <translation>在文字上拖动以添加标记</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="710"/>
-        <location filename="../src/app/pageview.cpp" line="714"/>
-        <location filename="../src/app/pageview.cpp" line="866"/>
+        <location filename="../src/app/pageview.cpp" line="770"/>
+        <location filename="../src/app/pageview.cpp" line="774"/>
+        <location filename="../src/app/pageview.cpp" line="931"/>
         <source>Text Box</source>
         <translation>文本框</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="720"/>
-        <location filename="../src/app/pageview.cpp" line="724"/>
-        <location filename="../src/app/pageview.cpp" line="870"/>
+        <location filename="../src/app/pageview.cpp" line="740"/>
+        <location filename="../src/app/pageview.cpp" line="1012"/>
+        <location filename="../src/app/pageview.cpp" line="1340"/>
+        <location filename="../src/app/pageview.cpp" line="1668"/>
+        <source>This annotation is locked</source>
+        <translation>此批注已锁定</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pageview.cpp" line="780"/>
+        <location filename="../src/app/pageview.cpp" line="784"/>
+        <location filename="../src/app/pageview.cpp" line="935"/>
         <source>Stamp</source>
         <translation>图章</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="848"/>
-        <location filename="../src/app/pageview.cpp" line="1254"/>
+        <location filename="../src/app/pageview.cpp" line="913"/>
+        <location filename="../src/app/pageview.cpp" line="1360"/>
         <source>Edit Text</source>
         <translation>编辑文字</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="981"/>
+        <location filename="../src/app/pageview.cpp" line="1076"/>
         <source>No object here</source>
         <translation>这里没有对象</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="984"/>
+        <location filename="../src/app/pageview.cpp" line="1079"/>
         <source>Drag to move, Delete to remove, double-click to edit text</source>
         <translation>拖动可移动，按 Delete 删除，双击编辑文字</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="985"/>
+        <location filename="../src/app/pageview.cpp" line="1080"/>
         <source>Drag to move, Delete to remove</source>
         <translation>拖动可移动，按 Delete 删除</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1159"/>
+        <location filename="../src/app/pageview.cpp" line="1260"/>
         <source>Distance: %1</source>
         <translation>距离：%1</translation>
     </message>
+    <message>
+        <location filename="../src/app/pageview.cpp" line="1817"/>
+        <source>Text selected - drag to move, double-click to edit, Delete to remove</source>
+        <translation>已选中文字 - 拖动可移动，双击修改，按 Delete 删除</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pageview.cpp" line="1819"/>
+        <source>Image selected - drag to move, drag a corner to resize (Shift: freely), the round handle to rotate, Delete to remove</source>
+        <translation>已选中图片 - 拖动可移动，拖边角缩放（按住 Shift 自由缩放），拖圆形手柄旋转，按 Delete 删除</translation>
+    </message>
     <message numerus="yes">
-        <location filename="../src/app/pageview.cpp" line="620"/>
-        <location filename="../src/app/pageview.cpp" line="1164"/>
+        <location filename="../src/app/pageview.cpp" line="676"/>
+        <location filename="../src/app/pageview.cpp" line="1265"/>
         <source>%n area(s) marked - choose Document &gt; Apply Redactions to remove the content</source>
         <translation>
             <numerusform>已标记 %n 个区域，选择“文档 &gt; 执行涂黑”即可删除其中的内容</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1179"/>
+        <location filename="../src/app/pageview.cpp" line="1280"/>
         <source>Drag a rectangle over the area that should open the link</source>
         <translation>在要打开链接的区域上拖出一个矩形</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1183"/>
+        <location filename="../src/app/pageview.cpp" line="1284"/>
         <source>Add Link</source>
         <translation>添加链接</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1183"/>
+        <location filename="../src/app/pageview.cpp" line="1284"/>
         <source>Web address (URL):</source>
         <translation>网址（URL）：</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="674"/>
+        <location filename="../src/app/pageview.cpp" line="730"/>
         <source>Comment:</source>
         <translation>批注内容：</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="884"/>
-        <location filename="../src/app/pageview.cpp" line="888"/>
-        <location filename="../src/app/pageview.cpp" line="891"/>
-        <location filename="../src/app/pageview.cpp" line="899"/>
+        <location filename="../src/app/pageview.cpp" line="949"/>
+        <location filename="../src/app/pageview.cpp" line="953"/>
+        <location filename="../src/app/pageview.cpp" line="956"/>
+        <location filename="../src/app/pageview.cpp" line="964"/>
         <source>Add Text</source>
         <translation>添加文字</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="884"/>
-        <location filename="../src/app/pageview.cpp" line="1254"/>
+        <location filename="../src/app/pageview.cpp" line="949"/>
+        <location filename="../src/app/pageview.cpp" line="1360"/>
         <source>Text:</source>
         <translation>文字：</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="888"/>
+        <location filename="../src/app/pageview.cpp" line="953"/>
         <source>Font size (pt):</source>
         <translation>字号（磅）：</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="695"/>
+        <location filename="../src/app/pageview.cpp" line="755"/>
         <source>No TrueType CJK font was found on this system. Choose one in Tools &gt; Text Font.</source>
         <translation>系统中没有找到中文 TrueType 字体，请在“工具 &gt; 中文字体”中选择。</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="957"/>
+        <location filename="../src/app/pageview.cpp" line="1052"/>
         <source>Annotation selected - drag to move, Delete to remove, double-click to edit</source>
         <translation>已选中批注 - 拖动可移动，按 Delete 删除，双击编辑</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1205"/>
+        <location filename="../src/app/pageview.cpp" line="1306"/>
         <source>Choose image or signature</source>
         <translation>选择图片或签名</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1206"/>
+        <location filename="../src/app/pageview.cpp" line="1307"/>
         <source>Images (*.png *.jpg *.jpeg *.bmp *.gif)</source>
         <translation>图片 (*.png *.jpg *.jpeg *.bmp *.gif)</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1211"/>
+        <location filename="../src/app/pageview.cpp" line="1312"/>
         <source>Insert Image</source>
         <translation>插入图片</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1234"/>
+        <location filename="../src/app/pageview.cpp" line="1335"/>
         <source>No annotation here</source>
         <translation>这里没有批注</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="1431"/>
+        <location filename="../src/app/pageview.cpp" line="1693"/>
+        <location filename="../src/app/pageview.cpp" line="1728"/>
         <source>This annotation was not made with EasyPdf Editor tools and cannot be moved here</source>
         <translation>这个批注不是用 EasyPdf Editor 的工具创建的，无法在这里移动</translation>
     </message>
     <message>
-        <location filename="../src/app/pageview.cpp" line="674"/>
+        <location filename="../src/app/pageview.cpp" line="730"/>
         <source>Edit Comment</source>
         <translation>编辑批注</translation>
     </message>

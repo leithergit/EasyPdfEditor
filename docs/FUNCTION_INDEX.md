@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
-| `src/core/easypdf/document.h` | 19 | 146 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/document.h` | 19 | 152 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
 | `src/core/easypdf/sealauth.h` | 7 | 31 | EasyPdf Editor - protected seals (use authorisation, 0.7). |
@@ -37,7 +37,7 @@
 | `src/app/instance.h` | 0 | 2 |  |
 | `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
-| `src/app/pageview.h` | 4 | 102 |  |
+| `src/app/pageview.h` | 6 | 105 |  |
 | `src/app/propertypanel.h` | 3 | 26 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
 | `src/app/sealdialogs.h` | 1 | 8 | Protected seals (0.7, easypdf/sealauth.h): creating one, importing one from ano… |
@@ -49,7 +49,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：83 个类型，536 个函数，78 个命令行命令。
+合计：85 个类型，545 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -119,7 +119,7 @@
 | `HeaderFooterOptions` | easypdf | `struct HeaderFooterOptions { headerLeft, headerCenter, headerRight, footerLeft, footerCenter, footerRight, fontSize, color, margin, fontFile, pages, startNumber, batesPrefix, batesSuffix, batesStart, batesDigits, date, fileName }` |  |
 | `AnnotType` | easypdf | `enum class AnnotType { Unknown, Text, Link, FreeText, Line, Square, Circle, Polygon, PolyLine, Highlight, Underline, Squiggly, StrikeOut, Stamp, Ink, Popup, Widget, Other }` |  |
 | `annotTypeName` | easypdf | `const char* annotTypeName(AnnotType t)` |  |
-| `AnnotInfo` | easypdf | `struct AnnotInfo { index, type, rect, color, contents, author }` |  |
+| `AnnotInfo` | easypdf | `struct AnnotInfo { index, type, rect, color, contents, author, locked }` |  |
 | `FormFieldInfo` | easypdf | `struct FormFieldInfo { page, name, value, type, rect }` |  |
 | `initLibrary` | easypdf | `void initLibrary()` | Initialises PDFium once for the process. |
 | `shutdownLibrary` | easypdf | `void shutdownLibrary()` | （同上） |
@@ -248,6 +248,8 @@
 | `addTextBox` | Document | `bool addTextBox(int page, RectF r, const std::string& text, float fontSize, Color c, const std::string& fontFile = {}, bool border = true, std::string* error = nullptr)` | Text box / typewriter comment (a stamp annotation that draws the text). |
 | `addStamp` | Document | `bool addStamp(int page, PointF center, const std::string& text, Color c, const std::string& fontFile = {}, float fontSize = 22, std::string* error = nullptr)` | Rubber stamp with a framed word, e.g. "APPROVED". `center` in page space. |
 | `removeAnnotation` | Document | `bool removeAnnotation(int page, int index)` |  |
+| `setAnnotationLocked` | Document | `bool setAnnotationLocked(int page, int index, bool locked)` | F Locked (0.7.1) |
+| `setLinkRect` | Document | `bool setLinkRect(int page, int index, RectF r)` | moves / resizes a link (0.7.1) |
 | `annotProps` | Document | `bool annotProps(int page, int index, AnnotProps* out)` | Editable properties (0.5, see annotprops.h). annotProps returns false for annotations EasyPdf can't edit; setAnnotProps rebuilds the appearance and keeps the index. |
 | `setAnnotProps` | Document | `bool setAnnotProps(int page, int index, const AnnotProps& p, std::string* error = nullptr)` | （同上） |
 | `addAnnot` | Document | `int addAnnot(int page, const AnnotProps& p, std::string* error = nullptr)` | （同上） |
@@ -256,7 +258,7 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `addText` | Document | `bool addText(int page, PointF baseline, const std::string& utf8, float fontSize, Color c, const std::string& fontFile = {}, float rotationDeg = 0.f, std::string* error = nullptr)` | fontFile empty: standard Helvetica (Latin only). Otherwise a .ttf/.otf font is embedded. |
+| `addText` | Document | `bool addText(int page, PointF baseline, const std::string& utf8, float fontSize, Color c, const std::string& fontFile = {}, float rotationDeg = 0.f, std::string* error = nullptr, bool markAdded = true)` | fontFile empty: standard Helvetica (Latin only). Otherwise a .ttf/.otf font is embedded. |
 | `addImage` | Document | `bool addImage(int page, RectF r, const Image& img, float opacity = 1.f)` |  |
 | `addJpeg` | Document | `bool addJpeg(int page, RectF r, const std::string& jpegPath)` |  |
 | `addRect` | Document | `bool addRect(int page, RectF r, Color fill, Color stroke = {0, 0, 0, 0}, float strokeWidth = 0)` |  |
@@ -267,6 +269,10 @@
 | `objectImage` | Document | `Image objectImage(int page, int index)` | An image object's pixels as drawn (mask and matrix applied); null for other objects. |
 | `movePageObject` | Document | `bool movePageObject(int page, int index, float dx, float dy)` | （同上） |
 | `removePageObject` | Document | `bool removePageObject(int page, int index)` | （同上） |
+| `imageFrame` | Document | `bool imageFrame(int page, int index, RectF* box, float* rotationDeg)` | An image object as a frame (0.7.1): `box` is the unrotated box (page space, top > bottom), `rotationDeg` counter-clockwise about its centre. False for other objects, or a skewed or mirrored image. |
+| `isAddedText` | Document | `bool isAddedText(int page, int index)` | A text object added with addText (marked in the content; 0.7.1). |
+| `imageBounds` | Document | `std::vector<RectF> imageBounds(int page)` | Bounds of the page's colour / grey image objects, except bitonal ones and ones covering most of the page (scans). |
+| `setImageFrame` | Document | `bool setImageFrame(int page, int index, RectF box, float rotationDeg)` | （同上） |
 | `setTextObjectText` | Document | `bool setTextObjectText(int page, int index, const std::string& utf8, const std::string& fontFile = {}, std::string* error = nullptr)` | Replace the text of a text object. Keeps the original font when it can show every new character (all characters already appear in the old text); otherwise the object is re-created at the same place with Helvetica or `fontFile`. |
 | `redact` | Document | `int redact(int page, const std::vector<RectF>& rects, Color fill = {0, 0, 0, 255})` | Redaction: permanently removes text, paths and annotations under the rectangles, blanks the covered pixels of images and draws filled boxes. Returns the number of objects removed or changed, or -1 on failure. |
 
@@ -669,6 +675,8 @@
 | `TextSearch` | (全局) | `struct TextSearch { hits, index, query }` | Find-bar state. A new query, or the first step after reset() (new document, undo, transform), searches the document again; later steps cycle through the hits. |
 | `reset` | TextSearch | `void reset()` |  |
 | `step` | TextSearch | `int step(easypdf::Document& doc, const QString& q, bool forward, int fromPage)` | A new search starts at the first hit on or after `fromPage`. Returns the hit index, -1 = none. |
+| `SelFrame` | (全局) | `struct SelFrame { kind, box, rot, a, b, locked, moveOnly }` | What the selection handles act on (0.7.1), in page space: an annotation or an image. |
+| `Kind` | SelFrame | `enum Kind { Box, Rotatable, Line }` |  |
 | `PageView` | (全局) | `class PageView : public QAbstractScrollArea { kMaxLoadedPages }` |  |
 | `Tool` | PageView | `enum class Tool { Select, Hand, Highlight, Underline, StrikeOut, Squiggly, Ink, Rect, Ellipse, Line, Arrow, Note, Text, TextBox, Stamp, Link, Image, Eraser, Redact, Crop, Measure, EditObject, FormField }` |  |
 | `FitMode` | PageView | `enum class FitMode { None, Width, Page }` |  |
@@ -698,6 +706,9 @@
 | `markupSelection` | PageView | `bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {})` | Marks up the selected text (Highlight / Underline / StrikeOut / Squiggly) in colour `c` (invalid: the tool's default colour), with an optional comment; the selection goes. False when nothing is selected. |
 | `redactSelection` | PageView | `void redactSelection()` | marks the selected text for redaction (applied later) |
 | `hasSelectedAnnotation` | PageView | `bool hasSelectedAnnotation() const` |  |
+| `hasSelectedImage` | PageView | `bool hasSelectedImage() const` |  |
+| `selectionFrame` | PageView | `const SelFrame& selectionFrame() const` |  |
+| `setSelectedAnnotationLocked` | PageView | `bool setSelectedAnnotationLocked(bool locked)` | Locks / unlocks the selected annotation (0.7.1); a locked one can't be moved or deleted. |
 | `selectAnnotation` | PageView | `void selectAnnotation(int page, int index)` | index from Document::annotationAt |
 | `deleteSelectedAnnotation` | PageView | `void deleteSelectedAnnotation()` |  |
 | `editAnnotation` | PageView | `void editAnnotation(int page, int index)` | asks for its comment |
@@ -726,8 +737,8 @@
 | `setFacingPages` | PageView | `void setFacingPages(bool on)` |  |
 | `facingPages` | PageView | `bool facingPages() const` |  |
 | `toQImage` | PageView | `static QImage toQImage(const easypdf::Image& img, bool invert = false)` | BGRA page image -> QImage (deep copy); `invert` = night mode (brightness inverted, hue kept). |
-| `invertBrightness` | PageView | `static void invertBrightness(QImage* image)` | night mode, in place |
-| `toPageImage` | PageView | `static QImage toPageImage(easypdf::Image&& img, bool invert = false)` | A rendered page or thumbnail (opaque) without a copy: the QImage keeps img's pixels. RGB32, so QPixmap::fromImage takes it as it is (ARGB32 would be converted, pixel by pixel). |
+| `invertBrightness` | PageView | `static void invertBrightness(QImage* image, const QVector<QRect>& keep = {})` | Night mode, in place; the rects in `keep` (pixels: photos, pictures) keep their colours. |
+| `toPageImage` | PageView | `static QImage toPageImage(easypdf::Image&& img, bool invert = false, const QVector<QRect>& keep = {})` | A rendered page or thumbnail (opaque) without a copy: the QImage keeps img's pixels. RGB32, so QPixmap::fromImage takes it as it is (ARGB32 would be converted, pixel by pixel). |
 | `isLatin` | PageView | `static bool isLatin(const QString& s)` | True when the built-in Helvetica can show `s` (Latin-1 only); otherwise a CJK font is needed. |
 | `toPage` | PageView | `easypdf::PointF toPage(int page, const QPointF& viewportPos)` | Coordinate helpers (viewport <-> PDF page space). |
 | `toViewport` | PageView | `QPointF toViewport(int page, easypdf::PointF p)` |  |
@@ -1052,7 +1063,7 @@
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（109）
+### 页面操作（113）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1085,11 +1096,14 @@
 | `flatten` | easypdf-cli | `cli/main.cpp` | merge annotations/forms into page content |
 | `flattenPage` | Document | `core/easypdf/document.h` |  |
 | `goToPage` | PageView | `app/pageview.h` |  |
+| `hasSelectedImage` | PageView | `app/pageview.h` |  |
 | `hasSelectedObject` | PageView | `app/pageview.h` | Edit Object tool: the selected page object. |
 | `header-footer` | easypdf-cli | `cli/main.cpp` |  |
 | `headerButtonRect` | ToolsPanel | `app/toolspanel.h` | collapse (all tools) or back (a tool's actions) |
 | `HeaderFooterOptions` | easypdf | `core/easypdf/document.h` |  |
 | `host` | split | `app/splitview.h` |  |
+| `imageBounds` | Document | `core/easypdf/document.h` | Bounds of the page's colour / grey image objects, except bitonal ones… |
+| `imageFrame` | Document | `core/easypdf/document.h` | An image object as a frame (0.7.1): `box` is the unrotated box (page… |
 | `importPages` | Document | `core/easypdf/document.h` | Import pages (empty list = all) from another document, inserted at `a… |
 | `importProtectedSealDialog` | (全局) | `app/sealdialogs.h` | Adds a protected seal file from another computer (after checking its… |
 | `importXfaData` | easypdf | `core/easypdf/xfa.h` | Replaces the form data. `xml` is a datasets packet as exported, or a… |
@@ -1148,6 +1162,7 @@
 | `setCropBox` | Document | `core/easypdf/document.h` | Crop box in page space (the visible area); setCropBox with an empty r… |
 | `setCurrentPage` | Sidebar | `app/sidebar.h` |  |
 | `setFacingPages` | PageView | `app/pageview.h` |  |
+| `setImageFrame` | Document | `core/easypdf/document.h` | Bounds of the page's colour / grey image objects, except bitonal ones… |
 | `setPageActions` | Sidebar | `app/sidebar.h` | thumbnail context menu |
 | `setPendingImage` | PageView | `app/pageview.h` |  |
 | `sizeHint` | ToolsPanel | `app/toolspanel.h` |  |
@@ -1166,7 +1181,7 @@
 | `xfaImportDataDialog` | (全局) | `app/convertdialogs.h` | Loads XFA form data from an XML file into a copy of the PDF; returns… |
 | `XfaImportReport` | easypdf | `core/easypdf/xfa.h` |  |
 
-### 批注（71）
+### 批注（75）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1224,10 +1239,14 @@
 | `selectedAnnotIndex` | PageView | `app/pageview.h` | ---- Annotation selection (0.5, Properties panel). |
 | `selectedAnnotPage` | PageView | `app/pageview.h` | ---- Annotation selection (0.5, Properties panel). |
 | `selectedAnnotRect` | PageView | `app/pageview.h` | ---- Annotation selection (0.5, Properties panel). |
+| `SelFrame` | (全局) | `app/pageview.h` | What the selection handles act on (0.7.1), in page space: an annotati… |
 | `set-annot` | easypdf-cli | `cli/main.cpp` | change them (e.g. color=#0000ff rotation=15) |
 | `setAnnotationContents` | Document | `core/easypdf/document.h` |  |
+| `setAnnotationLocked` | Document | `core/easypdf/document.h` | F Locked (0.7.1) |
 | `setAnnotColor` | PageView | `app/pageview.h` |  |
 | `setAnnotProps` | Document | `core/easypdf/document.h` | Editable properties (0.5, see annotprops.h). annotProps returns false… |
+| `setLinkRect` | Document | `core/easypdf/document.h` | moves / resizes a link (0.7.1) |
+| `setSelectedAnnotationLocked` | PageView | `app/pageview.h` | Locks / unlocks the selected annotation (0.7.1); a locked one can't b… |
 | `setSelectedAnnotationRect` | PageView | `app/pageview.h` | Moves / resizes the selected annotation (drag on it or its corner han… |
 | `setStrokeWidth` | PageView | `app/pageview.h` |  |
 | `showAnnotation` | PropertyPanel | `app/propertypanel.h` | Targets. showAnnotation reads the properties through Hooks::get. |
@@ -1242,7 +1261,7 @@
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
 | `unlockedStampTemplateCount` | easypdf | `core/easypdf/annotprops.h` | Forgets every password given in this session (also done at exit). |
 
-### 文字（65）
+### 文字（67）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1261,6 +1280,7 @@
 | `fingerprintText` | easypdf | `core/easypdf/sealauth.h` | "AB12 CD34 ..." (upper case, groups of 4) for showing a thumbprint to… |
 | `focusText` | PropertyPanel | `app/propertypanel.h` | new text box / stamp / note: type to replace |
 | `hasSelection` | PageView | `app/pageview.h` |  |
+| `isAddedText` | Document | `core/easypdf/document.h` | A text object added with addText (marked in the content; 0.7.1). |
 | `isLatin` | PageView | `app/pageview.h` | True when the built-in Helvetica can show `s` (Latin-1 only); otherwi… |
 | `isTrueTypeFont` | PropertyPanel | `app/propertypanel.h` | a font file the core can embed |
 | `measureText` | ruler | `app/ruler.h` | "12.3 pt 4.3 mm 0.17 in", the ruler unit first (Measure tool). |
@@ -1292,6 +1312,7 @@
 | `SearchHit` | easypdf | `core/easypdf/document.h` |  |
 | `selectedText` | PageView | `app/pageview.h` |  |
 | `selectionChanged` | PageView | `app/pageview.h` | [信号] |
+| `selectionFrame` | PageView | `app/pageview.h` |  |
 | `selectionPage` | PageView | `app/pageview.h` |  |
 | `setCjkFont` | PageView | `app/pageview.h` |  |
 | `setCjkFont` | PropertyPanel | `app/propertypanel.h` | used when the text needs it and no font is chosen |
@@ -1512,7 +1533,7 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（224）
+### 其他（225）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1591,10 +1612,11 @@
 | `info` | easypdf-cli | `cli/main.cpp` | document information, outline, labels, annotations |
 | `initLibrary` | easypdf | `core/easypdf/document.h` | Initialises PDFium once for the process. |
 | `installStyle` | theme | `app/theme.h` | Installs the application style. |
-| `invertBrightness` | PageView | `app/pageview.h` | night mode, in place |
+| `invertBrightness` | PageView | `app/pageview.h` | Night mode, in place; the rects in `keep` (pixels: photos, pictures)… |
 | `isDark` | theme | `app/theme.h` | The scheme last passed to apply(). |
 | `isNull` | Image | `core/easypdf/document.h` |  |
 | `isStreamed` | Document | `core/easypdf/document.h` | still reads from its file (not detached) |
+| `Kind` | SelFrame | `app/pageview.h` |  |
 | `kindName` | PropertyPanel | `app/propertypanel.h` |  |
 | `lastMeasurement` | PageView | `app/pageview.h` | Measure tool: last measured distance in points; label "12.3 pt 4.3 mm… |
 | `line` | easypdf-cli | `cli/main.cpp` |  |
