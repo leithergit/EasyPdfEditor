@@ -14,6 +14,7 @@
 #include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/platform_util.h>
+#include <mbedtls/rsa.h>
 #include <mbedtls/x509_crt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,11 +233,15 @@ static int read_file(const char* path, unsigned char** data, size_t* len) {
   return 0;
 }
 
-static int api_sign(const char* certId, const char* pfxPath, const char* password, const unsigned char* data,
-                    size_t size, EpBuffer* cms, char* err, int errLen) {
-  cms->data = NULL;
-  cms->size = 0;
-  if (certId && *certId) return ep_p11_sign(certId, password, data, size, cms, err, errLen);
+/* Reads a .pfx (certId: PKCS#11 tokens are not supported yet). Free key and chain after. */
+static int load_pfx(const char* certId, const char* pfxPath, const char* password, mbedtls_pk_context* key,
+                    mbedtls_x509_crt* chain, char* err, int errLen) {
+  mbedtls_pk_init(key);
+  mbedtls_x509_crt_init(chain);
+  if (certId && *certId) {
+    set_err(err, errLen, "certificate not found");
+    return -1;
+  }
   if (!pfxPath || !*pfxPath) {
     set_err(err, errLen, "no certificate given");
     return -1;
@@ -247,13 +252,20 @@ static int api_sign(const char* certId, const char* pfxPath, const char* passwor
     set_err(err, errLen, "cannot read the .pfx/.p12 file");
     return -1;
   }
-  mbedtls_pk_context key;
-  mbedtls_x509_crt chain;
-  mbedtls_pk_init(&key);
-  mbedtls_x509_crt_init(&chain);
-  int ret = ep_pfx_load(der, derLen, password, &key, &chain, ep_rng, NULL, err, errLen);
+  int ret = ep_pfx_load(der, derLen, password, key, chain, ep_rng, NULL, err, errLen);
   mbedtls_platform_zeroize(der, derLen);
   free(der);
+  return ret ? -1 : 0;
+}
+
+static int api_sign(const char* certId, const char* pfxPath, const char* password, const unsigned char* data,
+                    size_t size, EpBuffer* cms, char* err, int errLen) {
+  cms->data = NULL;
+  cms->size = 0;
+  if (certId && *certId) return ep_p11_sign(certId, password, data, size, cms, err, errLen);
+  mbedtls_pk_context key;
+  mbedtls_x509_crt chain;
+  int ret = load_pfx(NULL, pfxPath, password, &key, &chain, err, errLen);
   if (ret == 0) {
     Buf out = {0};
     int isEc = mbedtls_pk_can_do(&key, MBEDTLS_PK_ECDSA);
@@ -313,14 +325,24 @@ typedef struct Attr {
   int tag;
 } Attr;
 
+static int sid_matches(const mbedtls_x509_crt* c, const unsigned char* issuer, size_t issuerLen,
+                       const unsigned char* serial, size_t serialLen, const unsigned char* ski, size_t skiLen) {
+  if (issuer)
+    return c->issuer_raw.len == issuerLen && !memcmp(c->issuer_raw.p, issuer, issuerLen) &&
+           c->serial.len == serialLen && !memcmp(c->serial.p, serial, serialLen);
+  return ski && c->subject_key_id.len == skiLen && !memcmp(c->subject_key_id.p, ski, skiLen);
+}
+
 #define FAIL(msg)                                                    \
   do {                                                               \
     snprintf(info->message, sizeof info->message, "%s", msg);        \
     goto done;                                                       \
   } while (0)
 
-static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
-                      EpVerifyInfo* info) {
+/* Shared by verify (pinned NULL: signer from the CMS, chain against the system's roots) and
+ * verifyWith (pinned: the signer must be exactly that certificate; no trust store). */
+static int verify_impl(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                       const mbedtls_x509_crt* pinned, EpVerifyInfo* info) {
   memset(info, 0, sizeof *info);
   int parsed = -1;
   unsigned char* p = (unsigned char*)cms;
@@ -444,15 +466,18 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
 
   /* signer certificate */
   for (const mbedtls_x509_crt* c = &certs; c && c->raw.p; c = c->next) {
-    if (sidIssuer && c->issuer_raw.len == sidIssuerLen && !memcmp(c->issuer_raw.p, sidIssuer, sidIssuerLen) &&
-        c->serial.len == sidSerialLen && !memcmp(c->serial.p, sidSerial, sidSerialLen)) {
+    if (sid_matches(c, sidIssuer, sidIssuerLen, sidSerial, sidSerialLen, sidSki, sidSkiLen)) {
       signer = c;
       break;
     }
-    if (sidSki && c->subject_key_id.len == sidSkiLen && !memcmp(c->subject_key_id.p, sidSki, sidSkiLen)) {
-      signer = c;
-      break;
-    }
+  }
+  if (pinned) {
+    /* The pinned certificate is the only one accepted: an embedded copy must be byte-for-byte
+     * the same, and the SignerInfo must name it. The math below then uses the pinned key. */
+    if ((signer && (signer->raw.len != pinned->raw.len || memcmp(signer->raw.p, pinned->raw.p, pinned->raw.len))) ||
+        !sid_matches(pinned, sidIssuer, sidIssuerLen, sidSerial, sidSerialLen, sidSki, sidSkiLen))
+      FAIL("the signature was made with another certificate");
+    signer = pinned;
   }
   if (!signer) FAIL("the signature does not contain the signer's certificate");
   {
@@ -515,6 +540,12 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
     if (r != 0) FAIL("the signature does not match the signer's certificate");
     info->signatureValid = 1;
   }
+  if (pinned) { /* the pin is the trust anchor */
+    info->certTrusted = 1;
+    if (info->certExpired)
+      snprintf(info->message, sizeof info->message, "the signer's certificate has expired or is not yet valid");
+    goto done;
+  }
   /* certificate chain */
   {
     load_trust();
@@ -552,6 +583,124 @@ bad:
   goto done;
 }
 
+static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                      EpVerifyInfo* info) {
+  return verify_impl(cms, cmsSize, data, size, NULL, info);
+}
+
+static int api_verify_with(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                           const unsigned char* certDer, size_t derSize, EpVerifyInfo* info) {
+  mbedtls_x509_crt pin;
+  mbedtls_x509_crt_init(&pin);
+  int ret;
+  if (!certDer || mbedtls_x509_crt_parse_der(&pin, certDer, derSize) != 0) {
+    memset(info, 0, sizeof *info);
+    snprintf(info->message, sizeof info->message, "the expected signer certificate cannot be read");
+    ret = -1;
+  } else {
+    ret = verify_impl(cms, cmsSize, data, size, &pin, info);
+  }
+  mbedtls_x509_crt_free(&pin);
+  return ret;
+}
+
+/* ------------------------------------------------------------------ keys for protected seals */
+/* RSA-OAEP with SHA-256 (MGF1-SHA-256, empty label), as CNG's BCRYPT_PAD_OAEP + SHA-256 on
+ * Windows, so a secret encrypted on one platform opens on the other. */
+static mbedtls_rsa_context* oaep_key(mbedtls_pk_context* pk, char* err, int errLen) {
+  if (mbedtls_pk_get_type(pk) != MBEDTLS_PK_RSA) {
+    set_err(err, errLen, "this certificate has no RSA key (protected seals need RSA keys only)");
+    return NULL;
+  }
+  mbedtls_rsa_context* rsa = mbedtls_pk_rsa(*pk);
+  if (mbedtls_rsa_set_padding(rsa, MBEDTLS_RSA_PKCS_V21, MBEDTLS_MD_SHA256) != 0) {
+    set_err(err, errLen, "RSA-OAEP is not available");
+    return NULL;
+  }
+  return rsa;
+}
+
+static int api_cert_der(const char* certId, const char* pfxPath, const char* password, EpBuffer* der, char* err,
+                        int errLen) {
+  der->data = NULL;
+  der->size = 0;
+  mbedtls_pk_context key;
+  mbedtls_x509_crt chain;
+  int ret = load_pfx(certId, pfxPath, password, &key, &chain, err, errLen);
+  if (ret == 0) {
+    der->data = (unsigned char*)malloc(chain.raw.len);
+    if (der->data) {
+      memcpy(der->data, chain.raw.p, chain.raw.len); /* the signer: ep_pfx_load puts it first */
+      der->size = chain.raw.len;
+    } else {
+      set_err(err, errLen, "out of memory");
+      ret = -1;
+    }
+  }
+  mbedtls_pk_free(&key); /* zeroizes the private key */
+  mbedtls_x509_crt_free(&chain);
+  return ret;
+}
+
+static int api_encrypt_to(const unsigned char* certDer, size_t derSize, const unsigned char* in, size_t inSize,
+                          EpBuffer* out, char* err, int errLen) {
+  out->data = NULL;
+  out->size = 0;
+  mbedtls_x509_crt c;
+  mbedtls_x509_crt_init(&c);
+  int ret = -1;
+  mbedtls_rsa_context* rsa;
+  if (!certDer || mbedtls_x509_crt_parse_der(&c, certDer, derSize) != 0) {
+    set_err(err, errLen, "not a certificate");
+  } else if ((rsa = oaep_key(&c.pk, err, errLen)) != NULL) {
+    size_t k = mbedtls_rsa_get_len(rsa);
+    if (!in || inSize == 0 || k < 2 * 32 + 2 || inSize > k - 2 * 32 - 2) {
+      set_err(err, errLen, "the secret is too long for this key");
+    } else if ((out->data = (unsigned char*)malloc(k)) == NULL) {
+      set_err(err, errLen, "out of memory");
+    } else if (mbedtls_rsa_rsaes_oaep_encrypt(rsa, ep_rng, NULL, NULL, 0, inSize, in, out->data) != 0) {
+      set_err(err, errLen, "encryption failed");
+      free(out->data);
+      out->data = NULL;
+    } else {
+      out->size = k;
+      ret = 0;
+    }
+  }
+  mbedtls_x509_crt_free(&c);
+  return ret;
+}
+
+static int api_decrypt(const char* certId, const char* pfxPath, const char* password, const unsigned char* in,
+                       size_t inSize, EpBuffer* out, char* err, int errLen) {
+  out->data = NULL;
+  out->size = 0;
+  mbedtls_pk_context key;
+  mbedtls_x509_crt chain;
+  int ret = load_pfx(certId, pfxPath, password, &key, &chain, err, errLen);
+  mbedtls_rsa_context* rsa = ret == 0 ? oaep_key(&key, err, errLen) : NULL;
+  ret = -1;
+  if (rsa) {
+    unsigned char plain[MBEDTLS_MPI_MAX_SIZE];
+    size_t n = 0;
+    if (!in || inSize != mbedtls_rsa_get_len(rsa)) {
+      set_err(err, errLen, "the data was not encrypted to this key");
+    } else if (mbedtls_rsa_rsaes_oaep_decrypt(rsa, ep_rng, NULL, NULL, 0, &n, in, plain, sizeof plain) != 0) {
+      set_err(err, errLen, "the data cannot be decrypted with this key (another key, or damaged)");
+    } else if ((out->data = (unsigned char*)malloc(n ? n : 1)) == NULL) {
+      set_err(err, errLen, "out of memory");
+    } else {
+      memcpy(out->data, plain, n);
+      out->size = n;
+      ret = 0;
+    }
+    mbedtls_platform_zeroize(plain, sizeof plain);
+  }
+  mbedtls_pk_free(&key);
+  mbedtls_x509_crt_free(&chain);
+  return ret;
+}
+
 static int api_list(EpCert** certs, int* count, char* err, int errLen) {
   return ep_p11_list(certs, count, err, errLen);
 }
@@ -560,12 +709,16 @@ static void api_free_certs(EpCert* certs, int count) { free_cert_array(certs, co
 
 static void api_free_buffer(EpBuffer* b) {
   if (!b) return;
+  if (b->data) mbedtls_platform_zeroize(b->data, b->size); /* may hold a decrypted secret */
   free(b->data);
   b->data = NULL;
   b->size = 0;
 }
 
-static const EpSignApi kApi = {api_list, api_free_certs, api_sign, api_verify, api_free_buffer};
+/* createKey is Windows only: a non-exportable key needs a TPM or a token, and talking to a TPM
+ * here would need extra libraries (nothing may be installed). */
+static const EpSignApi kApi = {api_list,     api_free_certs, api_sign,    api_verify,      api_free_buffer,
+                               api_cert_der, api_encrypt_to, api_decrypt, api_verify_with, NULL};
 static const EpPlugin kPlugin = {EP_ABI_VERSION, EP_KIND_SIGN, "sign", "Digital signatures", "1.0",
                                  "Mbed TLS Apache-2.0", &kApi};
 

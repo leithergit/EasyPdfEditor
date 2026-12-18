@@ -12,8 +12,8 @@
 
 | 方案 | 插件体积 | 许可证 | PFX/P12 | 智能卡/UKey | CMS 签名/验签 | 结论 |
 |---|---|---|---|---|---|---|
-| Windows CryptoAPI/CNG（系统自带） | **约 28 KB**（只有胶水代码） | 系统组件 | `PFXImportCertStore`，密钥只在内存（Win8+） | 证书存储 “MY” + 厂商 minidriver/CSP，PIN 由系统弹窗 | `CryptMsg*`，信任链用 `CertGetCertificateChain` | **Windows 采用** |
-| Mbed TLS 3.6 LTS（静态编入） | **约 199 KB**（裁剪配置，只依赖 libc） | Apache-2.0 | 自写 PKCS#12 解析（AES/3DES/RC2，含 openssl -legacy 生成的文件） | 需另做 PKCS#11（见下） | 自写 CMS 编码，Mbed TLS 做 RSA/ECDSA/哈希 | **Linux/macOS 采用** |
+| Windows CryptoAPI/CNG（系统自带） | **约 39 KB**（只有胶水代码，0.7） | 系统组件 | `PFXImportCertStore`，密钥只在内存（Win8+） | 证书存储 “MY” + 厂商 minidriver/CSP，PIN 由系统弹窗 | `CryptMsg*`，信任链用 `CertGetCertificateChain` | **Windows 采用** |
+| Mbed TLS 3.6 LTS（静态编入） | **约 240 KB**（裁剪配置，只依赖 libc，0.7） | Apache-2.0 | 自写 PKCS#12 解析（AES/3DES/RC2，含 openssl -legacy 生成的文件） | 需另做 PKCS#11（见下） | 自写 CMS 编码，Mbed TLS 做 RSA/ECDSA/哈希 | **Linux/macOS 采用** |
 | OpenSSL libcrypto 3 | 约 5.3 MB | Apache-2.0 | 自带 | 需 engine/provider | 自带 | 太大，不用 |
 | GnuTLS（系统库） | 0（Linux 包已随 qpdf 带上约 7 MB） | LGPL-2.1+ | 自带 | p11-kit | 自带 | 依赖发行版、开发头文件不一定有，耦合脆弱，不用 |
 
@@ -28,6 +28,23 @@
 - 验签：ByteRange 必须是 `[0 a b c]` 且空隙正好是 `/Contents`；签名字典必须在被签修订内；
   之后的修订逐对象比较，只允许追加签名（签名域、控件、AcroForm 字段），其余修改判为“签名后被修改”。
 - 加密文档直接拒绝（先移除密码再签）。
+
+### 受保护图章用的密钥函数（0.7，ABI 2）
+
+| 函数 | Windows（CryptoAPI/CNG） | Linux/macOS（Mbed TLS） |
+|---|---|---|
+| `certDer` | 证书存储（certId = SHA-1 指纹）或 .pfx（内存导入，用完即删） | 只支持 .pfx（PKCS#11 还没有） |
+| `encryptTo` | `CryptImportPublicKeyInfoEx2` + `BCryptEncrypt`，OAEP SHA-256 | `mbedtls_rsa_rsaes_oaep_encrypt`，OAEP SHA-256 |
+| `decrypt` | `CryptAcquireCertificatePrivateKey`（只用 CNG 密钥）+ `NCryptDecrypt`；TPM/智能卡的 PIN、Windows Hello 由系统弹窗；老式 CSP 做不了 OAEP-SHA-256，给出明确错误 | 只支持 .pfx 私钥 |
+| `verifyWith` | `CryptMsg*`，签名者必须正是钉住的证书（逐字节比较），不查信任链 | 同左，复用验签的 CMS 解析 |
+| `createKey` | TPM（Microsoft Platform Crypto Provider，每次使用要 PIN/Hello）或软件 KSP（不可导出）；RSA-2048 + 10 年自签证书（文档签名 + 密钥加密），放进 CURRENT_USER\MY | 不提供（NULL）：没有 TPM 库，又不能安装 |
+
+- 两个平台的 OAEP 参数相同（SHA-256，MGF1-SHA-256，空 label），一边加密的另一边能解；已用 OpenSSL 交叉验证 Mbed TLS 一侧。
+- 只支持 RSA 证书；EC 证书报“RSA only”。
+- `verifyWith` 通过时 `certTrusted = 1`（钉住的证书本身就是信任锚）。
+- 解出的秘密放在 `EpBuffer` 里，`freeBuffer` 先清零再释放。
+- Wine 9 的 bcrypt 没有 RSA-OAEP，`CertCreateSelfSignCertificate` 也不接受 CNG 密钥：在 Wine 里这几项只能测到“干净地报错”，
+  加解密往返、`createKey`、TPM 都要在真 Windows 上验证（`EASYPDF_TEST_TPM=1` 时测试会建 TPM 密钥，会弹 PIN 窗口）。
 
 ### 暂未做
 

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 
 #include "../src/plugin/easypdf_plugin.h"
@@ -29,6 +30,8 @@
 #endif
 #ifdef _WIN32
 #include <windows.h>
+#include <wincrypt.h>
+#include <ncrypt.h>
 #endif
 
 namespace {
@@ -1247,6 +1250,302 @@ TEST(seal_usage_log_chain) {
   fileio::remove(path);
   CHECK(!osUserName().empty());
 }
+
+// ---------------------------------------------------------------- keys for protected seals (0.7)
+namespace {
+const EpSignApi* keyApi() {
+  std::string err;
+  const EpPlugin* p = loadPlugin("sign", &err);
+  return p && p->api ? static_cast<const EpSignApi*>(p->api) : nullptr;
+}
+
+// Calls a plugin function that fills an EpBuffer; returns its bytes (empty on failure).
+Bytes take(const EpSignApi* api, std::string* err, const std::function<int(EpBuffer*, char*, int)>& f) {
+  EpBuffer b{};
+  char e[256] = "";
+  Bytes out;
+  if (f(&b, e, int(sizeof e)) == 0) out.assign(b.data, b.data + b.size);
+  api->freeBuffer(&b);
+  if (err) *err = e;
+  return out;
+}
+
+Bytes pfxCertDer(const EpSignApi* api, const char* file, const char* password = "test123", std::string* err = nullptr) {
+  std::string path = pfx(file);
+  return take(api, err, [&](EpBuffer* b, char* e, int n) { return api->certDer(nullptr, path.c_str(), password, b, e, n); });
+}
+
+Bytes encryptTo(const EpSignApi* api, const Bytes& der, const Bytes& secret, std::string* err = nullptr) {
+  return take(api, err, [&](EpBuffer* b, char* e, int n) {
+    return api->encryptTo(der.data(), der.size(), secret.data(), secret.size(), b, e, n);
+  });
+}
+
+Bytes decryptWith(const EpSignApi* api, const char* certId, const char* file, const char* password, const Bytes& in,
+                  std::string* err = nullptr) {
+  std::string path = file ? pfx(file) : std::string();
+  return take(api, err, [&](EpBuffer* b, char* e, int n) {
+    return api->decrypt(certId, file ? path.c_str() : nullptr, password, in.data(), in.size(), b, e, n);
+  });
+}
+
+Bytes signWith(const EpSignApi* api, const char* certId, const char* file, const Bytes& data) {
+  std::string path = file ? pfx(file) : std::string();
+  std::string err;
+  Bytes cms = take(api, &err, [&](EpBuffer* b, char* e, int n) {
+    return api->sign(certId, file ? path.c_str() : nullptr, "test123", data.data(), data.size(), b, e, n);
+  });
+  if (cms.empty()) std::cerr << "  sign: " << err << "\n";
+  return cms;
+}
+
+Bytes bytesOf(const char* s) { return Bytes(s, s + std::strlen(s)); }
+
+bool contains(const Bytes& b, const char* s) { return contains(b, 0, s); }
+}  // namespace
+
+TEST(seal_keys_present) {
+  const EpSignApi* api = keyApi();
+  CHECK(api != nullptr);
+  if (!api) return;
+  CHECK(api->certDer && api->encryptTo && api->decrypt && api->verifyWith);
+#ifdef _WIN32
+  CHECK(api->createKey != nullptr);
+#else
+  CHECK(api->createKey == nullptr);  // Windows only: no TPM access without extra libraries
+#endif
+}
+
+TEST(seal_keys_round_trip_pfx) {
+  const EpSignApi* api = keyApi();
+  if (!api || !api->decrypt) return;
+  std::string err;
+  Bytes der = pfxCertDer(api, "alice.p12", "test123", &err);
+  CHECK(!der.empty());
+  if (der.empty()) {
+    std::cerr << "  certDer: " << err << "\n";
+    return;
+  }
+  CHECK(der[0] == 0x30 && contains(der, "Alice 123"));
+  CHECK(pfxCertDer(api, "alice-legacy.p12") == der);  // same certificate, RC2/3DES file
+  Bytes secret(32);
+  for (size_t i = 0; i < secret.size(); ++i) secret[i] = uint8_t(i * 7 + 1);
+  Bytes c1 = encryptTo(api, der, secret, &err), c2 = encryptTo(api, der, secret);
+  if (c1.empty() && underWine()) {
+    std::cerr << "  SKIP encrypt/decrypt: Wine's bcrypt has no RSA-OAEP (" << err << ")\n";
+    CHECK(err.find("OAEP") != std::string::npos);  // a clean error, not a crash
+    return;
+  }
+  if (c1.empty()) std::cerr << "  encryptTo: " << err << "\n";
+  CHECK(c1.size() == 256);   // RSA-2048
+  CHECK(c1 != c2);           // OAEP is randomized
+  CHECK(std::search(c1.begin(), c1.end(), secret.begin(), secret.end()) == c1.end());
+  Bytes back = decryptWith(api, nullptr, "alice.p12", "test123", c1, &err);
+  if (back.empty() && underWine()) {
+    std::cerr << "  SKIP decrypt with a .pfx key: Wine keeps imported keys in CryptoAPI only (" << err << ")\n";
+    return;
+  }
+  if (back.empty()) std::cerr << "  decrypt: " << err << "\n";
+  CHECK(back == secret);
+  CHECK(decryptWith(api, nullptr, "alice-legacy.p12", "test123", c2) == secret);
+  // the largest secret RSA-2048 OAEP-SHA-256 takes is 190 bytes
+  Bytes big(190, 0xA5);
+  Bytes cb = encryptTo(api, der, big);
+  CHECK(cb.size() == 256 && decryptWith(api, nullptr, "alice.p12", "test123", cb) == big);
+  big.push_back(1);
+  CHECK(encryptTo(api, der, big, &err).empty() && err.find("too long") != std::string::npos);
+  CHECK(encryptTo(api, der, Bytes(), &err).empty());
+}
+
+TEST(seal_keys_errors) {
+  const EpSignApi* api = keyApi();
+  if (!api || !api->decrypt) return;
+  std::string err;
+  Bytes der = pfxCertDer(api, "alice.p12");
+  Bytes secret = bytesOf("0123456789abcdef0123456789abcdef");
+  // wrong password, missing file, unknown certificate id, not a certificate
+  CHECK(pfxCertDer(api, "alice.p12", "wrong", &err).empty());
+  CHECK(err.find("password") != std::string::npos);
+  CHECK(pfxCertDer(api, "missing.p12", "test123", &err).empty() && !err.empty());
+  CHECK(take(api, &err, [&](EpBuffer* b, char* e, int n) {
+          return api->certDer("0000000000000000000000000000000000000000", nullptr, nullptr, b, e, n);
+        }).empty());
+  CHECK(err.find("not found") != std::string::npos);
+  CHECK(take(api, &err, [&](EpBuffer* b, char* e, int n) { return api->certDer(nullptr, nullptr, nullptr, b, e, n); })
+            .empty());
+  CHECK(encryptTo(api, bytesOf("not a certificate"), secret, &err).empty() && !err.empty());
+  CHECK(encryptTo(api, Bytes(), secret, &err).empty() && !err.empty());
+  // EC keys: a clear "RSA only"
+  if (underWine()) {
+    std::cerr << "  SKIP EC certificate: Wine's crypt32 cannot import EC keys from a .pfx\n";
+  } else {
+    Bytes ec = pfxCertDer(api, "bob-ec.p12", "test123", &err);
+    CHECK(!ec.empty() && contains(ec, "Bob 456"));
+    CHECK(encryptTo(api, ec, secret, &err).empty());
+    CHECK(err.find("RSA") != std::string::npos);
+    CHECK(decryptWith(api, nullptr, "bob-ec.p12", "test123", Bytes(64, 1), &err).empty());
+    CHECK(err.find("RSA") != std::string::npos);
+  }
+  Bytes ct = encryptTo(api, der, secret, &err);
+  if (ct.empty() && underWine()) {
+    // the decrypt path still has to fail cleanly
+    CHECK(decryptWith(api, nullptr, "alice.p12", "test123", Bytes(256, 0x42), &err).empty() && !err.empty());
+    std::cerr << "  SKIP decrypt errors: Wine's bcrypt has no RSA-OAEP (decrypt said: " << err << ")\n";
+    return;
+  }
+  CHECK(!ct.empty());
+  if (ct.empty()) {
+    std::cerr << "  encryptTo: " << err << "\n";
+    return;
+  }
+  CHECK(decryptWith(api, nullptr, "alice.p12", "wrong", ct, &err).empty());
+  CHECK(err.find("password") != std::string::npos);
+  // another person's key
+  CHECK(decryptWith(api, nullptr, "self.p12", "test123", ct, &err).empty());
+  CHECK(!err.empty());
+  // tampered or cut ciphertext
+  for (size_t i : {size_t(0), size_t(1), size_t(100), ct.size() - 1}) {
+    Bytes bad = ct;
+    bad[i] ^= 0x01;
+    CHECK(decryptWith(api, nullptr, "alice.p12", "test123", bad, &err).empty());
+    CHECK(!err.empty());
+  }
+  Bytes cut(ct.begin(), ct.end() - 1);
+  CHECK(decryptWith(api, nullptr, "alice.p12", "test123", cut).empty());
+  CHECK(decryptWith(api, nullptr, "alice.p12", "test123", Bytes()).empty());
+  CHECK(decryptWith(api, "0000000000000000000000000000000000000000", nullptr, nullptr, ct, &err).empty());
+  CHECK(err.find("not found") != std::string::npos);
+}
+
+TEST(seal_keys_verify_with) {
+  const EpSignApi* api = keyApi();
+  if (!api || !api->verifyWith) return;
+  Bytes alice = pfxCertDer(api, "alice.p12"), other = pfxCertDer(api, "self.p12");
+  CHECK(!alice.empty() && !other.empty() && alice != other);
+  Bytes data = bytesOf("seal file: EXAMPLE TRADING CO LTD, template tpl-0001");
+  Bytes cms = signWith(api, nullptr, "alice.p12", data);
+  CHECK(!cms.empty());
+  if (cms.empty()) return;
+  auto check = [&](const Bytes& d, const Bytes& pin, EpVerifyInfo* info) {
+    *info = EpVerifyInfo{};
+    return api->verifyWith(cms.data(), cms.size(), d.data(), d.size(), pin.data(), pin.size(), info);
+  };
+  EpVerifyInfo info;
+  CHECK(check(data, alice, &info) == 0);
+  CHECK(info.signatureValid && info.certTrusted && !info.certExpired);
+  CHECK(std::strstr(info.signer, "CN=Alice 123") == info.signer);
+  CHECK(std::strlen(info.signingTime) == 20);
+  // another certificate: refused, even though the CMS itself is fine
+  CHECK(check(data, other, &info) == 0);
+  CHECK(!info.signatureValid && !info.certTrusted);
+  CHECK(std::strstr(info.message, "another certificate") != nullptr);
+  // changed data
+  Bytes changed = data;
+  changed.back() ^= 1;
+  CHECK(check(changed, alice, &info) == 0);
+  CHECK(!info.signatureValid);
+  // signed by someone else, checked against alice
+  Bytes cms2 = signWith(api, nullptr, "self.p12", data);
+  info = EpVerifyInfo{};
+  CHECK(api->verifyWith(cms2.data(), cms2.size(), data.data(), data.size(), alice.data(), alice.size(), &info) == 0);
+  CHECK(!info.signatureValid);
+  // the self-signed certificate verifies when it is the pinned one (no trust store involved)
+  CHECK(api->verifyWith(cms2.data(), cms2.size(), data.data(), data.size(), other.data(), other.size(), &info) == 0);
+  CHECK(info.signatureValid && info.certTrusted);
+  // a pinned certificate that is not one, and a CMS that is not one
+  Bytes junk = bytesOf("junk");
+  CHECK(check(data, junk, &info) != 0 && !info.signatureValid);
+  CHECK(api->verifyWith(junk.data(), junk.size(), data.data(), data.size(), alice.data(), alice.size(), &info) != 0);
+  CHECK(!info.signatureValid);
+  // a CMS cut anywhere never verifies
+  for (size_t n = 0; n < cms.size(); n += 7) {
+    info = EpVerifyInfo{};
+    int r = api->verifyWith(cms.data(), n, data.data(), data.size(), alice.data(), alice.size(), &info);
+    CHECK(r != 0 || !info.signatureValid);
+  }
+}
+
+#ifdef _WIN32
+namespace {
+// Removes the certificate and its key container that createKey made.
+void removeKey(const char* id) {
+  BYTE thumb[20];
+  for (int i = 0; i < 20; ++i) {
+    unsigned v = 0;
+    std::sscanf(id + 2 * i, "%2x", &v);
+    thumb[i] = BYTE(v);
+  }
+  HCERTSTORE my = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER, L"MY");
+  if (!my) return;
+  CRYPT_HASH_BLOB hb = {20, thumb};
+  PCCERT_CONTEXT c = CertFindCertificateInStore(my, X509_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, &hb, nullptr);
+  if (c) {
+    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE k = 0;
+    DWORD spec = 0;
+    BOOL freeIt = FALSE;
+    if (CryptAcquireCertificatePrivateKey(c, CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_SILENT_FLAG, nullptr, &k,
+                                          &spec, &freeIt))
+      NCryptDeleteKey(k, 0);
+    CertDeleteCertificateFromStore(c);
+  }
+  CertCloseStore(my, 0);
+}
+
+void createKeyCase(int where) {
+  const EpSignApi* api = keyApi();
+  if (!api || !api->createKey) return;
+  char id[64] = "", err[256] = "";
+  int onTpm = -1;
+  int r = api->createKey("EasyPdf Test Seal Key, \"quoted\"", where, id, int(sizeof id), &onTpm, err, int(sizeof err));
+  if (r != 0 && underWine()) {
+    std::cerr << "  SKIP createKey(where=" << where << "): Wine's CNG cannot do it (" << err << ")\n";
+    return;
+  }
+  CHECK(r == 0);
+  if (r != 0) {
+    std::cerr << "  createKey: " << err << "\n";
+    return;
+  }
+  CHECK(std::strlen(id) == 40);
+  CHECK(onTpm == (where == 1 ? 1 : where == 2 ? 0 : onTpm));
+  std::vector<SigningCert> certs;
+  CHECK(listSigningCerts(&certs));
+  bool listed = false;
+  for (auto& c : certs)
+    if (c.id == id) listed = c.subject.find("EasyPdf Test Seal Key") != std::string::npos;
+  CHECK(listed);
+  std::string e;
+  Bytes der = take(api, &e, [&](EpBuffer* b, char* m, int n) { return api->certDer(id, nullptr, nullptr, b, m, n); });
+  CHECK(!der.empty());
+  Bytes secret = bytesOf("0123456789abcdef0123456789abcdef");
+  Bytes ct = encryptTo(api, der, secret, &e);
+  CHECK(ct.size() == 256);
+  Bytes back = decryptWith(api, id, nullptr, nullptr, ct, &e);
+  if (back.empty()) std::cerr << "  decrypt: " << e << "\n";
+  CHECK(back == secret);
+  Bytes data = bytesOf("seal file");
+  Bytes cms = signWith(api, id, nullptr, data);
+  EpVerifyInfo info{};
+  CHECK(api->verifyWith(cms.data(), cms.size(), data.data(), data.size(), der.data(), der.size(), &info) == 0);
+  CHECK(info.signatureValid);
+  removeKey(id);
+  certs.clear();
+  listSigningCerts(&certs);
+  for (auto& c : certs) CHECK(c.id != id);
+}
+}  // namespace
+
+TEST(seal_keys_create_software) { createKeyCase(2); }
+
+// The TPM asks for a PIN when the key is made and used: only when a person runs it.
+TEST(seal_keys_create_tpm) {
+  if (!std::getenv("EASYPDF_TEST_TPM")) {
+    std::cerr << "  SKIP TPM key: set EASYPDF_TEST_TPM=1 on a machine with a TPM (asks for a PIN)\n";
+    return;
+  }
+  createKeyCase(1);
+}
+#endif
 
 int main() {
 #ifdef _WIN32

@@ -5,7 +5,7 @@ set(EP_SIGN_DIR "${CMAKE_BINARY_DIR}/plugins/sign")
 
 if(WIN32)
   add_library(easypdf-sign MODULE sign_win.c sign_common.c)
-  target_link_libraries(easypdf-sign PRIVATE crypt32 ncrypt)
+  target_link_libraries(easypdf-sign PRIVATE crypt32 bcrypt ncrypt)
   set_target_properties(easypdf-sign PROPERTIES PREFIX "")
   if(NOT MSVC)
     # msvcrt's own printf family: mingw's replacement adds ~40 KB

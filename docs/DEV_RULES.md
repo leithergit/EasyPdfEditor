@@ -81,3 +81,5 @@
 | 2026-12-17 | 同一页盖第二个章后增量保存，第一个签名变成“签名后被修改” | PDFium 加载或绘制页面批注时，会把直接对象批注改成间接对象、给没有外观的便签补外观；签名时用的是 PDFium 改动之前的字节，之后 Ctrl+S 就把已签名的页面改了 | 签名测试里先绘制页面再保存后签名，模拟应用的真实流程；以后签名前先让 PDFium 把批注规范化（转成间接对象并补齐外观），再签名 |
 | 2026-12-17 | 测试里复制图章 /Rect 时报“对象来自另一个 QPDF” | 把一个文档的 `QPDFObjectHandle` 直接放进另一个文档 | 跨文档复制对象用 `copyForeignObject`，或者对简单值先 `unparseResolved()` 再 `parse()` |
 | 2026-12-17 | 从模板盖的章签名后，签名和用印记录里的模板编号是空的 | `AnnotProps` 新加的 `templateId` 字段没有加进 `applyFields`，`addAnnot`/`setAnnotProps` 复制属性时把它丢了；界面那头的 `sealTemplateId` 也还是占位的空实现 | 给 `AnnotProps` 加字段时，把所有复制属性的地方（`applyFields`、面板、命令行）一起查一遍，并写一个“放置后读回”的测试 |
+| 2026-12-18 | 签名插件的 `encryptTo` 在 Wine 里先报“密钥太短”，改为从证书取密钥长度 | 用 `BCryptGetProperty(BCRYPT_KEY_LENGTH)` 读公钥长度，Wine 没有实现，返回 0 | 证书本身能给出的信息（密钥长度、算法）用 crypt32 从证书读（`CertGetPublicKeyLength`），不另开一个 CNG 对象去问；新用的每个 CNG 调用都在 Wine 里跑一次，看返回值 |
+| 2026-12-18 | 签名插件加了 bcrypt 后，`BCryptEncrypt` 等仍从 ncrypt.dll 导入 | 链接顺序 `ncrypt bcrypt`：mingw 的 ncrypt 导入库也列出了 ncrypt.dll 转发的 BCrypt 函数，先被它解析 | 系统 DLL 的导入库按“真正实现函数的 DLL 在前”排列（`crypt32 bcrypt ncrypt`）；加新系统库后用 `objdump -p` 确认每个函数从哪个 DLL 导入 |

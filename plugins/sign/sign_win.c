@@ -128,7 +128,8 @@ static int key_info(PCCERT_CONTEXT c, int* onHardware) {
     for (; ki->pwszProvName[i] && i + 1 < 256; ++i) lower[i] = towlower(ki->pwszProvName[i]);
     lower[i] = 0;
     *onHardware = wcsstr(lower, L"smart card") || wcsstr(lower, L"smartcard") || wcsstr(lower, L"token") ||
-                  wcsstr(lower, L"hsm") || wcsstr(lower, L"pkcs");
+                  wcsstr(lower, L"hsm") || wcsstr(lower, L"pkcs") ||
+                  wcsstr(lower, L"platform crypto"); /* the TPM */
   }
   free(ki);
   return 1;
@@ -369,6 +370,65 @@ static int sha256_capable(PCCERT_CONTEXT cert, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE* 
   return ret;
 }
 
+/* The certificate named by certId (a SHA-1 thumbprint in the user's "Personal" store, as
+ * listCerts returns it) or the one with a private key in a .pfx file (imported into a
+ * memory store, the key not persisted where Windows allows it). */
+typedef struct CertRef {
+  HCERTSTORE store;
+  PCCERT_CONTEXT cert;
+  int persisted; /* the .pfx key went to a real key container: delete_imported_keys */
+  int fromPfx;
+} CertRef;
+
+static int open_cert(const char* certId, const char* pfxPath, const char* password, CertRef* r, char* err,
+                     int errLen) {
+  memset(r, 0, sizeof *r);
+  if (certId && *certId) {
+    BYTE thumb[20];
+    int ok = strlen(certId) == 40;
+    for (int i = 0; ok && i < 40; ++i) {
+      char ch = certId[i];
+      int v = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+              : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+      if (v < 0) ok = 0;
+      else thumb[i / 2] = (BYTE)(i % 2 ? (thumb[i / 2] << 4) | v : v);
+    }
+    CRYPT_HASH_BLOB hb = {20, thumb};
+    r->store = ok ? open_my_store() : NULL;
+    if (r->store) r->cert = CertFindCertificateInStore(r->store, ENC, 0, CERT_FIND_SHA1_HASH, &hb, NULL);
+  } else if (pfxPath && *pfxPath) {
+    r->fromPfx = 1;
+    if (import_pfx(pfxPath, password, 0, &r->store, &r->persisted, err, errLen)) return -1;
+    r->cert = find_cert_with_key(r->store);
+    if (!r->cert) {
+      set_err(err, errLen, "the .pfx file contains no private key");
+      goto fail;
+    }
+    return 0;
+  } else {
+    set_err(err, errLen, "no certificate given");
+    return -1;
+  }
+  if (r->cert) return 0;
+  set_err(err, errLen, "certificate not found");
+fail:
+  if (r->store) {
+    if (r->persisted) delete_imported_keys(r->store);
+    CertCloseStore(r->store, 0);
+  }
+  memset(r, 0, sizeof *r);
+  return -1;
+}
+
+static void close_cert(CertRef* r) {
+  if (r->cert) CertFreeCertificateContext(r->cert);
+  if (r->store) {
+    if (r->persisted) delete_imported_keys(r->store);
+    CertCloseStore(r->store, 0);
+  }
+  memset(r, 0, sizeof *r);
+}
+
 /* ------------------------------------------------------------------ signing */
 static int api_sign(const char* certId, const char* pfxPath, const char* password, const unsigned char* data,
                     size_t size, EpBuffer* cms, char* err, int errLen) {
@@ -378,44 +438,11 @@ static int api_sign(const char* certId, const char* pfxPath, const char* passwor
     set_err(err, errLen, "the document is too large to sign");
     return -1;
   }
-  HCERTSTORE store = NULL;
-  PCCERT_CONTEXT cert = NULL;
-  int persisted = 0, fromPfx = 0, ret = -1;
-  if (certId && *certId) {
-    BYTE thumb[20];
-    if (strlen(certId) != 40) {
-      set_err(err, errLen, "certificate not found");
-      return -1;
-    }
-    for (int i = 0; i < 40; ++i) {
-      char ch = certId[i];
-      int v = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
-              : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
-      if (v < 0) {
-        set_err(err, errLen, "certificate not found");
-        return -1;
-      }
-      thumb[i / 2] = (BYTE)(i % 2 ? (thumb[i / 2] << 4) | v : v);
-    }
-    store = open_my_store();
-    CRYPT_HASH_BLOB hb = {20, thumb};
-    if (store) cert = CertFindCertificateInStore(store, ENC, 0, CERT_FIND_SHA1_HASH, &hb, NULL);
-    if (!cert) {
-      set_err(err, errLen, "certificate not found");
-      goto done;
-    }
-  } else if (pfxPath && *pfxPath) {
-    fromPfx = 1;
-    if (import_pfx(pfxPath, password, 0, &store, &persisted, err, errLen)) return -1;
-    cert = find_cert_with_key(store);
-    if (!cert) {
-      set_err(err, errLen, "the .pfx file contains no private key");
-      goto done;
-    }
-  } else {
-    set_err(err, errLen, "no certificate given");
-    return -1;
-  }
+  CertRef ref;
+  if (open_cert(certId, pfxPath, password, &ref, err, errLen)) return -1;
+  HCERTSTORE store = ref.store;
+  PCCERT_CONTEXT cert = ref.cert;
+  int persisted = ref.persisted, fromPfx = ref.fromPfx, ret = -1;
 
   {
     HCRYPTPROV_OR_NCRYPT_KEY_HANDLE key = 0;
@@ -713,8 +740,10 @@ out:
     goto out;                                                          \
   } while (0)
 
-static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
-                      EpVerifyInfo* info) {
+/* Shared by verify (pinned NULL: signer from the CMS, chain through the Windows chain engine)
+ * and verifyWith (pinned: the signer must be exactly that certificate; no trust store). */
+static int verify_impl(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                       PCCERT_CONTEXT pinned, EpVerifyInfo* info) {
   memset(info, 0, sizeof *info);
   if (cmsSize > 0xFFFFFFFFu || size > 0xFFFFFFFFu) {
     snprintf(info->message, sizeof info->message, "the signature data (CMS) cannot be read");
@@ -769,6 +798,16 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
   if (!ci || !CryptMsgGetParam(msg, CMSG_SIGNER_CERT_INFO_PARAM, 0, ci, &n)) VFAIL("the signature has no signer");
   msgStore = CertOpenStore(CERT_STORE_PROV_MSG, ENC, 0, 0, msg);
   if (msgStore) signer = CertGetSubjectCertificateFromStore(msgStore, ENC, ci);
+  if (pinned) {
+    /* The pinned certificate is the only one accepted: an embedded copy must be byte-for-byte
+     * the same, and the SignerInfo must name it. The math below then uses the pinned key. */
+    int same = signer ? signer->cbCertEncoded == pinned->cbCertEncoded &&
+                            !memcmp(signer->pbCertEncoded, pinned->pbCertEncoded, pinned->cbCertEncoded)
+                      : CertCompareCertificate(ENC, ci, pinned->pCertInfo);
+    if (!same) VFAIL("the signature was made with another certificate");
+    if (signer) CertFreeCertificateContext(signer);
+    signer = CertDuplicateCertificateContext(pinned);
+  }
   if (!signer) VFAIL("the signature does not contain the signer's certificate");
   {
     char* subj = name_string(&signer->pCertInfo->Subject);
@@ -802,6 +841,12 @@ static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned c
     goto out;
   }
   info->signatureValid = 1;
+  if (pinned) { /* the pin is the trust anchor */
+    info->certTrusted = 1;
+    if (info->certExpired)
+      snprintf(info->message, sizeof info->message, "the signer's certificate has expired or is not yet valid");
+    goto out;
+  }
 
   /* Trust: the Windows chain engine (offline, no revocation check: fast and private). */
   {
@@ -852,14 +897,396 @@ out:
   return ret;
 }
 
+static int api_verify(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                      EpVerifyInfo* info) {
+  return verify_impl(cms, cmsSize, data, size, NULL, info);
+}
+
+static int api_verify_with(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                           const unsigned char* certDer, size_t derSize, EpVerifyInfo* info) {
+  PCCERT_CONTEXT pin = certDer && derSize <= 0xFFFFFFFFu
+                           ? CertCreateCertificateContext(X509_ASN_ENCODING, certDer, (DWORD)derSize)
+                           : NULL;
+  if (!pin) {
+    memset(info, 0, sizeof *info);
+    snprintf(info->message, sizeof info->message, "the expected signer certificate cannot be read");
+    return -1;
+  }
+  int ret = verify_impl(cms, cmsSize, data, size, pin, info);
+  CertFreeCertificateContext(pin);
+  return ret;
+}
+
+/* ------------------------------------------------------------------ keys for protected seals
+ * A seal's content key is encrypted to each authorized person's certificate with RSA-OAEP,
+ * SHA-256 (MGF1-SHA-256, empty label), the same as the Mbed TLS backend. Decrypting needs the
+ * private key: in the TPM or on a smart card the key never leaves the device and Windows asks
+ * for the PIN / Windows Hello itself. Old CryptoAPI providers (CSPs) cannot do OAEP-SHA-256, so
+ * only CNG keys (KSPs, which includes smart cards with a minidriver) are used. */
+#ifndef TPM_E_AUTHFAIL
+#define TPM_E_AUTHFAIL 0x8028008E
+#endif
+#ifndef TPM_E_DEFEND_LOCK_RUNNING
+#define TPM_E_DEFEND_LOCK_RUNNING 0x80280921
+#endif
+#ifndef TPM_20_E_AUTH_FAIL
+#define TPM_20_E_AUTH_FAIL 0x8028098E
+#endif
+
+/* Error text for a CNG key operation. */
+static void key_err(char* err, int errLen, const char* what, DWORD code) {
+  if (code == ERROR_CANCELLED || code == (DWORD)HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
+      code == (DWORD)SCARD_W_CANCELLED_BY_USER)
+    set_err(err, errLen, "cancelled");
+  else if (code == (DWORD)SCARD_W_WRONG_CHV || code == (DWORD)NTE_INCORRECT_PASSWORD || code == TPM_E_AUTHFAIL ||
+           code == TPM_20_E_AUTH_FAIL)
+    set_err(err, errLen, "wrong PIN");
+  else if (code == TPM_E_DEFEND_LOCK_RUNNING || code == (DWORD)SCARD_W_CHV_BLOCKED)
+    set_err_code(err, errLen, "too many wrong PINs: the key is locked for now", code);
+  else if (code == (DWORD)NTE_NOT_SUPPORTED || code == (DWORD)NTE_BAD_FLAGS || code == (DWORD)NTE_BAD_ALGID ||
+           code == 0xC0000002 /* STATUS_NOT_IMPLEMENTED (Wine) */ || code == 0xC00000BB /* STATUS_NOT_SUPPORTED */)
+    set_err_code(err, errLen, "RSA-OAEP with SHA-256 is not available for this key", code);
+  else
+    set_err_code(err, errLen, what, code);
+}
+
+/* Lets the PIN / Windows Hello dialog of a TPM or smart-card key open over the app's window and
+ * say what it is for. Best effort: providers that do not know a property ignore it. */
+static void set_key_ui(NCRYPT_HANDLE h) {
+  HWND w = GetForegroundWindow();
+  if (w) NCryptSetProperty(h, NCRYPT_WINDOW_HANDLE_PROPERTY, (PBYTE)&w, sizeof w, 0);
+  static const wchar_t ctx[] = L"EasyPdf Editor: use a protected seal";
+  NCryptSetProperty(h, NCRYPT_USE_CONTEXT_PROPERTY, (PBYTE)ctx, sizeof ctx, 0);
+}
+
+static int api_cert_der(const char* certId, const char* pfxPath, const char* password, EpBuffer* der, char* err,
+                        int errLen) {
+  der->data = NULL;
+  der->size = 0;
+  CertRef r;
+  if (open_cert(certId, pfxPath, password, &r, err, errLen)) return -1;
+  int ret = -1;
+  der->data = (unsigned char*)malloc(r.cert->cbCertEncoded);
+  if (der->data) {
+    memcpy(der->data, r.cert->pbCertEncoded, r.cert->cbCertEncoded);
+    der->size = r.cert->cbCertEncoded;
+    ret = 0;
+  } else {
+    set_err(err, errLen, "out of memory");
+  }
+  close_cert(&r); /* a .pfx key is never kept */
+  return ret;
+}
+
+static int api_encrypt_to(const unsigned char* certDer, size_t derSize, const unsigned char* in, size_t inSize,
+                          EpBuffer* out, char* err, int errLen) {
+  out->data = NULL;
+  out->size = 0;
+  PCCERT_CONTEXT c = certDer && derSize <= 0xFFFFFFFFu
+                         ? CertCreateCertificateContext(X509_ASN_ENCODING, certDer, (DWORD)derSize)
+                         : NULL;
+  if (!c) {
+    set_err(err, errLen, "not a certificate");
+    return -1;
+  }
+  int ret = -1;
+  BCRYPT_KEY_HANDLE key = NULL;
+  const char* alg = c->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId;
+  if (!alg || strcmp(alg, szOID_RSA_RSA)) {
+    set_err(err, errLen, "this certificate has no RSA key (protected seals need RSA keys only)");
+  } else if (!CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, &c->pCertInfo->SubjectPublicKeyInfo, 0, NULL, &key)) {
+    set_err_code(err, errLen, "cannot read the certificate's public key", GetLastError());
+  } else {
+    DWORD got = 0, k = (CertGetPublicKeyLength(X509_ASN_ENCODING, &c->pCertInfo->SubjectPublicKeyInfo) + 7) / 8;
+    BCRYPT_OAEP_PADDING_INFO pad = {BCRYPT_SHA256_ALGORITHM, NULL, 0};
+    NTSTATUS st;
+    if (!in || inSize == 0 || k < 2 * 32 + 2 || inSize > k - 2 * 32 - 2) {
+      set_err(err, errLen, "the secret is too long for this key");
+    } else if ((out->data = (unsigned char*)malloc(k)) == NULL) {
+      set_err(err, errLen, "out of memory");
+    } else if (!BCRYPT_SUCCESS(st = BCryptEncrypt(key, (PUCHAR)in, (ULONG)inSize, &pad, NULL, 0, out->data, k, &got,
+                                                  BCRYPT_PAD_OAEP))) {
+      key_err(err, errLen, "encryption failed", (DWORD)st);
+      free(out->data);
+      out->data = NULL;
+    } else {
+      out->size = got;
+      ret = 0;
+    }
+    BCryptDestroyKey(key);
+  }
+  CertFreeCertificateContext(c);
+  return ret;
+}
+
+static int api_decrypt(const char* certId, const char* pfxPath, const char* password, const unsigned char* in,
+                       size_t inSize, EpBuffer* out, char* err, int errLen) {
+  out->data = NULL;
+  out->size = 0;
+  if (!in || inSize == 0 || inSize > 4096) {
+    set_err(err, errLen, "the data was not encrypted to this key");
+    return -1;
+  }
+  CertRef r;
+  if (open_cert(certId, pfxPath, password, &r, err, errLen)) return -1;
+  int ret = -1;
+  HCRYPTPROV_OR_NCRYPT_KEY_HANDLE key = 0;
+  DWORD spec = 0;
+  BOOL freeKey = FALSE;
+  /* CNG keys only (see above). A .pfx key is in memory: no UI. A store key may be on a TPM or
+   * a card: Windows shows its PIN / Hello prompt during NCryptDecrypt. COMPARE_KEY checks that
+   * the key belongs to this certificate. */
+  DWORD flags = CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_COMPARE_KEY_FLAG |
+                (r.fromPfx ? CRYPT_ACQUIRE_SILENT_FLAG : 0);
+  if (!CryptAcquireCertificatePrivateKey(r.cert, flags, NULL, &key, &spec, &freeKey)) {
+    DWORD code = GetLastError();
+    DWORD n = 0;
+    CRYPT_KEY_PROV_INFO* ki = NULL;
+    int legacy = 0;
+    if (CertGetCertificateContextProperty(r.cert, CERT_KEY_PROV_INFO_PROP_ID, NULL, &n) && n &&
+        (ki = (CRYPT_KEY_PROV_INFO*)malloc(n)) != NULL &&
+        CertGetCertificateContextProperty(r.cert, CERT_KEY_PROV_INFO_PROP_ID, ki, &n))
+      legacy = ki->dwProvType != 0;
+    free(ki);
+    /* Wine keeps an imported .pfx key only as an old-style (CryptoAPI) key context */
+    n = 0;
+    if (!legacy && CertGetCertificateContextProperty(r.cert, CERT_KEY_CONTEXT_PROP_ID, NULL, &n)) legacy = 1;
+    if (legacy && r.fromPfx)
+      set_err(err, errLen, "Windows opened the .pfx key only with an old CryptoAPI provider, which cannot do RSA-OAEP "
+                           "with SHA-256");
+    else if (legacy)
+      set_err(err, errLen,
+              "this key is in an old CryptoAPI provider (CSP) that cannot do RSA-OAEP with SHA-256; use a TPM key, "
+              "a smart card with a CNG minidriver, or a .pfx file");
+    else
+      key_err(err, errLen, "cannot use the private key of this certificate", code);
+    goto done;
+  }
+  if (!r.fromPfx) {
+    if (password && *password) { /* a PIN given by the app; otherwise the OS asks */
+      wchar_t* pin = to_wide(password);
+      if (pin) {
+        NCryptSetProperty(key, NCRYPT_PIN_PROPERTY, (PBYTE)pin, (DWORD)((wcslen(pin) + 1) * sizeof(wchar_t)), 0);
+        SecureZeroMemory(pin, wcslen(pin) * sizeof(wchar_t));
+        free(pin);
+      }
+    }
+    set_key_ui(key);
+  }
+  {
+    BCRYPT_OAEP_PADDING_INFO pad = {BCRYPT_SHA256_ALGORITHM, NULL, 0};
+    DWORD got = 0;
+    unsigned char* plain = (unsigned char*)malloc(inSize);
+    SECURITY_STATUS st = plain ? NCryptDecrypt(key, (PBYTE)in, (DWORD)inSize, &pad, plain, (DWORD)inSize, &got,
+                                               NCRYPT_PAD_OAEP_FLAG | (r.fromPfx ? NCRYPT_SILENT_FLAG : 0))
+                               : NTE_NO_MEMORY;
+    if (st == ERROR_SUCCESS) {
+      out->data = plain;
+      out->size = got;
+      ret = 0;
+    } else {
+      if (plain) {
+        SecureZeroMemory(plain, inSize);
+        free(plain);
+      }
+      if (st == NTE_BAD_DATA || st == NTE_INVALID_PARAMETER)
+        set_err(err, errLen, "the data cannot be decrypted with this key (another key, or damaged)");
+      else
+        key_err(err, errLen, "decryption with the private key failed", (DWORD)st);
+    }
+  }
+  if (freeKey) NCryptFreeObject(key);
+done:
+  close_cert(&r);
+  return ret;
+}
+
+/* New key + self-signed certificate in the user's "Personal" store.
+ *   TPM ("Microsoft Platform Crypto Provider"): the key is made inside the TPM and can never
+ *     leave it; the UI policy makes Windows ask for a PIN (or Windows Hello) on every use, and
+ *     the TPM's anti-hammering locks out guessing.
+ *   Software ("Microsoft Software Key Storage Provider"): not exportable, protected by the
+ *     user's Windows logon (DPAPI); no prompt on use.
+ * Returns 0, or -1 with err; *tpmFailed tells the caller that a fallback may be tried. */
+static int make_key(const wchar_t* provName, int tpm, const wchar_t* cn, char* idOut, int idLen, char* err, int errLen,
+                    int* tpmFailed) {
+  NCRYPT_PROV_HANDLE prov = 0;
+  NCRYPT_KEY_HANDLE key = 0;
+  PCCERT_CONTEXT cert = NULL;
+  HCERTSTORE my = NULL;
+  int ret = -1, created = 0;
+  SECURITY_STATUS st;
+  *tpmFailed = 0;
+  /* a unique container name: "EasyPdf seal " + 16 random bytes */
+  BYTE rnd[16];
+  wchar_t name[64];
+  if (!BCRYPT_SUCCESS(BCryptGenRandom(NULL, rnd, sizeof rnd, BCRYPT_USE_SYSTEM_PREFERRED_RNG))) {
+    set_err(err, errLen, "no random numbers");
+    return -1;
+  }
+  wcscpy(name, L"EasyPdf seal ");
+  for (int i = 0; i < 16; ++i) {
+    static const wchar_t hx[] = L"0123456789abcdef";
+    size_t l = wcslen(name);
+    name[l] = hx[rnd[i] >> 4];
+    name[l + 1] = hx[rnd[i] & 15];
+    name[l + 2] = 0;
+  }
+  if ((st = NCryptOpenStorageProvider(&prov, provName, 0)) != ERROR_SUCCESS) {
+    *tpmFailed = tpm;
+    key_err(err, errLen, tpm ? "no TPM is available" : "cannot open the key storage provider", (DWORD)st);
+    goto out;
+  }
+  if ((st = NCryptCreatePersistedKey(prov, &key, BCRYPT_RSA_ALGORITHM, name, 0, 0)) != ERROR_SUCCESS) {
+    *tpmFailed = tpm;
+    key_err(err, errLen, "cannot create the key", (DWORD)st);
+    goto out;
+  }
+  created = 1;
+  {
+    DWORD bits = 2048, exportPolicy = 0, usage = NCRYPT_ALLOW_DECRYPT_FLAG | NCRYPT_ALLOW_SIGNING_FLAG;
+    NCryptSetProperty(key, NCRYPT_LENGTH_PROPERTY, (PBYTE)&bits, sizeof bits, 0);
+    NCryptSetProperty(key, NCRYPT_EXPORT_POLICY_PROPERTY, (PBYTE)&exportPolicy, sizeof exportPolicy, 0);
+    NCryptSetProperty(key, NCRYPT_KEY_USAGE_PROPERTY, (PBYTE)&usage, sizeof usage, 0);
+    if (tpm) {
+      NCRYPT_UI_POLICY ui;
+      memset(&ui, 0, sizeof ui);
+      ui.dwVersion = 1;
+      ui.dwFlags = NCRYPT_UI_PROTECT_KEY_FLAG; /* a PIN / Hello on every use */
+      ui.pszFriendlyName = L"EasyPdf Editor seal key";
+      ui.pszDescription = L"Protects the use of company seals in EasyPdf Editor.";
+      st = NCryptSetProperty(key, NCRYPT_UI_POLICY_PROPERTY, (PBYTE)&ui, sizeof ui, 0);
+      if (st != ERROR_SUCCESS) { /* without the PIN policy the TPM key would be usable silently */
+        *tpmFailed = 1;
+        key_err(err, errLen, "the TPM cannot protect the key with a PIN", (DWORD)st);
+        goto out;
+      }
+    }
+    set_key_ui(key);
+    if ((st = NCryptFinalizeKey(key, 0)) != ERROR_SUCCESS) { /* TPM: the "set a PIN" dialog shows here */
+      *tpmFailed = tpm && st != (SECURITY_STATUS)HRESULT_FROM_WIN32(ERROR_CANCELLED) &&
+                   st != (SECURITY_STATUS)ERROR_CANCELLED && st != (SECURITY_STATUS)SCARD_W_CANCELLED_BY_USER;
+      key_err(err, errLen, "cannot create the key", (DWORD)st);
+      goto out;
+    }
+  }
+  {
+    /* subject "CN=<commonName>" as a UTF-8 string (any characters, no escaping) */
+    CERT_RDN_ATTR attr = {(LPSTR)szOID_COMMON_NAME, CERT_RDN_UTF8_STRING, {0, (BYTE*)cn}};
+    CERT_RDN rdn = {1, &attr};
+    CERT_NAME_INFO ni = {1, &rdn};
+    BYTE nameEnc[1024], kuByte = CERT_DIGITAL_SIGNATURE_KEY_USAGE | CERT_KEY_ENCIPHERMENT_KEY_USAGE;
+    BYTE ekuEnc[64], kuEnc[16];
+    DWORD nameLen = sizeof nameEnc, ekuLen = sizeof ekuEnc, kuLen = sizeof kuEnc;
+    LPSTR ekuOid = (LPSTR)szOID_KP_DOCUMENT_SIGNING;
+    CERT_ENHKEY_USAGE eku = {1, &ekuOid};
+    CRYPT_BIT_BLOB ku = {1, &kuByte, 0};
+    if (!CryptEncodeObject(X509_ASN_ENCODING, X509_UNICODE_NAME, &ni, nameEnc, &nameLen) ||
+        !CryptEncodeObject(X509_ASN_ENCODING, X509_ENHANCED_KEY_USAGE, &eku, ekuEnc, &ekuLen) ||
+        !CryptEncodeObject(X509_ASN_ENCODING, X509_KEY_USAGE, &ku, kuEnc, &kuLen)) {
+      set_err_code(err, errLen, "cannot encode the certificate", GetLastError());
+      goto out;
+    }
+    CERT_EXTENSION ext[2] = {{(LPSTR)szOID_ENHANCED_KEY_USAGE, FALSE, {ekuLen, ekuEnc}},
+                             {(LPSTR)szOID_KEY_USAGE, TRUE, {kuLen, kuEnc}}};
+    CERT_EXTENSIONS exts = {2, ext};
+    CERT_NAME_BLOB subject = {nameLen, nameEnc};
+    CRYPT_KEY_PROV_INFO kpi;
+    memset(&kpi, 0, sizeof kpi);
+    kpi.pwszContainerName = name;
+    kpi.pwszProvName = (LPWSTR)provName;
+    kpi.dwProvType = 0; /* CNG */
+    CRYPT_ALGORITHM_IDENTIFIER sigAlg;
+    memset(&sigAlg, 0, sizeof sigAlg);
+    sigAlg.pszObjId = (LPSTR)szOID_RSA_SHA256RSA;
+    SYSTEMTIME start, end;
+    FILETIME ft;
+    ULARGE_INTEGER t;
+    GetSystemTimeAsFileTime(&ft);
+    t.LowPart = ft.dwLowDateTime;
+    t.HighPart = ft.dwHighDateTime;
+    t.QuadPart -= 3600ull * 10000000ull; /* an hour back, for clocks that differ a little */
+    ft.dwLowDateTime = t.LowPart;
+    ft.dwHighDateTime = t.HighPart;
+    FileTimeToSystemTime(&ft, &start);
+    end = start;
+    end.wYear += 10;
+    if (end.wMonth == 2 && end.wDay == 29) end.wDay = 28;
+    /* signing the certificate uses the new key: a TPM key may ask for its PIN once here */
+    cert = CertCreateSelfSignCertificate(key, &subject, 0, &kpi, &sigAlg, &start, &end, &exts);
+    if (!cert) {
+      key_err(err, errLen, "cannot create the certificate", GetLastError());
+      goto out;
+    }
+  }
+  {
+    static const wchar_t friendly[] = L"EasyPdf Editor seal key";
+    CRYPT_DATA_BLOB fn = {sizeof friendly, (BYTE*)friendly};
+    BYTE thumb[20];
+    DWORD tl = sizeof thumb;
+    PCCERT_CONTEXT added = NULL;
+    my = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER, L"MY");
+    if (!my || !CertAddCertificateContextToStore(my, cert, CERT_STORE_ADD_NEW, &added)) {
+      set_err_code(err, errLen, "cannot add the certificate to your certificate store", GetLastError());
+      goto out;
+    }
+    CertSetCertificateContextProperty(added, CERT_FRIENDLY_NAME_PROP_ID, 0, &fn);
+    if (!CertGetCertificateContextProperty(added, CERT_SHA1_HASH_PROP_ID, thumb, &tl) || tl != 20 || idLen < 41) {
+      CertDeleteCertificateFromStore(added); /* frees `added` */
+      set_err(err, errLen, "cannot read the new certificate");
+      goto out;
+    }
+    hex_of(thumb, 20, idOut);
+    CertFreeCertificateContext(added);
+    ret = 0;
+  }
+out:
+  if (cert) CertFreeCertificateContext(cert);
+  if (my) CertCloseStore(my, 0);
+  if (key) {
+    if (ret != 0 && created)
+      NCryptDeleteKey(key, 0); /* frees the handle */
+    else
+      NCryptFreeObject(key);
+  }
+  if (prov) NCryptFreeObject(prov);
+  return ret;
+}
+
+static int api_create_key(const char* commonName, int where, char* certIdOut, int certIdLen, int* onTpm, char* err,
+                          int errLen) {
+  if (onTpm) *onTpm = 0;
+  if (certIdOut && certIdLen > 0) certIdOut[0] = 0;
+  if (!commonName || !*commonName || !certIdOut || certIdLen < 41 || where < 0 || where > 2) {
+    set_err(err, errLen, "invalid arguments");
+    return -1;
+  }
+  wchar_t* cn = to_wide(commonName);
+  if (!cn) {
+    set_err(err, errLen, "out of memory");
+    return -1;
+  }
+  int ret = -1, tpmFailed = 0;
+  if (where != 2) {
+    ret = make_key(MS_PLATFORM_CRYPTO_PROVIDER, 1, cn, certIdOut, certIdLen, err, errLen, &tpmFailed);
+    if (ret == 0 && onTpm) *onTpm = 1;
+  }
+  if (ret != 0 && (where == 2 || (where == 0 && tpmFailed)))
+    ret = make_key(MS_KEY_STORAGE_PROVIDER, 0, cn, certIdOut, certIdLen, err, errLen, &tpmFailed);
+  free(cn);
+  return ret;
+}
+
 static void api_free_buffer(EpBuffer* b) {
   if (!b) return;
+  if (b->data) SecureZeroMemory(b->data, b->size); /* may hold a decrypted secret */
   free(b->data);
   b->data = NULL;
   b->size = 0;
 }
 
-static const EpSignApi kApi = {api_list, api_free_certs, api_sign, api_verify, api_free_buffer};
+static const EpSignApi kApi = {api_list,     api_free_certs, api_sign,    api_verify,      api_free_buffer,
+                               api_cert_der, api_encrypt_to, api_decrypt, api_verify_with, api_create_key};
 static const EpPlugin kPlugin = {EP_ABI_VERSION, EP_KIND_SIGN, "sign", "Digital signatures", "1.0",
                                  "none (Windows CryptoAPI)", &kApi};
 
