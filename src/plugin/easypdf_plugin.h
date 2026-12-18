@@ -29,7 +29,7 @@ extern "C" {
 #define EP_EXPORT __attribute__((visibility("default")))
 #endif
 
-#define EP_ABI_VERSION 1
+#define EP_ABI_VERSION 2 /* 2: EpSignApi gained the key functions (0.7) */
 
 enum EpKind { EP_KIND_OCR = 1, EP_KIND_SIGN = 2, EP_KIND_CONVERT = 3, EP_KIND_XFA = 4 };
 
@@ -124,6 +124,30 @@ typedef struct EpSignApi {
   int (*verify)(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
                 EpVerifyInfo* info);
   void (*freeBuffer)(EpBuffer* b);
+
+  /* ---- 0.7: keys for protected seals (use authorization). Any may be NULL
+   * when the platform can't do it; the app then hides that choice. ---- */
+  /* DER of the certificate (certId from listCerts, or pfxPath+password). */
+  int (*certDer)(const char* certId, const char* pfxPath, const char* password, EpBuffer* der,
+                 char* err, int errLen);
+  /* Encrypt a small secret (<= 190 bytes, e.g. a 32-byte key) to the public key
+   * of a DER certificate: RSA-OAEP with SHA-256. No private key needed. */
+  int (*encryptTo)(const unsigned char* certDer, size_t derSize, const unsigned char* in, size_t inSize,
+                   EpBuffer* out, char* err, int errLen);
+  /* Decrypt what encryptTo made, with the private key of certId (OS store,
+   * TPM, smart card: the OS asks for the PIN / Windows Hello) or of a .pfx. */
+  int (*decrypt)(const char* certId, const char* pfxPath, const char* password, const unsigned char* in,
+                 size_t inSize, EpBuffer* out, char* err, int errLen);
+  /* Verify a detached CMS over data against exactly this signer certificate
+   * (DER), not the platform trust store. Fills info like verify. */
+  int (*verifyWith)(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
+                    const unsigned char* certDer, size_t derSize, EpVerifyInfo* info);
+  /* Create a new non-exportable RSA-2048 key with a self-signed certificate
+   * "CN=<commonName>" in the current user's store. where: 0 = TPM when present,
+   * else software; 1 = TPM only; 2 = software only. Writes the new certId
+   * (as listCerts would return it) and *onTpm. Windows only for now. */
+  int (*createKey)(const char* commonName, int where, char* certIdOut, int certIdLen, int* onTpm,
+                   char* err, int errLen);
 } EpSignApi;
 
 /* ------------------------------------------------------------ conversion */
