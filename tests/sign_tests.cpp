@@ -1238,10 +1238,34 @@ TEST(seal_usage_log_chain) {
   };
   const std::string old = "2026-12-01 09:00:00 +00:00\told.pdf\t1\t\tOLD\tCN=Alice 123\ttester\tsigned";
   const std::string oldTag = h1("", old);
+  // ... but on a computer with a key only once a keyed line vouches for it: anyone can compute
+  // an unkeyed chain, so a log rewritten as "h1:" lines alone (here: the keyed log above, its
+  // line 2 edited and every tag replaced) is not reported as complete
+  {
+    std::string forged, prevTag;
+    size_t at = 0;
+    for (int i = 0; i < 3; ++i) {
+      const size_t nl = text.find('\n', at);
+      std::string body = text.substr(at, text.rfind('\t', nl) - at);
+      at = nl + 1;
+      if (i == 1) body.replace(body.find("\t3\t"), 3, "\t9\t");
+      prevTag = h1(prevTag, body);
+      forged += body + "\t" + prevTag + "\n";
+    }
+    CHECK(rewrite(forged) == 0 && got.size() == 3 && got[1].page == 9);
+  }
   rewrite(old + "\t" + oldTag + "\n");
-  CHECK(bad == -1 && got.size() == 1);
+  CHECK(bad == 0 && got.size() == 1);
   CHECK(appendSealLog(path, e));
   CHECK(readSealLog(path, &got, &bad) && got.size() == 2 && bad == -1);
+  {  // a keyed line that does not check vouches for nothing
+    Bytes b;
+    CHECK(fileio::readAll(path, &b));
+    std::string t(b.begin(), b.end());
+    t[t.rfind('\t') + 5] ^= 1;
+    CHECK(rewrite(t) == 0);
+    CHECK(fileio::writeAll(path, b));
+  }
   Bytes now;
   CHECK(fileio::readAll(path, &now));
   std::string t2(now.begin(), now.end());
@@ -1457,6 +1481,20 @@ TEST(seal_keys_verify_with) {
   CHECK(check(data, junk, &info) != 0 && !info.signatureValid);
   CHECK(api->verifyWith(junk.data(), junk.size(), data.data(), data.size(), alice.data(), alice.size(), &info) != 0);
   CHECK(!info.signatureValid);
+  // SHA-1 (a SHA-1 digest, or adbe.pkcs7.sha1's SHA-1 of the data as content), signed by alice
+  // with OpenSSL (make-sha1-cms.sh): fine for verify, refused against a pin
+  Bytes sha1Data;
+  CHECK(fileio::readAll(pfx("sha1-signed.txt"), &sha1Data) && sha1Data == data);
+  for (const char* f : {"sha1-digest.cms", "sha1-content.cms"}) {
+    Bytes c;
+    CHECK(fileio::readAll(pfx(f), &c) && !c.empty());
+    info = EpVerifyInfo{};
+    CHECK(api->verify(c.data(), c.size(), data.data(), data.size(), &info) == 0);
+    CHECK(info.signatureValid);
+    info = EpVerifyInfo{};
+    CHECK(api->verifyWith(c.data(), c.size(), data.data(), data.size(), alice.data(), alice.size(), &info) == 0);
+    CHECK(!info.signatureValid && std::strstr(info.message, "SHA-256") != nullptr);
+  }
   // a CMS cut anywhere never verifies
   for (size_t n = 0; n < cms.size(); n += 7) {
     info = EpVerifyInfo{};

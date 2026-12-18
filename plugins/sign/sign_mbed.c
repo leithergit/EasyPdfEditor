@@ -495,6 +495,11 @@ static int verify_impl(const unsigned char* cms, size_t cmsSize, const unsigned 
     if (mbedtls_oid_get_md_alg(&digestAlg, &mdType)) FAIL("unsupported digest algorithm");
     const mbedtls_md_info_t* mdi = mbedtls_md_info_from_type(mdType);
     if (!mdi || mbedtls_md_get_size(mdi) > 64) FAIL("unsupported digest algorithm");
+    /* verifyWith (seal files): detached SHA-2 only. With SHA-1 (adbe.pkcs7.sha1 or a SHA-1
+     * digest), a document the same key once signed elsewhere could be made to collide with one. */
+    if (pinned && (eContent || (mdType != MBEDTLS_MD_SHA256 && mdType != MBEDTLS_MD_SHA384 &&
+                                mdType != MBEDTLS_MD_SHA512)))
+      FAIL("only detached SHA-256/384/512 signatures are accepted here");
     unsigned char h[64], h2[64];
     size_t hl = mbedtls_md_get_size(mdi);
     /* the signed content: the PDF bytes, or for adbe.pkcs7.sha1 their SHA-1 digest */

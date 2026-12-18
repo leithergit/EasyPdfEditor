@@ -41,7 +41,7 @@
 
 - 两个平台的 OAEP 参数相同（SHA-256，MGF1-SHA-256，空 label），一边加密的另一边能解；已用 OpenSSL 交叉验证 Mbed TLS 一侧。
 - 只支持 RSA 证书；EC 证书报“RSA only”。
-- `verifyWith` 通过时 `certTrusted = 1`（钉住的证书本身就是信任锚）。
+- `verifyWith` 通过时 `certTrusted = 1`（钉住的证书本身就是信任锚）；只接受分离式、SHA-256/384/512 的签名（SHA-1 摘要和 adbe.pkcs7.sha1 式内容一律拒绝）。
 - 解出的秘密放在 `EpBuffer` 里，`freeBuffer` 先清零再释放。
 - Wine 9 的 bcrypt 没有 RSA-OAEP，`CertCreateSelfSignCertificate` 也不接受 CNG 密钥：在 Wine 里这几项只能测到“干净地报错”，
   加解密往返、`createKey`、TPM 都要在真 Windows 上验证（`EASYPDF_TEST_TPM=1` 时测试会建 TPM 密钥，会弹 PIN 窗口）。

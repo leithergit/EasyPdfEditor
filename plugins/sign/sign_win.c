@@ -697,8 +697,10 @@ static void signing_time(HCRYPTMSG msg, EpVerifyInfo* info) {
 /* Compares the signed messageDigest attribute with our own hash of the data. Windows does
  * this inside CMSG_CTRL_VERIFY_SIGNATURE, Wine does not; doing it here makes both agree.
  * Returns 1 match, 0 mismatch, -1 no such attribute / unknown algorithm. */
-static int digest_matches(HCRYPTMSG msg, const unsigned char* data, size_t size) {
+/* *sha2: the signer's digest is SHA-256/384/512. */
+static int digest_matches(HCRYPTMSG msg, const unsigned char* data, size_t size, int* sha2) {
   int ret = -1;
+  *sha2 = 0;
   DWORD n = 0;
   CMSG_SIGNER_INFO* si = NULL;
   CRYPT_DATA_BLOB* md = NULL;
@@ -712,6 +714,7 @@ static int digest_matches(HCRYPTMSG msg, const unsigned char* data, size_t size)
                 : !strcmp(oid, szOID_NIST_sha512) ? BCRYPT_SHA512_ALGORITHM
                 : !strcmp(oid, szOID_OIWSEC_sha1) ? BCRYPT_SHA1_ALGORITHM
                                                   : NULL;
+  *sha2 = alg && alg != BCRYPT_SHA1_ALGORITHM;
   if (!alg) goto out;
   for (DWORD i = 0; i < si->AuthAttrs.cAttr; ++i) {
     CRYPT_ATTRIBUTE* at = &si->AuthAttrs.rgAttr[i];
@@ -817,8 +820,12 @@ static int verify_impl(const unsigned char* cms, size_t cmsSize, const unsigned 
   signing_time(msg, info);
   info->certExpired = CertVerifyTimeValidity(NULL, signer->pCertInfo) != 0;
 
-  if (contentLen == 0 && digest_matches(msg, data, size) == 0)
+  int sha2 = 0;
+  if (contentLen == 0 && digest_matches(msg, data, size, &sha2) == 0)
     VFAIL("the document was changed after it was signed (digest mismatch)");
+  /* verifyWith (seal files): detached SHA-2 only. With SHA-1 (adbe.pkcs7.sha1 or a SHA-1
+   * digest), a document the same key once signed elsewhere could be made to collide with one. */
+  if (pinned && (contentLen > 0 || !sha2)) VFAIL("only detached SHA-256/384/512 signatures are accepted here");
 
   CMSG_CTRL_VERIFY_SIGNATURE_EX_PARA vp;
   memset(&vp, 0, sizeof vp);

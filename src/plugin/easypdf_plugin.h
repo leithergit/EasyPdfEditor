@@ -139,7 +139,8 @@ typedef struct EpSignApi {
   int (*decrypt)(const char* certId, const char* pfxPath, const char* password, const unsigned char* in,
                  size_t inSize, EpBuffer* out, char* err, int errLen);
   /* Verify a detached CMS over data against exactly this signer certificate
-   * (DER), not the platform trust store. Fills info like verify. */
+   * (DER), not the platform trust store. Fills info like verify. Only detached
+   * SHA-256/384/512 signatures pass (no SHA-1, no embedded content). */
   int (*verifyWith)(const unsigned char* cms, size_t cmsSize, const unsigned char* data, size_t size,
                     const unsigned char* certDer, size_t derSize, EpVerifyInfo* info);
   /* Create a new non-exportable RSA-2048 key with a self-signed certificate

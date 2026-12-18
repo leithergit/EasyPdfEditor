@@ -180,6 +180,10 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
   uint8_t key[32];
   const bool keyed = vault::sealLogKey(folderOf(path), key);
   bool sawKeyed = false;  // after the first keyed line, unkeyed ones do not count
+  // With a key here, unkeyed lines count only when the first keyed line after them checks (its
+  // HMAC covers their chain); otherwise anyone could rewrite the whole log as "h1:" lines.
+  int firstUnkeyed = -1;
+  bool vouched = false;
   for (const std::string& ln : lines(data)) {
     std::vector<std::string> f;
     size_t start = 0;
@@ -196,9 +200,11 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
       const std::string& tag = f.back();
       if (f.size() == 10) e.auth = unescape(f[8]);
       const bool m = tag.compare(0, 3, "m1:") == 0;
-      sawKeyed = sawKeyed || m;
       const std::string line = ln.substr(0, ln.size() - tag.size() - 1);
       good = m ? keyed && chainTag(prev, line, key) == tag : !sawKeyed && chainTag(prev, line, nullptr) == tag;
+      if (m && !sawKeyed) vouched = good;
+      if (!m && firstUnkeyed < 0) firstUnkeyed = int(out->size());
+      sawKeyed = sawKeyed || m;
       prev = tag;
     } else {
       e.result = unescape(ln);  // not a log line: shown as it is
@@ -207,6 +213,7 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
     if (!good && *firstBad < 0) *firstBad = int(out->size());
     out->push_back(std::move(e));
   }
+  if (keyed && firstUnkeyed >= 0 && !vouched && (*firstBad < 0 || firstUnkeyed < *firstBad)) *firstBad = firstUnkeyed;
   vault::wipe(key, sizeof key);
   return true;
 }
