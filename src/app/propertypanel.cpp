@@ -36,6 +36,7 @@
 #include "dialogs.h"
 #include "icons.h"
 #include "mainwindow.h"
+#include "sealdialogs.h"
 
 using namespace easypdf;
 using T = PageView::Tool;
@@ -609,6 +610,13 @@ void PropertyPanel::build() {
   lockTemplates_->setToolTip(tr("Ask again for the passwords of protected templates"));
   changePassword_ = more->addAction(tr("Change Template Password..."), this, &PropertyPanel::changeTemplatePassword);
   changePassword_->setObjectName("changeTemplatePassword");
+  more->addSeparator();
+  newSeal_ = more->addAction(tr("New Protected Seal..."), this, &PropertyPanel::newSeal);
+  newSeal_->setObjectName("newProtectedSeal");
+  newSeal_->setToolTip(tr("A seal from this stamp that only the people you name can use, each time with their key "
+                          "and a code from a phone"));
+  importSeal_ = more->addAction(tr("Import Protected Seal..."), this, &PropertyPanel::importSeal);
+  importSeal_->setObjectName("importProtectedSeal");
   templateMenu_->setMenu(more);
   connect(more, &QMenu::aboutToShow, this, &PropertyPanel::updateTemplateActions);
   tl->addWidget(saveTemplate_);
@@ -797,12 +805,21 @@ void PropertyPanel::reloadTemplates() {
   bool anyLocked = false;
   for (const std::string& n : stampTemplateNames(dir)) {
     items.emplace_back(QString::fromStdString(n), stampTemplateInfo(dir, n));
-    anyLocked |= items.back().second.hasPassword;
+    anyLocked |= items.back().second.hasPassword || items.back().second.protectedSeal;
   }
   QPixmap blank(QSize(14, 14) * 2);  // keeps the names lined up beside the locks
   blank.setDevicePixelRatio(2);
   blank.fill(Qt::transparent);
   for (const auto& [name, info] : items) {
+    if (info.protectedSeal) {  // the shield, and who may use it until when (read without the key)
+      templates_->addItem(sealIcon(ink), name, name);
+      SealInfo si;
+      const QString tip = readSealInfo(sealFile(dir, name.toStdString()), sealAdminsDir(dir), false, &si) == SealStatus::Ok
+                              ? sealToolTip(si) : sealProblem(SealStatus::Damaged);
+      templates_->setItemData(templates_->count() - 1, tip, Qt::ToolTipRole);
+      templates_->setItemData(templates_->count() - 1, tip, Qt::AccessibleDescriptionRole);
+      continue;
+    }
     if (!info.hasPassword) {
       if (anyLocked) templates_->addItem(QIcon(blank), name, name);
       else templates_->addItem(name, name);
@@ -828,7 +845,24 @@ void PropertyPanel::reloadTemplates() {
 
 void PropertyPanel::updateTemplateActions() {
   lockTemplates_->setEnabled(unlockedStampTemplateCount() > 0);
-  changePassword_->setEnabled(templates_->currentIndex() > 0);
+  const QString n = templates_->currentData().toString();
+  changePassword_->setEnabled(!n.isEmpty() && !stampTemplateInfo(templateDir_.toStdString(), n.toStdString()).protectedSeal);
+}
+
+void PropertyPanel::newSeal() {
+  QDir().mkpath(templateDir_);
+  AnnotProps look = props_;
+  QString name;
+  if (!newProtectedSealDialog(this, templateDir_, look, &name)) return;
+  reloadTemplates();
+  status_->setText(tr("Created the protected seal “%1”.").arg(name));
+}
+
+void PropertyPanel::importSeal() {
+  QString name;
+  if (!importProtectedSealDialog(this, templateDir_, &name)) return;
+  reloadTemplates();
+  status_->setText(tr("Imported the protected seal “%1”.").arg(name));
 }
 
 QString PropertyPanel::templateProblem(TemplateStatus s, const QString& name) {
@@ -849,6 +883,16 @@ QString PropertyPanel::templateProblem(TemplateStatus s, const QString& name) {
 void PropertyPanel::applyTemplate(const QString& name) {
   AnnotProps t;
   const std::string dir = templateDir_.toStdString(), n = name.toStdString();
+  if (stampTemplateInfo(dir, n).protectedSeal) {  // never a plain stamp: checked, then signed
+    const bool was = loading_;
+    loading_ = true;
+    templates_->setCurrentIndex(0);
+    deleteTemplate_->setEnabled(false);
+    loading_ = was;
+    const bool onStamp = mode_ == Mode::Annotation;
+    if (hooks_.useSeal) hooks_.useSeal(name, onStamp ? page_ : -1, onStamp ? index_ : -1);
+    return;
+  }
   TemplateStatus st = loadStampTemplate(dir, n, &t, std::string());
   QString ask = tr("The template “%1” is protected. Password:").arg(name);
   while (st == TemplateStatus::NeedsPassword || st == TemplateStatus::WrongPassword) {
@@ -1235,6 +1279,7 @@ void MainWindow::ensurePanel() {
     view_->setStrokeWidth(p.width);
     syncingStyle_ = false;
   };
+  h.useSeal = [this](const QString& name, int page, int index) { useProtectedSeal(name, page, index); };
   panel_->setHooks(std::move(h));
   connect(panelDock_, &QDockWidget::visibilityChanged, this, [this](bool on) {
     if (!isVisible() || isMinimized()) return;

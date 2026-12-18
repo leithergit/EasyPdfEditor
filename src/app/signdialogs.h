@@ -22,6 +22,9 @@ struct SealRequest {
   int page = 0, annot = -1;
   QString text;        // what the stamp says (ring text and centre text)
   QString templateId;  // the stamp template it came from, if known
+  // A protected seal (0.7): the key that opened it signs (no certificate is asked for), and the
+  // seal id, the authorised person and how the use was confirmed are recorded.
+  const struct SealUse* use = nullptr;
 };
 
 // seal != nullptr: stamp and sign (no appearance options; page and rect are ignored). Every

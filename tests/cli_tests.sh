@@ -6,6 +6,7 @@ set -eu
 [ $# -ge 1 ] || { echo "usage: $0 BUILD_DIR" >&2; exit 2; }
 B="$(cd "$1" && pwd)/easypdf-cli"
 SIGNDATA="$(cd "$(dirname "$0")" && pwd)/data/sign"
+SEAL="$(cd "$(dirname "$0")" && pwd)/data/seal"
 [ -x "$B" ] || { echo "no easypdf-cli in $1" >&2; exit 2; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -429,6 +430,24 @@ if [ -d "$PLUG/xfa" ]; then
     echo "skip: no XFA engine (set EASYPDF_XFA_PDFIUM or run scripts/fetch-pdfium-xfa.sh $PLUG/xfa)"
   fi
 fi
+
+# protected seal (0.7): the clear part of a seal file, and whether its administrator is trusted
+has "seal-info name" "seal:        Sample seal" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info validity" "until 2028-01-15" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info people" "authorised:  CN=Alice 123, O=Example" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info admin" "admin:       CN=Alice 123, O=Example" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info signature" "signature:   valid" seal-info "$SEAL/Sample seal.stamp"
+has "seal-info trusted" "trusted:     yes" seal-info "$SEAL/Sample seal.stamp"
+mkdir -p noadmins
+has "seal-info untrusted" "trusted:     no" seal-info "$SEAL/Sample seal.stamp" --admins noadmins
+rc "seal-info untrusted exit" 3 seal-info "$SEAL/Sample seal.stamp" --admins noadmins
+if "$B" seal-info "$SEAL/Sample seal.stamp" | grep -qF "not checked"; then
+  rc "seal-info trusted exit" 0 seal-info "$SEAL/Sample seal.stamp"
+fi  # else: a plugin with key functions checks the fixture's signature (regenerate it with the real plugin)
+cp "$SEAL/Sample seal.stamp" plain.stamp
+printf 'x' >> plain.stamp
+rc "seal-info damaged" 1 seal-info plain.stamp
+rc "seal-info not a seal" 1 seal-info out.log
 
 echo "cli_tests: $pass passed, $fails failed"
 [ "$fails" = 0 ]

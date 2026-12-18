@@ -6,8 +6,9 @@
 // key sits beside the log: <folder>/.key on Linux/macOS, DPAPI-protected <folder>/.logkey on
 // Windows), so an edited, removed or reordered line is found, and the chain cannot be rebuilt
 // on another computer or account. Older "h1:" lines (plain SHA-256) are still read before the
-// first keyed line. Cutting lines off the end is not detected; the signed /EasyPdfSeal record
-// in the PDF itself is the proof that counts.
+// first keyed line, and count as unchanged only when that keyed line checks (on a computer with
+// a key; else anyone could rewrite the whole log as "h1:" lines). Cutting lines off the end is
+// not detected; the signed /EasyPdfSeal record in the PDF itself is the proof that counts.
 #pragma once
 
 #include <string>
@@ -24,6 +25,9 @@ struct SealLogEntry {
   std::string cert;        // subject of the signing certificate
   std::string user;        // operating-system user
   std::string result;      // "signed", or "failed: <reason>"
+  // 0.7 protected seals: how the use was confirmed ("totp", "totp-recent", "recovery"); written
+  // as a 9th field only when set, so older lines read as before.
+  std::string auth;
 };
 
 // Appends one line. Creates the file, not its folder.

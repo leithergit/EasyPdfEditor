@@ -24,8 +24,9 @@
 | `src/core/easypdf/document.h` | 19 | 146 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
+| `src/core/easypdf/sealauth.h` | 7 | 31 | EasyPdf Editor - protected seals (use authorisation, 0.7). |
 | `src/core/easypdf/seallog.h` | 1 | 4 | EasyPdf Editor - local seal usage log (who used which stamp, when, on which fil… |
-| `src/core/easypdf/signature.h` | 5 | 7 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
+| `src/core/easypdf/signature.h` | 6 | 15 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
 | `src/core/easypdf/structure.h` | 14 | 15 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
 | `src/core/easypdf/xfa.h` | 4 | 10 | EasyPdf Editor - XFA forms without an XFA engine (no V8). |
 | `src/app/appicon.h` | 0 | 1 | Application icon from the Qt resource added by cmake/AppIcon.cmake (easypdf_add… |
@@ -39,15 +40,16 @@
 | `src/app/pageview.h` | 4 | 102 |  |
 | `src/app/propertypanel.h` | 3 | 26 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
+| `src/app/sealdialogs.h` | 1 | 8 | Protected seals (0.7, easypdf/sealauth.h): creating one, importing one from ano… |
 | `src/app/sidebar.h` | 1 | 25 |  |
 | `src/app/signdialogs.h` | 1 | 5 | Digital signature dialogs (sign, list/verify). |
 | `src/app/splitview.h` | 0 | 2 |  |
 | `src/app/starttrace.h` | 0 | 6 | Opt-in start-up trace (EASYPDF_STARTUP_TRACE=1 or --startup-trace). |
 | `src/app/theme.h` | 0 | 4 |  |
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
-| `src/cli/main.cpp` | — | 77 个命令 | easypdf-cli 命令行命令 |
+| `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：74 个类型，489 个函数，77 个命令行命令。
+合计：83 个类型，536 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -62,7 +64,7 @@
 | `AnnotProps` | easypdf | `struct AnnotProps { type, isTextBox, isArrow, fields, rect, color, fill, opacity, width, lineStyle, startEnd, endEnd, text, fontFile, fontSize, rotation, shape, ringText, subText, strokes, quads, templateId }` |  |
 | `annotPropsToText` | easypdf | `std::string annotPropsToText(const AnnotProps& p)` | The props as "key=value" lines (the template and /EasyPdfProps format; also what the CLI prints): kind, color/fill (RRGGBBAA), opacity, width, style, ends, size, font, rotation, shape, text, ring, sub, rect. Only the keys of the kind's fields are written. |
 | `annotPropsFromText` | easypdf | `bool annotPropsFromText(const std::string& text, AnnotProps* p)` | Applies "key=value" lines onto *p (other keys keep their values). False when a line is not understood (the other lines are still applied). |
-| `TemplateStatus` | easypdf | `enum class TemplateStatus : uint8_t { Ok, NotFound, NeedsPassword, WrongPassword, WrongMachine, Damaged, Unsupported, WriteFailed }` | Stamp templates (0.6): one file per template in `dir` (the app's settings folder/stamps), "<name>.stamp". The file is encrypted and bound to this computer and user account, and can also need a password (see src/core/stampvault.cpp for the format). A template copied to another computer cannot be opened. Plain 0.5 templates are read and re-saved encrypted. |
+| `TemplateStatus` | easypdf | `enum class TemplateStatus : uint8_t { Ok, NotFound, NeedsPassword, WrongPassword, WrongMachine, Damaged, Unsupported, WriteFailed, ProtectedSeal }` | Stamp templates (0.6): one file per template in `dir` (the app's settings folder/stamps), "<name>.stamp". The file is encrypted and bound to this computer and user account, and can also need a password (see src/core/stampvault.cpp for the format). A template copied to another computer cannot be opened. Plain 0.5 templates are read and re-saved encrypted. |
 | `templateStatusText` | easypdf | `const char* templateStatusText(TemplateStatus s)` | The status as a short English message (for the CLI and logs). |
 | `saveStampTemplate` | easypdf | `bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p, std::string* error = nullptr)` | Saves (replaces) a template with a new id; `password` empty: no password. A template with a password needs both this computer and the password. The password is remembered for this session (see lockStampTemplates). |
 | `saveStampTemplate` | easypdf | `bool saveStampTemplate(const std::string& dir, const std::string& name, const AnnotProps& p, const std::string& password, std::string* error = nullptr)` | （同上） |
@@ -71,7 +73,7 @@
 | `loadStampTemplate` | easypdf | `TemplateStatus loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out, const std::string& password, std::string* error = nullptr)` | Loads a template. `password` is needed once per session for a protected template (empty: use what this session remembers); after it opens, the template stays unlocked until lockStampTemplates. out->templateId is the template's id. |
 | `loadStampTemplate` | easypdf | `bool loadStampTemplate(const std::string& dir, const std::string& name, AnnotProps* out)` | Same, true only for TemplateStatus::Ok (protected templates: only when already unlocked). |
 | `removeStampTemplate` | easypdf | `bool removeStampTemplate(const std::string& dir, const std::string& name)` | （同上） |
-| `StampTemplateInfo` | easypdf | `struct StampTemplateInfo { exists, hasPassword, unlocked, plain, id }` | What a template's file says without opening it (not authenticated: for display only). |
+| `StampTemplateInfo` | easypdf | `struct StampTemplateInfo { exists, hasPassword, unlocked, plain, id, protectedSeal }` | What a template's file says without opening it (not authenticated: for display only). |
 | `stampTemplateInfo` | easypdf | `StampTemplateInfo stampTemplateInfo(const std::string& dir, const std::string& name)` | （同上） |
 | `changeStampTemplatePassword` | easypdf | `TemplateStatus changeStampTemplatePassword(const std::string& dir, const std::string& name, const std::string& oldPassword, const std::string& newPassword, std::string* error = nullptr)` | Sets, changes (`oldPassword` must be right, even when unlocked) or, with `newPassword` empty, removes a template's password. The template keeps its id. |
 | `lockStampTemplates` | easypdf | `void lockStampTemplates()` | Forgets every password given in this session (also done at exit). |
@@ -361,13 +363,58 @@
 | `pluginHost` | easypdf | `EpHost* pluginHost(const std::string& id)` | Host block handed to the plugin (log/progress may be set by the caller before use; they are read on every call). |
 | `executableDir` | easypdf | `std::string executableDir()` | Path of the running executable's folder (UTF-8). |
 
-## src/core/easypdf/seallog.h
+## src/core/easypdf/sealauth.h
 
-> EasyPdf Editor - local seal usage log (who used which stamp, when, on which file). One UTF-8 line per use, appended to <settings folder>/stamps/usage.log by the app (the CLI only with --log). Lines are never changed or removed by the program. Each line ends with an HMAC-SHA256 chained over the previous line ("m1:"), keyed by this computer and account (the key sits beside the log: <folder>/.key on Linux/macOS, DPAPI-protected <folder>/.logkey on Windows), so an edited, removed or reordered line is found, and the chain cannot be rebuilt on another computer or account. Older "h1:" lines (plain SHA-256) are still read before the first keyed line. Cutting lines off the end is not detected; the signed /EasyPdfSeal record in the PDF itself is the proof that counts.
+> EasyPdf Editor - protected seals (use authorisation, 0.7). A protected seal is a stamp template that only the people it names can use, each use needing 1. the private key of one of the authorised certificates (TPM, smart card / USB key, .pfx): the seal's content key is encrypted to each of them, so without a key the seal cannot even be decrypted (the operating system asks for the key's PIN / Windows Hello); 2. a TOTP code (RFC 6238; 6 or 8 digits, 30 s, SHA-1, so Google / Microsoft Authenticator and Authy work) from the custodian's phone, or one of 8 one-time recovery codes; and every use is stamped and signed with that same certificate and logged. The file is signed by its administrator; it is used only when the administrator's certificate is trusted on this computer (<dir>/admins/<SHA-256>.cer, added when the administrator creates a seal here or imports one with a fingerprint check). What the cryptography enforces and what is only checked by this program: see the top of src/core/sealauth.cpp. File format: src/core/stampvault.cpp.
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `SealLogEntry` | easypdf | `struct SealLogEntry { time, file, page, templateId, text, cert, user, result }` |  |
+| `OtpHash` | easypdf | `enum class OtpHash : uint8_t { Sha1, Sha256 }` | ------------------------------------------------------------------ one-time codes |
+| `hotpCode` | easypdf | `std::string hotpCode(const std::vector<uint8_t>& key, uint64_t counter, int digits, OtpHash h = OtpHash::Sha1)` | RFC 4226 HOTP / RFC 6238 TOTP (period 30 s). Codes are zero-padded decimal strings. |
+| `totpCode` | easypdf | `std::string totpCode(const std::vector<uint8_t>& key, int64_t unixTime, int digits, OtpHash h = OtpHash::Sha1)` | （同上） |
+| `base32Encode` | easypdf | `std::string base32Encode(const std::vector<uint8_t>& data)` | RFC 4648 Base32 (no padding); decoding ignores case, spaces, '-' and '='. |
+| `base32Decode` | easypdf | `bool base32Decode(const std::string& text, std::vector<uint8_t>* out)` | （同上） |
+| `otpauthUri` | easypdf | `std::string otpauthUri(const std::string& sealName, const std::vector<uint8_t>& secret, int digits)` | otpauth://totp/EasyPdf%20Seal:<name>?secret=...&issuer=EasyPdf&digits=6&period=30 |
+| `SealCert` | easypdf | `struct SealCert { der, subject, thumbprint }` | ------------------------------------------------------------------ certificates |
+| `certThumbprint` | easypdf | `std::string certThumbprint(const std::vector<uint8_t>& der)` | （同上） |
+| `certSubject` | easypdf | `std::string certSubject(const std::vector<uint8_t>& der)` | The subject of a DER certificate as "CN=..., O=..." (most specific first); "" if unreadable. |
+| `fingerprintText` | easypdf | `std::string fingerprintText(const std::string& thumbprint)` | "AB12 CD34 ..." (upper case, groups of 4) for showing a thumbprint to compare by phone. |
+| `loadSealCert` | easypdf | `bool loadSealCert(const std::string& path, const std::string& password, SealCert* out, std::string* error = nullptr)` | A certificate from a file: .cer/.crt/.der (DER or PEM) directly; .pfx/.p12 (with its password) through the sign plugin. |
+| `sealCertOfKey` | easypdf | `bool sealCertOfKey(const std::string& certId, const std::string& pfxPath, const std::string& password, SealCert* out, std::string* error = nullptr)` | The certificate of a key the sign plugin lists (certId), or of a .pfx (certId empty). |
+| `SealStatus` | easypdf | `enum class SealStatus : uint8_t { Ok, NotFound, Damaged, Unsupported, NoPlugin, Unsigned, BadSignature, AdminNotTrusted, NotYetValid, Expired, ClockBack, LockedOut, StateDamaged, NotAuthorized, KeyFailed, WrongCode, CodeUsed, WriteFailed }` | ------------------------------------------------------------------ status |
+| `sealStatusText` | easypdf | `const char* sealStatusText(SealStatus s)` | short English message (CLI, logs) |
+| `SealSecrets` | easypdf | `struct SealSecrets { totp, recovery }` | ------------------------------------------------------------------ creating shown once at creation, then only the hashes of the recovery codes are kept |
+| `~SealSecrets` | SealSecrets | `~SealSecrets()` | [析构] |
+| `newSealSecrets` | easypdf | `bool newSealSecrets(SealSecrets* out)` | （同上） |
+| `NewSeal` | easypdf | `struct NewSeal { name, look, notBefore, notAfter, digits, everyMinutes, authorized, adminCertId, adminPfx, adminPassword }` |  |
+| `checkSetupCode` | easypdf | `bool checkSetupCode(const SealSecrets& s, int digits, const std::string& code, int64_t now, int64_t* step)` | Checks a code during set-up (the phone was scanned): *step = its time step. |
+| `createProtectedSeal` | easypdf | `SealStatus createProtectedSeal(const std::string& dir, const NewSeal& s, const SealSecrets& secrets, int64_t usedStep, int64_t now, std::string* id, std::string* error = nullptr)` | Encrypts to the authorised certificates, signs with the administrator's key (the OS may ask for its PIN), writes <dir>/<name>.stamp, trusts the administrator here, and records `usedStep` (the set-up code) as used. *id: the seal id (32 hex digits). |
+| `SealInfo` | easypdf | `struct SealInfo { id, name, notBefore, notAfter, digits, everyMinutes, authorized, admin, adminTrusted, signatureValid }` | ------------------------------------------------------------------ reading |
+| `readSealInfo` | easypdf | `SealStatus readSealInfo(const std::string& file, const std::string& adminsDir, bool verify, SealInfo* out, std::string* error = nullptr)` | The clear part of a seal file (no key needed). verify: also check the administrator signature (needs the plugin); without verify, the result is for display only. |
+| `sealAdminsDir` | easypdf | `std::string sealAdminsDir(const std::string& dir)` | dir>/admins |
+| `sealFile` | easypdf | `std::string sealFile(const std::string& dir, const std::string& name)` | dir>/<name>.stamp, the seal's file as the template list names it |
+| `sealNameOfId` | easypdf | `std::string sealNameOfId(const std::string& dir, const std::string& id)` | The name of the protected seal in `dir` with this id; "" if none. |
+| `trustSealAdmin` | easypdf | `bool trustSealAdmin(const std::string& dir, const SealCert& admin, std::string* error = nullptr)` | Trusts an administrator certificate on this computer (after the user compared its fingerprint). |
+| `openProtectedSeal` | easypdf | `SealStatus openProtectedSeal(const std::string& dir, const std::string& name, const std::string& certId, const std::string& pfxPath, const std::string& password, int64_t now, SealSession* out, std::string* error = nullptr)` | Checks the administrator signature and trust, the validity (against the later of `now` and the latest use seen here), the clock and the lock-out, then decrypts with the key (certId, or a .pfx with its password; the OS may ask for the PIN). Every use decrypts again: nothing is remembered between uses. |
+| `confirmSealUse` | easypdf | `SealStatus confirmSealUse(const std::string& dir, SealSession& s, const std::string& code, int64_t now, std::string* auth, std::string* error = nullptr)` | Accepts a TOTP code (±1 step, newer than any accepted before) or an unused recovery code; empty `code` only when !needsCode(). 5 wrong codes lock the seal for 5 minutes. *auth: "totp", "totp-recent" (within everyMinutes) or "recovery". |
+| `SealSession` | easypdf | `class SealSession` | An opened protected seal. Its secrets stay in memory only while it lives (wiped after). |
+| `SealSession` | SealSession | `SealSession() = default` | [构造] |
+| `~SealSession` | SealSession | `~SealSession()` | [析构] |
+| `info` | SealSession | `const SealInfo& info() const` |  |
+| `look` | SealSession | `const AnnotProps& look() const` | templateId = the seal id |
+| `authorized` | SealSession | `const std::string& authorized() const` | subject of the key used |
+| `needsCode` | SealSession | `bool needsCode() const` | false within everyMinutes of the last code |
+| `lockedUntil` | SealSession | `int64_t lockedUntil() const` | also set when open/confirm say LockedOut |
+| `confirmed` | SealSession | `bool confirmed() const` |  |
+| `authorizedKeys` | easypdf | `std::vector<std::string> authorizedKeys(const SealInfo& info, std::string* error = nullptr)` | The keys the sign plugin lists that may open this seal (certIds), for choosing one. |
+
+## src/core/easypdf/seallog.h
+
+> EasyPdf Editor - local seal usage log (who used which stamp, when, on which file). One UTF-8 line per use, appended to <settings folder>/stamps/usage.log by the app (the CLI only with --log). Lines are never changed or removed by the program. Each line ends with an HMAC-SHA256 chained over the previous line ("m1:"), keyed by this computer and account (the key sits beside the log: <folder>/.key on Linux/macOS, DPAPI-protected <folder>/.logkey on Windows), so an edited, removed or reordered line is found, and the chain cannot be rebuilt on another computer or account. Older "h1:" lines (plain SHA-256) are still read before the first keyed line, and count as unchanged only when that keyed line checks (on a computer with a key; else anyone could rewrite the whole log as "h1:" lines). Cutting lines off the end is not detected; the signed /EasyPdfSeal record in the PDF itself is the proof that counts.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `SealLogEntry` | easypdf | `struct SealLogEntry { time, file, page, templateId, text, cert, user, result, auth }` |  |
 | `appendSealLog` | easypdf | `bool appendSealLog(const std::string& path, SealLogEntry e, std::string* error = nullptr)` | Appends one line. Creates the file, not its folder. |
 | `readSealLog` | easypdf | `bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* firstBad, std::string* error = nullptr)` | Reads every line (oldest first) and checks the chain: *firstBad = index of the first entry whose line was changed, or that follows a removed or reordered line; -1 when all check. A missing file is an empty log. |
 | `osUserName` | easypdf | `std::string osUserName()` | the signed-in user's name ("" if unknown) |
@@ -383,7 +430,7 @@
 | `SigningCert` | easypdf | `struct SigningCert { id, subject, issuer, notBefore, notAfter, hasPrivateKey, onHardware }` |  |
 | `listSigningCerts` | easypdf | `bool listSigningCerts(std::vector<SigningCert>* out, std::string* error = nullptr)` | Certificates the plugin can sign with (Windows certificate store "MY", PKCS#11 tokens). |
 | `commonName` | easypdf | `std::string commonName(const std::string& subject)` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice 123"); the whole string when it has no CN. |
-| `SignOptions` | easypdf | `struct SignOptions { certId, pfxPath, password, reason, location, contactInfo, name, fieldName, visible, page, rect, imagePath, fontFile, appearanceLines, dateLabel, reasonLabel, locationLabel, reserve, sealAnnot, sealTemplate, sealText, sealUser, sealHost }` |  |
+| `SignOptions` | easypdf | `struct SignOptions { certId, pfxPath, password, reason, location, contactInfo, name, fieldName, visible, page, rect, imagePath, fontFile, appearanceLines, dateLabel, reasonLabel, locationLabel, reserve, sealAnnot, sealTemplate, sealText, sealUser, sealHost, sealId, … }` |  |
 | `signPdf` | easypdf | `bool signPdf(const std::vector<uint8_t>& in, const SignOptions& opt, std::vector<uint8_t>* out, std::string* error = nullptr)` | Signs `in` (the bytes of a saved, unencrypted PDF) and appends the signature as an incremental update. *out = in + update. |
 | `SignatureStatus` | easypdf | `enum class SignatureStatus { NotChecked, Valid, Invalid, UnknownSigner, ModifiedAfterSigning, CannotCheck }` |  |
 | `signatureStatusName` | easypdf | `const char* signatureStatusName(SignatureStatus s)` | "valid", "invalid", ... |
@@ -391,6 +438,15 @@
 | `SignatureInfo` | easypdf | `struct SignatureInfo { fieldName, page, rect, visible, name, time, reason, location, contactInfo, filter, subFilter, type, byteRange, byteRangeValid, coversRevision, coversWholeFile, signedLength, revision, revisions, laterChanges, changes, contents, status, signatureValid, … }` |  |
 | `readSignatures` | easypdf | `std::vector<SignatureInfo> readSignatures(const std::vector<uint8_t>& pdf, std::string* error = nullptr)` | Lists the signature fields that hold a signature, in the order of the form's field tree. |
 | `verifySignatures` | easypdf | `bool verifySignatures(const std::vector<uint8_t>& pdf, std::vector<SignatureInfo>* sigs, std::string* error = nullptr)` | readSignatures + cryptographic check through the plugin; fills status and details. Returns false (error set) when the plugin is missing; sigs are still listed then. |
+| `SealKeyFunction` | easypdf | `enum SealKeyFunction : unsigned { kSealCertDer, kSealEncryptTo, kSealDecrypt, kSealVerifyWith, kSealCreateKey }` | ------------------------------------------------------------ 0.7 key functions (protected seals) Thin wrappers over the sign plugin's EpSignApi key functions (src/plugin/easypdf_plugin.h, ABI 2). Each returns false with *error set when the plugin is missing, is older (the function is NULL) or the call fails. Key: certId from listSigningCerts, or empty with pfxPath+password. |
+| `sealKeyFunctions` | easypdf | `unsigned sealKeyFunctions()` | Bits of the functions the plugin has (loads it; 0 without the plugin). |
+| `sealCertDer` | easypdf | `bool sealCertDer(const std::string& certId, const std::string& pfxPath, const std::string& password, std::vector<uint8_t>* der, std::string* error = nullptr)` | （同上） |
+| `sealEncryptTo` | easypdf | `bool sealEncryptTo(const std::vector<uint8_t>& certDer, const std::vector<uint8_t>& in, std::vector<uint8_t>* out, std::string* error = nullptr)` | （同上） |
+| `sealDecrypt` | easypdf | `bool sealDecrypt(const std::string& certId, const std::string& pfxPath, const std::string& password, const std::vector<uint8_t>& in, std::vector<uint8_t>* out, std::string* error = nullptr)` | The OS may ask for the key's PIN / Windows Hello here. *out is wiped by the caller. |
+| `sealSign` | easypdf | `bool sealSign(const std::string& certId, const std::string& pfxPath, const std::string& password, const std::vector<uint8_t>& data, std::vector<uint8_t>* cms, std::string* error = nullptr)` | Detached CMS over `data` with the plugin's sign() (SHA-256). |
+| `sealVerifyWith` | easypdf | `bool sealVerifyWith(const std::vector<uint8_t>& cms, const std::vector<uint8_t>& data, const std::vector<uint8_t>& certDer, std::string* error = nullptr)` | True when `cms` is a valid signature over `data` by exactly the certificate `certDer`. |
+| `sealCreateKey` | easypdf | `bool sealCreateKey(const std::string& commonName, int where, std::string* certId, bool* onTpm, std::string* error = nullptr)` | New non-exportable key + self-signed certificate "CN=<commonName>" (where: 0 TPM if present, 1 TPM only, 2 software). *certId as listSigningCerts gives it. |
+| `setSignApiForTests` | easypdf | `void setSignApiForTests(const void* api)` | Tests only: use this EpSignApi instead of the plugin (nullptr: the plugin again). |
 
 ## src/core/easypdf/structure.h
 
@@ -724,7 +780,7 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `PropertyPanel` | (全局) | `class PropertyPanel : public QWidget { kBurstMs }` |  |
-| `Hooks` | PropertyPanel | `struct Hooks { get, set, snapshot, changed, defaultsChanged }` |  |
+| `Hooks` | PropertyPanel | `struct Hooks { get, set, snapshot, changed, defaultsChanged, useSeal }` |  |
 | `Mode` | PropertyPanel | `enum class Mode { None, Annotation, NotEditable, Defaults }` |  |
 | `PropertyPanel` | PropertyPanel | `explicit PropertyPanel(QWidget* parent = nullptr)` | [构造] |
 | `setHooks` | PropertyPanel | `void setHooks(Hooks h)` |  |
@@ -785,6 +841,22 @@
 | `contextMenuEvent` | Ruler | `void contextMenuEvent(QContextMenuEvent*) override` | [受保护] |
 | `of` | ruler | `Ruler* of(const PageView* v, Qt::Orientation o)` | The rulers of `v` (nullptr when it has none). |
 
+## src/app/sealdialogs.h
+
+> Protected seals (0.7, easypdf/sealauth.h): creating one, importing one from another computer, and the checks before each use (authorised key + PIN, then the custodian's code). Free functions like signdialogs.h; the property panel and the main window call them.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `SealUse` | (全局) | `struct SealUse { name, sealId, certId, pfxPath, password, authorized, auth, look }` | A confirmed use: what stamping and signing it needs. The password (a .pfx key) is wiped when this goes. |
+| `~SealUse` | SealUse | `~SealUse()` | [析构] |
+| `useProtectedSealDialog` | (全局) | `bool useProtectedSealDialog(QWidget* parent, const QString& dir, const QString& name, SealUse* out)` | Picks the key (by itself when the plugin lists only one authorised key), decrypts the seal (the operating system asks for the PIN), asks for the code. False: refused or cancelled (a message was shown). |
+| `newProtectedSealDialog` | (全局) | `bool newProtectedSealDialog(QWidget* parent, const QString& dir, const easypdf::AnnotProps& look, QString* name)` | Makes a protected seal with the stamp `look`: name, validity, authorised people, administrator, code length and policy; then the QR code, Base32 key and recovery codes once; a code from the phone before it is saved. *name: the template name. |
+| `importProtectedSealDialog` | (全局) | `bool importProtectedSealDialog(QWidget* parent, const QString& dir, QString* name)` | Adds a protected seal file from another computer (after checking its administrator signature and, the first time, the administrator's fingerprint). *name: the template name. |
+| `sealProblem` | (全局) | `QString sealProblem(easypdf::SealStatus s, int64_t lockedUntil = 0)` | In the UI language. lockedUntil: for LockedOut (Unix seconds). |
+| `sealToolTip` | (全局) | `QString sealToolTip(const easypdf::SealInfo& info)` | Validity and authorised people, for the template list. |
+| `sealIcon` | (全局) | `QIcon sealIcon(const QColor& ink)` | The shield-and-key mark of a protected seal in the template list. |
+| `qrCodeImage` | (全局) | `QImage qrCodeImage(const std::string& text, int scale)` | `text` as a QR code (medium error correction), `scale` pixels a module, 4 modules of margin. |
+
 ## src/app/sidebar.h
 
 | 名称 | 所属 | 签名 | 说明 |
@@ -822,7 +894,7 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `SealRequest` | (全局) | `struct SealRequest { page, annot, text, templateId }` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 file), reason, location and an optional visible signature, then where to save, and writes a signed copy. The signed bytes are the file at `path` when the document has no unsaved changes; otherwise the document is saved first (incrementally when it is already signed, so the earlier signatures stay checkable). `page` (0-based) and `rect` (page space) preset a visible signature, e.g. from a rectangle drawn on the page; rect == nullptr places it in a page corner. `cjkFont`: .ttf/.ttc for Chinese text in the visible signature. Returns true when a signed copy was written; *signedPath is its path. A seal (stamp and sign): the stamp annotation `annot` (index as in Document::annotations) on `page` becomes the visible signature with the same look, and its use is recorded. |
+| `SealRequest` | (全局) | `struct SealRequest { page, annot, text, templateId, use }` | Asks for a certificate (Windows store / smart card, or a .pfx/.p12 file), reason, location and an optional visible signature, then where to save, and writes a signed copy. The signed bytes are the file at `path` when the document has no unsaved changes; otherwise the document is saved first (incrementally when it is already signed, so the earlier signatures stay checkable). `page` (0-based) and `rect` (page space) preset a visible signature, e.g. from a rectangle drawn on the page; rect == nullptr places it in a page corner. `cjkFont`: .ttf/.ttc for Chinese text in the visible signature. Returns true when a signed copy was written; *signedPath is its path. A seal (stamp and sign): the stamp annotation `annot` (index as in Document::annotations) on `page` becomes the visible signature with the same look, and its use is recorded. |
 | `signDocumentDialog` | (全局) | `bool signDocumentDialog(QWidget* parent, easypdf::Document& doc, const QString& path, QString* signedPath, int page = 0, const easypdf::RectF* rect = nullptr, const QString& cjkFont = {}, const SealRequest* seal = nullptr)` | seal != nullptr: stamp and sign (no appearance options; page and rect are ignored). Every attempt that gets past the dialogs (signed or failed) is added to the seal usage log. |
 | `sealLogPath` | (全局) | `QString sealLogPath()` | settings folder>/stamps/usage.log |
 | `showSealLogDialog` | (全局) | `void showSealLogDialog(QWidget* parent)` | Lists the seal usage log (read only) and says whether its chain is intact. |
@@ -963,6 +1035,7 @@
 | `sign` | easypdf-cli | `sign IN OUT (--pfx F.p12 --password PW \| --cert ID [--password PIN]) [--reason R]` |  |
 | `stamp-sign` | easypdf-cli | `stamp-sign IN OUT --page N [--annot I \| --rect PAGE X1 Y1 X2 Y2] (--pfx F.p12 --password PW \| --cert ID)` |  |
 | `seal-log` | easypdf-cli | `seal-log FILE` | list a usage log and check its chain (exit 3: changed) |
+| `seal-info` | easypdf-cli | `seal-info FILE.stamp [--admins DIR]` | a protected seal: validity, administrator, authorised |
 | `verify` | easypdf-cli | `verify IN` | check every signature; exit 0 when all are valid |
 | `ocr` | easypdf-cli | `ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force]` |  |
 | `formats` | easypdf-cli | `formats` | conversions available on this machine |
@@ -979,7 +1052,7 @@
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（107）
+### 页面操作（109）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1018,6 +1091,7 @@
 | `HeaderFooterOptions` | easypdf | `core/easypdf/document.h` |  |
 | `host` | split | `app/splitview.h` |  |
 | `importPages` | Document | `core/easypdf/document.h` | Import pages (empty list = all) from another document, inserted at `a… |
+| `importProtectedSealDialog` | (全局) | `app/sealdialogs.h` | Adds a protected seal file from another computer (after checking its… |
 | `importXfaData` | easypdf | `core/easypdf/xfa.h` | Replaces the form data. `xml` is a datasets packet as exported, or a… |
 | `insert` | easypdf-cli | `cli/main.cpp` | insert pages of OTHER before AT |
 | `insert-blank` | easypdf-cli | `cli/main.cpp` | insert an A4 page before AT (0 = end) |
@@ -1056,6 +1130,7 @@
 | `pageSize` | Document | `core/easypdf/document.h` | displayed size (rotation applied) |
 | `parsePageRange` | easypdf | `core/easypdf/document.h` | Parse "1-3,5,8-" (1-based, inclusive) into 0-based indices. |
 | `pinnedPages` | PageView | `app/pageview.h` | Pages this view needs parsed: the visible ones +-2 and those holding… |
+| `qrCodeImage` | (全局) | `app/sealdialogs.h` | `text` as a QR code (medium error correction), `scale` pixels a modul… |
 | `rectDrawn` | PageView | `app/pageview.h` | [信号] Crop and FormField tools: a rectangle (page space) was dragged;… |
 | `releasePage` | Document | `core/easypdf/document.h` | Drop one cached page (and its text page), e.g. after a bulk scan visi… |
 | `releasePagesExcept` | Document | `core/easypdf/document.h` | Drops every cached page not in `keep` (sorted or not); bounds memory… |
@@ -1167,7 +1242,7 @@
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
 | `unlockedStampTemplateCount` | easypdf | `core/easypdf/annotprops.h` | Forgets every password given in this session (also done at exit). |
 
-### 文字（63）
+### 文字（65）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1183,6 +1258,7 @@
 | `compareText` | easypdf | `core/easypdf/document.h` | Line-based text comparison of two documents. |
 | `edit-text` | easypdf-cli | `cli/main.cpp` | replace the text of a text object |
 | `editSelectedObjectText` | PageView | `app/pageview.h` | asks for the new text of the selected text object |
+| `fingerprintText` | easypdf | `core/easypdf/sealauth.h` | "AB12 CD34 ..." (upper case, groups of 4) for showing a thumbprint to… |
 | `focusText` | PropertyPanel | `app/propertypanel.h` | new text box / stamp / note: type to replace |
 | `hasSelection` | PageView | `app/pageview.h` |  |
 | `isLatin` | PageView | `app/pageview.h` | True when the built-in Helvetica can show `s` (Latin-1 only); otherwi… |
@@ -1210,6 +1286,7 @@
 | `reloadIfOverBudget` | Document | `core/easypdf/document.h` | Reloads when overParseBudget(). |
 | `reset` | TextSearch | `app/pageview.h` |  |
 | `rowText` | ToolsPanel | `app/toolspanel.h` | The rows shown now: the tools, or the actions of the open tool. |
+| `sealStatusText` | easypdf | `core/easypdf/sealauth.h` | short English message (CLI, logs) |
 | `search` | Document | `core/easypdf/document.h` |  |
 | `search` | easypdf-cli | `cli/main.cpp` | find text |
 | `SearchHit` | easypdf | `core/easypdf/document.h` |  |
@@ -1332,7 +1409,7 @@
 | `takeBookmarkEdits` | Sidebar | `app/sidebar.h` | Edits made since the last call, oldest first, for easypdf::editOutlin… |
 | `writeOutline` | easypdf | `core/easypdf/structure.h` | Replace the outline; an empty list removes it. |
 
-### 安全/加密（34）
+### 安全/加密（43）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1341,10 +1418,13 @@
 | `applyRedactions` | PageView | `app/pageview.h` | objects removed or changed, -1 on failure |
 | `changeStampTemplatePassword` | easypdf | `core/easypdf/annotprops.h` | Sets, changes (`oldPassword` must be right, even when unlocked) or, w… |
 | `clearRedactions` | PageView | `app/pageview.h` |  |
+| `createProtectedSeal` | easypdf | `core/easypdf/sealauth.h` | Encrypts to the authorised certificates, signs with the administrator… |
 | `decrypt` | easypdf-cli | `cli/main.cpp` | remove password |
 | `encrypt` | easypdf-cli | `cli/main.cpp` |  |
 | `isEncrypted` | Document | `core/easypdf/document.h` |  |
 | `LaterChanges` | easypdf | `core/easypdf/signature.h` | Every object that a later incremental update adds or changes is exami… |
+| `loadSealCert` | easypdf | `core/easypdf/sealauth.h` | A certificate from a file: .cer/.crt/.der (DER or PEM) directly; .pfx… |
+| `openProtectedSeal` | easypdf | `core/easypdf/sealauth.h` | Checks the administrator signature and trust, the validity (against t… |
 | `password` | Document | `core/easypdf/document.h` |  |
 | `redact` | Document | `core/easypdf/document.h` | Redaction: permanently removes text, paths and annotations under the… |
 | `redact` | easypdf-cli | `cli/main.cpp` |  |
@@ -1357,6 +1437,12 @@
 | `SanitizeOptions` | easypdf | `core/easypdf/structure.h` |  |
 | `SanitizeReport` | easypdf | `core/easypdf/structure.h` |  |
 | `saveWithQpdf` | Document | `core/easypdf/document.h` |  |
+| `sealDecrypt` | easypdf | `core/easypdf/signature.h` | The OS may ask for the key's PIN / Windows Hello here. *out is wiped… |
+| `sealEncryptTo` | easypdf | `core/easypdf/signature.h` | Bits of the functions the plugin has (loads it; 0 without the plugin). |
+| `SealKeyFunction` | easypdf | `core/easypdf/signature.h` | ------------------------------------------------------------ 0.7 key… |
+| `sealSign` | easypdf | `core/easypdf/signature.h` | Detached CMS over `data` with the plugin's sign() (SHA-256). |
+| `SealUse` | (全局) | `app/sealdialogs.h` | A confirmed use: what stamping and signing it needs. |
+| `setSignApiForTests` | easypdf | `core/easypdf/signature.h` | Tests only: use this EpSignApi instead of the plugin (nullptr: the pl… |
 | `sign` | easypdf-cli | `cli/main.cpp` |  |
 | `signatureCount` | Document | `core/easypdf/document.h` | signature fields with a value (cheap: PDFium only) |
 | `SignatureInfo` | easypdf | `core/easypdf/signature.h` |  |
@@ -1398,7 +1484,7 @@
 | `zoomIn` | PageView | `app/pageview.h` |  |
 | `zoomOut` | PageView | `app/pageview.h` |  |
 
-### 导出/转换（22）
+### 导出/转换（23）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1420,12 +1506,13 @@
 | `saveToMemory` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
 | `saveToolDefaults` | PropertyPanel | `app/propertypanel.h` | Creation-tool defaults, kept in the settings INI ("annotDefaults/<Too… |
 | `scheduleMemoryRelease` | PageView | `app/pageview.h` |  |
+| `sealCreateKey` | easypdf | `core/easypdf/signature.h` | New non-exportable key + self-signed certificate "CN=<commonName>" (w… |
 | `Transform` | easypdf | `core/easypdf/structure.h` | Serialise `doc`, run `fn`, and open the result. |
 | `WriteOptions` | Document | `core/easypdf/document.h` |  |
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（185）
+### 其他（224）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1438,7 +1525,11 @@
 | `attach` | easypdf-cli | `cli/main.cpp` | embed a file |
 | `attach` | ruler | `app/ruler.h` | Adds rulers to `v` (once), removes them; apply() attaches when enable… |
 | `attachTo` | DocTabBar | `app/doctabs.h` | Puts the bar into `strip` (a toolbar row above the main toolbar, obje… |
+| `authorized` | SealSession | `core/easypdf/sealauth.h` | subject of the key used |
+| `authorizedKeys` | easypdf | `core/easypdf/sealauth.h` | The keys the sign plugin lists that may open this seal (certIds), for… |
 | `availablePluginIds` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
+| `base32Decode` | easypdf | `core/easypdf/sealauth.h` | RFC 4648 Base32 (no padding); decoding ignores case, spaces, '-' and… |
+| `base32Encode` | easypdf | `core/easypdf/sealauth.h` | RFC 4648 Base32 (no padding); decoding ignores case, spaces, '-' and… |
 | `bates` | easypdf-cli | `cli/main.cpp` |  |
 | `begin` | starttrace | `app/starttrace.h` | Call first thing in main(); returns whether tracing is on. |
 | `Bytes` | easypdf | `core/easypdf/structure.h` |  |
@@ -1447,12 +1538,17 @@
 | `canRedo` | History | `core/easypdf/document.h` |  |
 | `canUndo` | History | `core/easypdf/document.h` |  |
 | `certs` | easypdf-cli | `cli/main.cpp` | certificates available for signing (store, tokens) |
+| `certSubject` | easypdf | `core/easypdf/sealauth.h` | The subject of a DER certificate as "CN=..., O=..." (most specific fi… |
+| `certThumbprint` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ ce… |
+| `checkSetupCode` | easypdf | `core/easypdf/sealauth.h` | Checks a code during set-up (the phone was scanned): *step = its time… |
 | `clear` | History | `core/easypdf/document.h` |  |
 | `closeButtonHovered` | DocTabBar | `app/doctabs.h` | the mouse is over that tab's close button |
 | `closeTab` | MainWindow | `app/mainwindow.h` | asks to save a modified document; false = cancelled |
 | `collapseRequested` | ToolsPanel | `app/toolspanel.h` | [信号] |
 | `Color` | easypdf | `core/easypdf/document.h` |  |
 | `commonName` | easypdf | `core/easypdf/signature.h` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice… |
+| `confirmed` | SealSession | `core/easypdf/sealauth.h` |  |
+| `confirmSealUse` | easypdf | `core/easypdf/sealauth.h` | Accepts a TOTP code (±1 step, newer than any accepted before) or an u… |
 | `contextMenuRequested` | PageView | `app/pageview.h` | [信号] Right click, Menu key or Shift+F10 (then at the selection, or th… |
 | `conversionFormats` | easypdf | `core/easypdf/convert.h` | "from>to" pairs the plugin can do on this machine right now, e.g. "do… |
 | `createNew` | Document | `core/easypdf/document.h` |  |
@@ -1486,10 +1582,12 @@
 | `History` | easypdf | `core/easypdf/document.h` | Snapshot-based undo/redo history, bounded by steps and by bytes (olde… |
 | `Hooks` | PropertyPanel | `app/propertypanel.h` |  |
 | `hostName` | easypdf | `core/easypdf/seallog.h` | this computer's name ("" if unknown) |
+| `hotpCode` | easypdf | `core/easypdf/sealauth.h` | RFC 4226 HOTP / RFC 6238 TOTP (period 30 s). |
 | `hoveredTab` | DocTabBar | `app/doctabs.h` | -1 = none |
 | `iconDarkMode` | (全局) | `app/icons.h` |  |
 | `iconNames` | (全局) | `app/icons.h` | Every icon name makeIcon() knows (handy for tests / icon sheets). |
 | `Image` | easypdf | `core/easypdf/document.h` | 32-bit BGRA image, top-down rows. |
+| `info` | SealSession | `core/easypdf/sealauth.h` |  |
 | `info` | easypdf-cli | `cli/main.cpp` | document information, outline, labels, annotations |
 | `initLibrary` | easypdf | `core/easypdf/document.h` | Initialises PDFium once for the process. |
 | `installStyle` | theme | `app/theme.h` | Installs the application style. |
@@ -1504,6 +1602,8 @@
 | `LineStyle` | easypdf | `core/easypdf/annotprops.h` |  |
 | `listSigningCerts` | easypdf | `core/easypdf/signature.h` | Certificates the plugin can sign with (Windows certificate store "MY"… |
 | `loadPlugin` | easypdf | `core/easypdf/plugins.h` | Loads plugin `id` once and returns its descriptor, or nullptr (error… |
+| `lockedUntil` | SealSession | `core/easypdf/sealauth.h` | also set when open/confirm say LockedOut |
+| `look` | SealSession | `core/easypdf/sealauth.h` | templateId = the seal id |
 | `MainWindow` | (全局) | `app/mainwindow.h` |  |
 | `makeCloseButton` | DocTabBar | `app/doctabs.h` | A close button for a new tab (the caller connects clicked()). |
 | `makeIcon` | (全局) | `app/icons.h` | Follows the global scheme set with setIconDarkMode() at paint time, s… |
@@ -1517,6 +1617,10 @@
 | `mode` | PropertyPanel | `app/propertypanel.h` |  |
 | `modified` | Document | `core/easypdf/document.h` |  |
 | `name` | DocumentTab | `app/mainwindow.h` | file name, or "Untitled" |
+| `needsCode` | SealSession | `core/easypdf/sealauth.h` | false within everyMinutes of the last code |
+| `newProtectedSealDialog` | (全局) | `app/sealdialogs.h` | Makes a protected seal with the stamp `look`: name, validity, authori… |
+| `NewSeal` | easypdf | `core/easypdf/sealauth.h` |  |
+| `newSealSecrets` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ cr… |
 | `nightMode` | PageView | `app/pageview.h` | Display. |
 | `normalized` | RectF | `core/easypdf/document.h` |  |
 | `of` | ruler | `app/ruler.h` | The rulers of `v` (nullptr when it has none). |
@@ -1526,6 +1630,8 @@
 | `openTool` | ToolsPanel | `app/toolspanel.h` | -1 = the list of all tools |
 | `orientation` | Ruler | `app/ruler.h` |  |
 | `osUserName` | easypdf | `core/easypdf/seallog.h` | the signed-in user's name ("" if unknown) |
+| `otpauthUri` | easypdf | `core/easypdf/sealauth.h` | otpauth://totp/EasyPdf%20Seal:<name>?secret=...&issuer=EasyPdf&digits… |
+| `OtpHash` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ on… |
 | `overParseBudget` | Document | `core/easypdf/document.h` | parsedBytes() above the budget and canReload() |
 | `parseBudget` | Document | `core/easypdf/document.h` | Process-wide budget for parsedBytes() (0 = never reload, the default;… |
 | `pluginAvailable` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
@@ -1538,6 +1644,7 @@
 | `PropertyPanel` | (全局) | `app/propertypanel.h` |  |
 | `props` | PropertyPanel | `app/propertypanel.h` | Fills the widgets; only the fields in p.fields are shown. |
 | `push` | History | `core/easypdf/document.h` | state *before* an edit |
+| `readSealInfo` | easypdf | `core/easypdf/sealauth.h` | The clear part of a seal file (no key needed). verify: also check the… |
 | `readSealLog` | easypdf | `core/easypdf/seallog.h` | Reads every line (oldest first) and checks the chain: *firstBad = ind… |
 | `RectF` | easypdf | `core/easypdf/document.h` |  |
 | `redo` | History | `core/easypdf/document.h` |  |
@@ -1546,9 +1653,25 @@
 | `rowCount` | ToolsPanel | `app/toolspanel.h` | The rows shown now: the tools, or the actions of the open tool. |
 | `Ruler` | ruler | `app/ruler.h` | One strip. Paints from its view's layout (never the document), so it… |
 | `savePng` | Image | `core/easypdf/document.h` |  |
+| `seal-info` | easypdf-cli | `cli/main.cpp` | a protected seal: validity, administrator, authorised |
 | `seal-log` | easypdf-cli | `cli/main.cpp` | list a usage log and check its chain (exit 3: changed) |
+| `sealAdminsDir` | easypdf | `core/easypdf/sealauth.h` | dir>/admins |
+| `SealCert` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ ce… |
+| `sealCertDer` | easypdf | `core/easypdf/signature.h` | Bits of the functions the plugin has (loads it; 0 without the plugin). |
+| `sealCertOfKey` | easypdf | `core/easypdf/sealauth.h` | The certificate of a key the sign plugin lists (certId), or of a .pfx… |
+| `sealFile` | easypdf | `core/easypdf/sealauth.h` | dir>/<name>.stamp, the seal's file as the template list names it |
+| `sealIcon` | (全局) | `app/sealdialogs.h` | The shield-and-key mark of a protected seal in the template list. |
+| `SealInfo` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ re… |
+| `sealKeyFunctions` | easypdf | `core/easypdf/signature.h` | Bits of the functions the plugin has (loads it; 0 without the plugin). |
 | `SealLogEntry` | easypdf | `core/easypdf/seallog.h` |  |
 | `sealLogPath` | (全局) | `app/signdialogs.h` | settings folder>/stamps/usage.log |
+| `sealNameOfId` | easypdf | `core/easypdf/sealauth.h` | The name of the protected seal in `dir` with this id; "" if none. |
+| `sealProblem` | (全局) | `app/sealdialogs.h` | In the UI language. lockedUntil: for LockedOut (Unix seconds). |
+| `SealSecrets` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ cr… |
+| `SealSession` | easypdf | `core/easypdf/sealauth.h` | An opened protected seal. |
+| `SealStatus` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ st… |
+| `sealToolTip` | (全局) | `app/sealdialogs.h` | Validity and authorised people, for the template list. |
+| `sealVerifyWith` | easypdf | `core/easypdf/signature.h` | True when `cms` is a valid signature over `data` by exactly the certi… |
 | `setCurrentIndex` | MainWindow | `app/mainwindow.h` |  |
 | `setDocument` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
 | `setDocument` | Sidebar | `app/sidebar.h` |  |
@@ -1595,6 +1718,8 @@
 | `toolDefaults` | PropertyPanel | `app/propertypanel.h` | Creation-tool defaults, kept in the settings INI ("annotDefaults/<Too… |
 | `tools` | ToolsPanel | `app/toolspanel.h` |  |
 | `ToolsPanel` | (全局) | `app/toolspanel.h` |  |
+| `totpCode` | easypdf | `core/easypdf/sealauth.h` | RFC 4226 HOTP / RFC 6238 TOTP (period 30 s). |
+| `trustSealAdmin` | easypdf | `core/easypdf/sealauth.h` | Trusts an administrator certificate on this computer (after the user… |
 | `unattach` | easypdf-cli | `cli/main.cpp` | remove an embedded file |
 | `undo` | History | `core/easypdf/document.h` | `current` is the present state; returns the state to restore. |
 | `undoSteps` | History | `core/easypdf/document.h` |  |
@@ -1603,6 +1728,7 @@
 | `united` | RectF | `core/easypdf/document.h` |  |
 | `unitName` | ruler | `app/ruler.h` | translated: "Points", "Millimetres", ... |
 | `unitSymbol` | ruler | `app/ruler.h` | "pt", "mm", "cm", "in" |
+| `useProtectedSealDialog` | (全局) | `app/sealdialogs.h` | Picks the key (by itself when the plugin lists only one authorised ke… |
 | `verify` | easypdf-cli | `cli/main.cpp` | check every signature; exit 0 when all are valid |
 | `verifySignatures` | easypdf | `core/easypdf/signature.h` | readSignatures + cryptographic check through the plugin; fills status… |
 | `width` | RectF | `core/easypdf/document.h` |  |

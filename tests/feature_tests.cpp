@@ -4,6 +4,9 @@
 #include <fpdf_formfill.h>
 
 #include "easypdf/annotprops.h"
+#include "easypdf/sealauth.h"
+#include "easypdf/seallog.h"
+#include "easypdf/signature.h"
 #include "fileio.h"
 #include "stampvault.h"
 
@@ -33,6 +36,7 @@
 #include "easypdf/structure.h"
 #include "easypdf/xfa.h"
 #include "test_support.h"
+#include "mock_sign.h"
 
 // --------------------------------------------------------------- helpers
 struct Ln {
@@ -2493,6 +2497,559 @@ TEST(vault_template_timing) {
   std::cerr << "  template open " << ms << " ms; password: " << iters << " iterations, save " << saveMs
             << " ms, open " << pwMs << " ms, unlocked open " << cachedMs << " ms\n";
 }
+
+// ------------------------------------------------------------------ protected seals (0.7)
+// RFC 4226 appendix D, RFC 6238 appendix B (SHA-1 and SHA-256, 8 digits), RFC 4648 Base32.
+TEST(seal_totp_vectors) {
+  const std::string k1 = "12345678901234567890", k256 = "12345678901234567890123456789012";
+  const std::vector<uint8_t> key(k1.begin(), k1.end()), key256(k256.begin(), k256.end());
+  const char* hotp[] = {"755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"};
+  for (int i = 0; i < 10; ++i) CHECK(hotpCode(key, uint64_t(i), 6) == hotp[i]);
+  const struct { int64_t t; const char *sha1, *sha256; } v[] = {
+      {59, "94287082", "46119246"},          {1111111109, "07081804", "68084774"},
+      {1111111111, "14050471", "67062674"},  {1234567890, "89005924", "91819424"},
+      {2000000000, "69279037", "90698825"},  {20000000000LL, "65353130", "77737706"}};
+  for (const auto& x : v) {
+    CHECK(totpCode(key, x.t, 8) == x.sha1);
+    CHECK(totpCode(key256, x.t, 8, OtpHash::Sha256) == x.sha256);
+  }
+  CHECK(totpCode(key, 59, 6) == "287082");
+  const struct { const char *in, *out; } b[] = {{"", ""}, {"f", "MY"}, {"fo", "MZXQ"}, {"foo", "MZXW6"},
+                                               {"foob", "MZXW6YQ"}, {"fooba", "MZXW6YTB"}, {"foobar", "MZXW6YTBOI"}};
+  for (const auto& x : b) {
+    const std::string in = x.in;
+    CHECK(base32Encode(std::vector<uint8_t>(in.begin(), in.end())) == x.out);
+    std::vector<uint8_t> back;
+    CHECK(base32Decode(std::string(x.out) + "======", &back) && std::string(back.begin(), back.end()) == in);
+  }
+  std::vector<uint8_t> back;
+  CHECK(base32Decode("mzxw 6ytb-oi", &back) && std::string(back.begin(), back.end()) == "foobar");
+  CHECK(!base32Decode("MZ1W", &back));
+  const std::string uri = otpauthUri("Contract seal", key, 6);
+  CHECK(uri == "otpauth://totp/EasyPdf%20Seal:Contract%20seal?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+               "&issuer=EasyPdf&algorithm=SHA1&digits=6&period=30");
+}
+
+namespace {
+const int64_t kNow = 1800000000;  // a fixed "now" (2027-01-15) for the seal tests
+
+// Every seal test: a fresh template folder and the mock key functions.
+struct SealFixture : VaultDir {
+  SealFixture() {
+    mockSign::keyFunctions() = true;
+    mockSign::cancelDecrypt() = false;
+    setSignApiForTests(&mockSign::api());
+  }
+  ~SealFixture() { setSignApiForTests(nullptr); }
+  // after a second fixture in the same test: its end removed the mock
+  void again() const { setSignApiForTests(&mockSign::api()); }
+  static SealCert cert(int k) {
+    SealCert c;
+    CHECK(sealCertOfKey(mockSign::kKeys[k].id, "", "", &c));
+    return c;
+  }
+  // Alice and Bob may use it; Carol is the administrator.
+  NewSeal spec(const std::string& name = "Contract seal") const {
+    NewSeal s;
+    s.name = name;
+    s.look = vaultStamp();
+    s.authorized = {cert(0), cert(1)};
+    s.adminCertId = "mock:carol";
+    return s;
+  }
+  SealStatus create(const NewSeal& s, SealSecrets* sec, int64_t now = kNow, std::string* id = nullptr) const {
+    CHECK(newSealSecrets(sec));
+    int64_t step = -1;
+    CHECK(checkSetupCode(*sec, s.digits, totpCode(sec->totp, now, s.digits), now, &step) && step == now / 30);
+    std::string err;
+    const SealStatus st = createProtectedSeal(dir, s, *sec, step, now, id, &err);
+    if (st != SealStatus::Ok) std::cerr << "  create: " << err << "\n";
+    return st;
+  }
+  // Opens with `key` (mock cert id) at `now` and confirms `code` (empty: the current TOTP code).
+  SealStatus use(const SealSecrets& sec, const char* key, int64_t now, std::string code = std::string(),
+                 std::string* auth = nullptr, const std::string& name = "Contract seal") const {
+    SealSession s;
+    SealStatus st = openProtectedSeal(dir, name, key, "", "", now, &s);
+    if (st != SealStatus::Ok) return st;
+    if (code.empty() && s.needsCode()) code = totpCode(sec.totp, now, s.info().digits);
+    return confirmSealUse(dir, s, code, now, auth);
+  }
+};
+
+void flipAt(const std::string& path, size_t at) {
+  std::vector<uint8_t> b;
+  CHECK(fileio::readAll(path, &b) && at < b.size());
+  b[at] ^= 0x01;
+  CHECK(fileio::writeAll(path, b));
+}
+}  // namespace
+
+// Create -> list -> use: the file, its clear info, the look after decryption, the log entry.
+TEST(seal_create_and_use_round_trip) {
+  SealFixture v;
+  SealSecrets sec;
+  std::string id;
+  CHECK(v.create(v.spec(), &sec, kNow, &id) == SealStatus::Ok);
+  CHECK(id.size() == 32 && sec.totp.size() == 20 && sec.recovery.size() == 8);
+  for (const std::string& r : sec.recovery) CHECK(r.size() == 11 && r[5] == '-');
+  // a template like any other in the list, but not to be opened as one
+  StampTemplateInfo ti = stampTemplateInfo(v.dir, "Contract seal");
+  CHECK(ti.exists && ti.protectedSeal && ti.id == id && !ti.hasPassword);
+  AnnotProps look;
+  CHECK(loadStampTemplate(v.dir, "Contract seal", &look, "") == TemplateStatus::ProtectedSeal);
+  CHECK(changeStampTemplatePassword(v.dir, "Contract seal", "", "pw") == TemplateStatus::ProtectedSeal);
+  // the clear part: validity, people, administrator (trusted: made here)
+  SealInfo info;
+  CHECK(readSealInfo(v.file("Contract seal"), sealAdminsDir(v.dir), true, &info) == SealStatus::Ok);
+  CHECK(info.id == id && info.name == "Contract seal" && info.notBefore == kNow && info.notAfter == 0);
+  CHECK(info.digits == 6 && info.everyMinutes == 0 && info.authorized.size() == 2);
+  CHECK(info.authorized[0].subject == "CN=Alice Example, O=Example Works Ltd");
+  CHECK(info.admin.subject == "CN=Carol Example, O=Another Example Co" && info.adminTrusted && info.signatureValid);
+  CHECK(fingerprintText(info.admin.thumbprint).size() == 64 + 15);
+  // the TOTP key and the look are not in the file in the clear
+  std::vector<uint8_t> raw;
+  CHECK(fileio::readAll(v.file("Contract seal"), &raw));
+  const std::string rs(raw.begin(), raw.end());
+  CHECK(rs.find("Sample Seal") == std::string::npos && rs.find("EXAMPLE OFFICE") == std::string::npos);
+  CHECK(rs.find(base32Encode(sec.totp)) == std::string::npos && rs.find(std::string(sec.totp.begin(), sec.totp.end())) == std::string::npos);
+  CHECK(rs.find("Alice Example") != std::string::npos);  // the clear info
+  // use: the key decrypts (each time), then the code
+  const int calls = mockSign::decryptCalls();
+  SealSession s;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 40, &s) == SealStatus::Ok);
+  CHECK(mockSign::decryptCalls() == calls + 1);
+  CHECK(s.look().text == "Sample Seal" && s.look().ringText == "EXAMPLE OFFICE" && s.look().templateId == id);
+  CHECK(s.authorized() == "CN=Bob Example, O=Example Works Ltd" && s.needsCode() && !s.confirmed());
+  std::string auth, err;
+  CHECK(confirmSealUse(v.dir, s, "", kNow + 40, &auth, &err) == SealStatus::WrongCode);  // a code is needed
+  CHECK(confirmSealUse(v.dir, s, totpCode(sec.totp, kNow + 40, 6), kNow + 40, &auth) == SealStatus::Ok);
+  CHECK(auth == "totp" && s.confirmed());
+  // the set-up code (step of kNow) was recorded as used
+  CHECK(v.use(sec, "mock:alice", kNow + 45, totpCode(sec.totp, kNow, 6)) == SealStatus::CodeUsed);
+  // a .pfx key of an authorised person works too (another computer: no certificate store)
+  const std::string pfx = v.dir + "/alice.mockpfx";
+  SealSession s2;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "", pfx, "pw", kNow + 70, &s2) == SealStatus::Ok);
+  CHECK(confirmSealUse(v.dir, s2, totpCode(sec.totp, kNow + 70, 6), kNow + 70, &auth) == SealStatus::Ok);
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "", pfx, "wrong", kNow + 70, &s2) == SealStatus::KeyFailed);
+  // the PIN prompt cancelled
+  mockSign::cancelDecrypt() = true;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 90, &s2, &err) == SealStatus::KeyFailed);
+  CHECK(err == "signing was cancelled");
+  mockSign::cancelDecrypt() = false;
+  // 8 digits
+  NewSeal s8 = v.spec("Eight");
+  s8.digits = 8;
+  SealSecrets sec8;
+  CHECK(v.create(s8, &sec8) == SealStatus::Ok);
+  CHECK(v.use(sec8, "mock:alice", kNow + 30, std::string(), nullptr, "Eight") == SealStatus::Ok);
+  // keys the plugin lists that may open it
+  std::vector<std::string> keys = authorizedKeys(info);
+  CHECK(keys.size() == 2 && keys[0] == "mock:alice" && keys[1] == "mock:bob");
+  // an older plugin: no key functions
+  mockSign::keyFunctions() = false;
+  setSignApiForTests(&mockSign::api());
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 100, &s2) == SealStatus::NoPlugin);
+  CHECK(sealKeyFunctions() == 0);
+}
+
+// Only the certificates the seal names: the administrator is not one, nor is anyone else.
+TEST(seal_unauthorized_key_refused) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  SealSession s;
+  std::string err;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:carol", "", "", kNow + 30, &s, &err) == SealStatus::NotAuthorized);
+  CHECK(err.find("Carol Example") != std::string::npos);
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:nobody", "", "", kNow + 30, &s) == SealStatus::KeyFailed);
+  CHECK(openProtectedSeal(v.dir, "No such seal", "mock:bob", "", "", kNow + 30, &s) == SealStatus::NotFound);
+  SealCert c;
+  CHECK(!sealCertOfKey("mock:nobody", "", "", &c));
+}
+
+// The administrator's signature: every byte is covered; unsigned and look-alike seals are refused.
+TEST(seal_tampered_or_unsigned_refused) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  const std::string path = v.file("Contract seal");
+  std::vector<uint8_t> good;
+  CHECK(fileio::readAll(path, &good));
+  vault::SealFile sf;
+  CHECK(vault::parseSealFile(good, &sf) == TemplateStatus::Ok && sf.cms.size() > 32);
+  SealSession s;
+  // a byte of the header, of a wrap, of the body, of the clear info, of the CMS
+  const std::string info = sf.info;
+  const size_t infoAt = std::string(good.begin(), good.end()).find("auth=");
+  for (size_t at : {size_t(12), size_t(40), sf.signedLen / 2, infoAt + 70, good.size() - 5}) {
+    CHECK(fileio::writeAll(path, good));
+    flipAt(path, at);
+    const SealStatus st = openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s);
+    CHECK(st == SealStatus::BadSignature || st == SealStatus::Damaged);
+  }
+  // the validity extended in the clear info (signature no longer matches)
+  {
+    std::string t(good.begin(), good.end());
+    const size_t u = t.find("until=0");
+    CHECK(u != std::string::npos);
+    t.replace(u, 7, "until=1");
+    CHECK(fileio::writeAll(path, std::vector<uint8_t>(t.begin(), t.end())));
+    CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s) == SealStatus::BadSignature);
+  }
+  // the signature removed
+  std::vector<uint8_t> unsignedFile(good.begin(), good.begin() + long(sf.signedLen));
+  vault::appendSealCms(&unsignedFile, {});
+  CHECK(fileio::writeAll(path, unsignedFile));
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s) == SealStatus::Unsigned);
+  // Bob (authorised, but no administrator) makes his own seal with a TOTP key he knows and puts
+  // it in its place: his certificate is not a trusted administrator here.
+  {
+    SealFixture other;
+    NewSeal fake = other.spec();
+    fake.adminCertId = "mock:bob";
+    SealSecrets fs;
+    CHECK(other.create(fake, &fs) == SealStatus::Ok);
+    std::vector<uint8_t> forged;
+    CHECK(fileio::readAll(other.file("Contract seal"), &forged));
+    CHECK(fileio::writeAll(path, forged));
+    std::string err;
+    CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s, &err) == SealStatus::AdminNotTrusted);
+    // ... nor can he re-sign Carol's seal: the pinned administrator is Carol
+    std::vector<uint8_t> resigned(good.begin(), good.begin() + long(sf.signedLen)), cms;
+    CHECK(sealSign("mock:bob", "", "", resigned, &cms));
+    vault::appendSealCms(&resigned, cms);
+    CHECK(fileio::writeAll(path, resigned));
+    CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s) == SealStatus::BadSignature);
+  }
+  v.again();
+  CHECK(fileio::writeAll(path, good));
+  CHECK(v.use(sec, "mock:bob", kNow + 30) == SealStatus::Ok);
+}
+
+// A seal from another computer: its administrator must be trusted here first.
+TEST(seal_untrusted_admin_refused) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  SealInfo info;
+  CHECK(readSealInfo(v.file("Contract seal"), sealAdminsDir(v.dir), false, &info) == SealStatus::Ok);
+  std::filesystem::remove_all(sealAdminsDir(v.dir));
+  SealInfo again;
+  CHECK(readSealInfo(v.file("Contract seal"), sealAdminsDir(v.dir), true, &again) == SealStatus::Ok);
+  CHECK(!again.adminTrusted && again.signatureValid);
+  SealSession s;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s) == SealStatus::AdminNotTrusted);
+  // a pinned file with other content does not count
+  CHECK(fileio::makeDir(sealAdminsDir(v.dir)));
+  CHECK(fileio::writeAll(sealAdminsDir(v.dir) + "/" + info.admin.thumbprint + ".cer", mockSign::der(1)));
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 30, &s) == SealStatus::AdminNotTrusted);
+  SealCert wrong = info.admin;
+  wrong.der = mockSign::der(1);
+  CHECK(!trustSealAdmin(v.dir, wrong));
+  CHECK(trustSealAdmin(v.dir, info.admin));
+  CHECK(v.use(sec, "mock:bob", kNow + 30) == SealStatus::Ok);
+}
+
+// Validity: not yet valid, expired, permanent.
+TEST(seal_validity_dates) {
+  SealFixture v;
+  NewSeal later = v.spec("Later");
+  later.notBefore = kNow + 86400, later.notAfter = kNow + 2 * 86400;
+  SealSecrets a, b, c;
+  CHECK(v.create(later, &a) == SealStatus::Ok);
+  CHECK(v.use(a, "mock:bob", kNow + 60, std::string(), nullptr, "Later") == SealStatus::NotYetValid);
+  CHECK(v.use(a, "mock:bob", kNow + 86400 + 60, std::string(), nullptr, "Later") == SealStatus::Ok);
+  CHECK(v.use(a, "mock:bob", kNow + 2 * 86400 + 1, std::string(), nullptr, "Later") == SealStatus::Expired);
+  {  // opened just before the end, the code typed just after it
+    SealSecrets e;
+    NewSeal ending = v.spec("Ending");
+    ending.notAfter = kNow + 600;
+    CHECK(v.create(ending, &e) == SealStatus::Ok);
+    SealSession s;
+    CHECK(openProtectedSeal(v.dir, "Ending", "mock:bob", "", "", kNow + 590, &s) == SealStatus::Ok);
+    CHECK(confirmSealUse(v.dir, s, totpCode(e.totp, kNow + 610, 6), kNow + 610, nullptr) == SealStatus::Expired);
+    CHECK(!s.confirmed());
+  }
+  NewSeal bad = v.spec("Bad");
+  bad.notBefore = kNow, bad.notAfter = kNow - 1;
+  std::string err;
+  CHECK(createProtectedSeal(v.dir, bad, a, 0, kNow, nullptr, &err) == SealStatus::WriteFailed);
+  bad.notBefore = -86400, bad.notAfter = 0;  // would be written as "from=-86400", which no reader takes
+  CHECK(createProtectedSeal(v.dir, bad, a, 0, kNow, nullptr, &err) == SealStatus::WriteFailed);
+  CHECK(v.create(v.spec("Forever"), &c) == SealStatus::Ok);
+  const int64_t century = kNow + int64_t(100) * 365 * 86400;
+  CHECK(v.use(c, "mock:alice", century, std::string(), nullptr, "Forever") == SealStatus::Ok);
+}
+
+// A code is accepted once; codes no newer than the last one accepted are refused.
+TEST(seal_replay_refused) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  const std::string code = totpCode(sec.totp, kNow + 90, 6);
+  std::string auth;
+  CHECK(v.use(sec, "mock:bob", kNow + 90, code, &auth) == SealStatus::Ok && auth == "totp");
+  CHECK(v.use(sec, "mock:bob", kNow + 95, code) == SealStatus::CodeUsed);
+  CHECK(v.use(sec, "mock:alice", kNow + 95, code) == SealStatus::CodeUsed);  // by anyone
+  // the previous step's code is within the window but older than the accepted one
+  CHECK(v.use(sec, "mock:bob", kNow + 95, totpCode(sec.totp, kNow + 60, 6)) == SealStatus::CodeUsed);
+  // ±1 step: the next step's code works now, a code 2 steps away does not
+  CHECK(v.use(sec, "mock:bob", kNow + 95, totpCode(sec.totp, kNow + 125, 6)) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:bob", kNow + 130, totpCode(sec.totp, kNow + 190, 6)) == SealStatus::WrongCode);
+  CHECK(v.use(sec, "mock:bob", kNow + 190) == SealStatus::Ok);
+}
+
+// The clock: more than 10 minutes behind the latest use seen -> refused; a little is fine.
+TEST(seal_clock_rollback_refused) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:bob", kNow + 3600) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:bob", kNow + 3600 - 700) == SealStatus::ClockBack);
+  CHECK(v.use(sec, "mock:bob", kNow + 3600 - 300) == SealStatus::CodeUsed);  // within 10 min: an older step
+  CHECK(v.use(sec, "mock:bob", kNow + 3660) == SealStatus::Ok);
+  // an expiry is not undone by setting the clock back: validity uses the latest time seen
+  NewSeal shortSeal = v.spec("Short");
+  shortSeal.notAfter = kNow + 4000;
+  SealSecrets s2;
+  CHECK(v.create(shortSeal, &s2, kNow + 3990) == SealStatus::Ok);  // made at kNow + 3990: seen then
+  CHECK(v.use(s2, "mock:bob", kNow + 3500, s2.recovery[0], nullptr, "Short") == SealStatus::Ok);  // within the slack
+  CHECK(v.use(s2, "mock:bob", kNow + 4100, std::string(), nullptr, "Short") == SealStatus::Expired);
+  CHECK(v.use(s2, "mock:bob", kNow + 3600, s2.recovery[1], nullptr, "Short") == SealStatus::Expired);  // still
+}
+
+// 5 wrong codes lock the seal for 5 minutes (kept on disk); a good code after that works.
+TEST(seal_lockout_after_wrong_codes) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  std::string wrong = totpCode(sec.totp, kNow + 60, 6);
+  wrong[0] = wrong[0] == '9' ? '0' : char(wrong[0] + 1);
+  for (int i = 0; i < 4; ++i) CHECK(v.use(sec, "mock:bob", kNow + 60 + i, wrong) == SealStatus::WrongCode);
+  SealSession s;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 70, &s) == SealStatus::Ok);
+  CHECK(confirmSealUse(v.dir, s, "ABCDE-FGHJK", kNow + 70, nullptr) == SealStatus::LockedOut);  // a wrong recovery code
+  CHECK(s.lockedUntil() == kNow + 70 + 300);
+  const int calls = mockSign::decryptCalls();
+  SealSession s2;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 200, &s2) == SealStatus::LockedOut);
+  CHECK(s2.lockedUntil() == kNow + 370 && mockSign::decryptCalls() == calls);  // no PIN prompt while locked
+  CHECK(v.use(sec, "mock:bob", kNow + 371) == SealStatus::Ok);
+  // the count starts again after a good code
+  for (int i = 0; i < 4; ++i) CHECK(v.use(sec, "mock:bob", kNow + 400, "000000") != SealStatus::LockedOut);
+}
+
+// Each recovery code works once (any case, with or without the dash, O/0 and I/1 alike).
+TEST(seal_recovery_code_once) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  std::string r = sec.recovery[3], typed;
+  for (char c : r)
+    if (c != '-') typed += char(std::tolower(uint8_t(c == '0' ? 'O' : c == '1' ? 'I' : c)));
+  std::string auth;
+  CHECK(v.use(sec, "mock:alice", kNow + 30, typed, &auth) == SealStatus::Ok && auth == "recovery");
+  CHECK(v.use(sec, "mock:alice", kNow + 40, r) == SealStatus::CodeUsed);
+  CHECK(v.use(sec, "mock:bob", kNow + 50, sec.recovery[4], &auth) == SealStatus::Ok && auth == "recovery");
+  CHECK(v.use(sec, "mock:bob", kNow + 60, "22222-22222") == SealStatus::WrongCode);
+}
+
+// "A code once within N minutes": later uses on this computer by the same key need no code.
+TEST(seal_policy_code_once_per_minutes) {
+  SealFixture v;
+  NewSeal s = v.spec();
+  s.everyMinutes = 10;
+  SealSecrets sec;
+  CHECK(v.create(s, &sec) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:bob", kNow + 60) == SealStatus::Ok);
+  const int calls = mockSign::decryptCalls();
+  SealSession a;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 300, &a) == SealStatus::Ok);
+  CHECK(!a.needsCode() && mockSign::decryptCalls() == calls + 1);  // the key is still needed
+  std::string auth;
+  CHECK(confirmSealUse(v.dir, a, "", kNow + 300, &auth) == SealStatus::Ok && auth == "totp-recent");
+  SealSession b;  // another person's key: a code of their own
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:alice", "", "", kNow + 310, &b) == SealStatus::Ok && b.needsCode());
+  SealSession c;  // 10 minutes after the code
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 60 + 600, &c) == SealStatus::Ok && c.needsCode());
+  CHECK(confirmSealUse(v.dir, c, "", kNow + 660, &auth) == SealStatus::WrongCode);
+  // every use (the default)
+  SealSecrets sec2;
+  CHECK(v.create(v.spec("Every use"), &sec2) == SealStatus::Ok);
+  CHECK(v.use(sec2, "mock:bob", kNow + 60, std::string(), nullptr, "Every use") == SealStatus::Ok);
+  SealSession d;
+  CHECK(openProtectedSeal(v.dir, "Every use", "mock:bob", "", "", kNow + 70, &d) == SealStatus::Ok && d.needsCode());
+}
+
+// The local use record is MAC'd: an edited record is refused, not silently reset.
+TEST(seal_state_tamper_refused) {
+  SealFixture v;
+  SealSecrets sec;
+  CHECK(v.create(v.spec(), &sec) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:bob", kNow + 60) == SealStatus::Ok);
+  const std::string st = v.dir + "/.sealstate";
+  std::vector<uint8_t> b;
+  CHECK(fileio::readAll(st, &b));
+  std::string t(b.begin(), b.end());
+  const size_t sp = t.find(' ', t.find('\n') + 1);  // the last step of the first seal
+  CHECK(sp != std::string::npos);
+  t[sp + 1] = t[sp + 1] == '1' ? '2' : '1';
+  CHECK(fileio::writeAll(st, std::vector<uint8_t>(t.begin(), t.end())));
+  SealSession s;
+  CHECK(openProtectedSeal(v.dir, "Contract seal", "mock:bob", "", "", kNow + 90, &s) == SealStatus::StateDamaged);
+  CHECK(fileio::writeAll(st, b));
+  CHECK(v.use(sec, "mock:bob", kNow + 90) == SealStatus::Ok);
+}
+
+// Certificates from files (DER, PEM) and their subjects; a seal records them as given.
+TEST(seal_certificate_files) {
+  SealFixture v;
+  const std::vector<uint8_t> der = mockSign::der(2);
+  CHECK(certSubject(der) == "CN=Carol Example, O=Another Example Co");
+  CHECK(certSubject({0x30, 0x03, 0x30, 0x01}).empty() && certSubject({}).empty());
+  for (size_t n = 0; n < der.size(); ++n) certSubject(std::vector<uint8_t>(der.begin(), der.begin() + long(n)));  // no overread
+  CHECK(fileio::writeAll(v.dir + "/carol.cer", der));
+  SealCert c;
+  CHECK(loadSealCert(v.dir + "/carol.cer", "", &c) && c.subject == certSubject(der) && c.thumbprint == certThumbprint(der));
+  // PEM
+  static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string pem = "-----BEGIN CERTIFICATE-----\n";
+  for (size_t i = 0; i < der.size(); i += 3) {
+    const uint32_t x = uint32_t(der[i]) << 16 | (i + 1 < der.size() ? uint32_t(der[i + 1]) << 8 : 0) |
+                       (i + 2 < der.size() ? der[i + 2] : 0);
+    pem += b64[x >> 18], pem += b64[x >> 12 & 63];
+    pem += i + 1 < der.size() ? b64[x >> 6 & 63] : '=';
+    pem += i + 2 < der.size() ? b64[x & 63] : '=';
+    if (i % 48 == 45) pem += '\n';
+  }
+  pem += "\n-----END CERTIFICATE-----\n";
+  CHECK(fileio::writeAll(v.dir + "/carol.pem", std::vector<uint8_t>(pem.begin(), pem.end())));
+  SealCert p;
+  CHECK(loadSealCert(v.dir + "/carol.pem", "", &p) && p.der == der);
+  CHECK(fileio::writeAll(v.dir + "/junk.cer", std::vector<uint8_t>{'h', 'i'}));
+  CHECK(!loadSealCert(v.dir + "/junk.cer", "", &p));
+  // a .pfx through the plugin
+  CHECK(loadSealCert(v.dir + "/bob.mockpfx.p12", "pw", &p) == false);  // the mock knows *.mockpfx only
+  NewSeal s = v.spec();
+  s.authorized = {c};  // Carol from a .cer file (no private key needed to authorise her)
+  SealSecrets sec;
+  CHECK(v.create(s, &sec) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:carol", kNow + 30) == SealStatus::Ok);
+  CHECK(v.use(sec, "mock:bob", kNow + 60) == SealStatus::NotAuthorized);
+}
+
+// The use is recorded in the signature (/EasyPdfSeal /Seal /Authorized /Auth) and the log (auth).
+TEST(seal_records_in_signature_and_log) {
+  SealFixture v;
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  AnnotProps p = vaultStamp();
+  p.rect = RectF{300, 400, 300, 400};
+  CHECK(d->addAnnot(0, p) == 0);
+  d->renderPage(0, 0.25f);
+  SignOptions o;
+  o.certId = "mock:bob";
+  o.page = 0, o.sealAnnot = 0;
+  o.sealText = "EXAMPLE OFFICE Sample Seal", o.sealTemplate = "0123456789abcdef0123456789abcdef";
+  o.sealId = o.sealTemplate, o.sealAuthorized = "CN=Bob Example, O=Example Works Ltd", o.sealAuth = "totp";
+  std::vector<uint8_t> out;
+  std::string err;
+  CHECK(signPdf(d->saveToMemory(false), o, &out, &err));
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(out, &sigs, &err) && sigs.size() == 1);
+  if (sigs.size() == 1) {
+    CHECK(sigs[0].seal && sigs[0].signatureValid && sigs[0].sealId == o.sealId);
+    CHECK(sigs[0].sealAuthorized == o.sealAuthorized && sigs[0].sealAuth == "totp");
+    CHECK(sigs[0].signer == "CN=Bob Example, O=Example Works Ltd");
+  }
+  // usage log: the auth field is a 9th field, older lines without it still check
+  const std::string log = v.dir + "/usage.log";
+  SealLogEntry a, b;
+  a.file = "a.pdf", a.page = 1, a.result = "signed";
+  b = a, b.templateId = o.sealId, b.cert = o.sealAuthorized, b.auth = "recovery";
+  CHECK(appendSealLog(log, a) && appendSealLog(log, b) && appendSealLog(log, a));
+  std::vector<SealLogEntry> back;
+  int bad = 0;
+  CHECK(readSealLog(log, &back, &bad) && bad == -1 && back.size() == 3);
+  if (back.size() == 3) CHECK(back[0].auth.empty() && back[1].auth == "recovery" && back[1].templateId == o.sealId);
+  std::vector<uint8_t> raw;
+  CHECK(fileio::readAll(log, &raw));
+  std::string t(raw.begin(), raw.end());
+  t.replace(t.find("\trecovery\t"), 10, "\ttotp\t\t\t\t");
+  t.erase(t.find("\ttotp\t") + 6, 3);
+  CHECK(fileio::writeAll(log, std::vector<uint8_t>(t.begin(), t.end())));
+  CHECK(readSealLog(log, &back, &bad) && bad == 1);
+}
+
+// EASYPDF_WRITE_SEAL_FIXTURE=<dir>: writes tests/data/seal (a signed seal and its trusted
+// administrator) for tests/cli_tests.sh. Run once by hand; the files are kept in the repository.
+TEST(seal_write_cli_fixture) {
+  const char* out = std::getenv("EASYPDF_WRITE_SEAL_FIXTURE");
+  if (!out || !*out) return;
+  SealFixture v;
+  NewSeal s = v.spec("Sample seal");
+  s.notAfter = kNow + 365 * 86400;
+  SealSecrets sec;
+  // signed by the real plugin when it has the key functions (the CLI then checks the signature),
+  // by the mock otherwise
+  setSignApiForTests(nullptr);
+  const unsigned need = kSealCertDer | kSealEncryptTo | kSealVerifyWith;
+  if (signPluginAvailable() && (sealKeyFunctions() & need) == need) {
+    SealCert alice;
+    CHECK(sealCertOfKey("", std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12", "test123", &alice));
+    s.authorized = {alice};
+    s.adminCertId.clear(), s.adminPfx = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12", s.adminPassword = "test123";
+  } else {
+    v.again();
+  }
+  CHECK(v.create(s, &sec) == SealStatus::Ok);
+  std::filesystem::create_directories(std::string(out) + "/admins");
+  std::filesystem::copy_file(v.file("Sample seal"), std::string(out) + "/Sample seal.stamp",
+                             std::filesystem::copy_options::overwrite_existing);
+  for (const auto& e : std::filesystem::directory_iterator(sealAdminsDir(v.dir)))
+    std::filesystem::copy_file(e.path(), std::string(out) + "/admins/" + e.path().filename().string(),
+                               std::filesystem::copy_options::overwrite_existing);
+}
+
+// The real sign plugin (Mbed TLS / CryptoAPI) with the test certificate, when it has the 0.7 key
+// functions: RSA-OAEP wraps, a CMS admin signature, decrypt with the .pfx.
+TEST(seal_real_plugin_round_trip) {
+  setSignApiForTests(nullptr);
+  if (!signPluginAvailable() || (sealKeyFunctions() & (kSealCertDer | kSealEncryptTo | kSealDecrypt | kSealVerifyWith)) !=
+                                    (kSealCertDer | kSealEncryptTo | kSealDecrypt | kSealVerifyWith)) {
+    std::cout << "  (skipped: the sign plugin has no 0.7 key functions)\n";
+    return;
+  }
+  VaultDir v;
+  const std::string pfx = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12";
+  SealCert alice;
+  std::string err;
+  CHECK(sealCertOfKey("", pfx, "test123", &alice, &err));
+  CHECK(alice.subject.find("CN=Alice 123") != std::string::npos);
+  NewSeal s;
+  s.name = "Real seal";
+  s.look = vaultStamp();
+  s.authorized = {alice};
+  s.adminPfx = pfx, s.adminPassword = "test123";
+  SealSecrets sec;
+  CHECK(newSealSecrets(&sec));
+  const SealStatus made = createProtectedSeal(v.dir, s, sec, 0, kNow, nullptr, &err);
+  if (made != SealStatus::Ok && err.find("0xc0000002") != std::string::npos) {  // STATUS_NOT_IMPLEMENTED: Wine has no bcrypt OAEP
+    std::cout << "  (skipped: this Windows has no RSA-OAEP in bcrypt, as under Wine)\n";
+    return;
+  }
+  CHECK(made == SealStatus::Ok);
+  if (!err.empty()) std::cerr << "  " << err << "\n";
+  SealSession ss;
+  CHECK(openProtectedSeal(v.dir, "Real seal", "", pfx, "test123", kNow + 30, &ss, &err) == SealStatus::Ok);
+  CHECK(ss.look().text == "Sample Seal");
+  std::string auth;
+  CHECK(confirmSealUse(v.dir, ss, totpCode(sec.totp, kNow + 30, 6), kNow + 30, &auth) == SealStatus::Ok);
+  CHECK(openProtectedSeal(v.dir, "Real seal", "", pfx, "wrong", kNow + 60, &ss) == SealStatus::KeyFailed);
+}
+
 #endif
 
 // The 0.4 stamps and text boxes (no stored props) are still editable.

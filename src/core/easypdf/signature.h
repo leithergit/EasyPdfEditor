@@ -54,6 +54,10 @@ struct SignOptions {
   // Usage record, written (and signed) as /EasyPdfSeal in the signature dictionary; empty
   // values are left out. sealHost only when the user chose to record it.
   std::string sealTemplate, sealText, sealUser, sealHost;
+  // 0.7 protected seal: its id, the subject of the authorized certificate that opened it (and
+  // signs), and how the use was confirmed ("totp", "totp-recent", "recovery"). /Seal, /Authorized
+  // and /Auth in /EasyPdfSeal.
+  std::string sealId, sealAuthorized, sealAuth;
 };
 // Signs `in` (the bytes of a saved, unencrypted PDF) and appends the signature as an
 // incremental update. *out = in + update.
@@ -114,6 +118,7 @@ struct SignatureInfo {
   // /EasyPdfSeal of a seal (stamp and sign); seal is false when the signature has none.
   bool seal = false;
   std::string sealTemplate, sealText, sealUser, sealHost;
+  std::string sealId, sealAuthorized, sealAuth;  // 0.7 protected seals
 };
 
 // Lists the signature fields that hold a signature, in the order of the form's field tree.
@@ -122,5 +127,34 @@ std::vector<SignatureInfo> readSignatures(const std::vector<uint8_t>& pdf, std::
 // Returns false (error set) when the plugin is missing; sigs are still listed then.
 bool verifySignatures(const std::vector<uint8_t>& pdf, std::vector<SignatureInfo>* sigs,
                       std::string* error = nullptr);
+
+// ------------------------------------------------------------ 0.7 key functions (protected seals)
+// Thin wrappers over the sign plugin's EpSignApi key functions (src/plugin/easypdf_plugin.h,
+// ABI 2). Each returns false with *error set when the plugin is missing, is older (the function
+// is NULL) or the call fails. Key: certId from listSigningCerts, or empty with pfxPath+password.
+enum SealKeyFunction : unsigned {
+  kSealCertDer = 1, kSealEncryptTo = 2, kSealDecrypt = 4, kSealVerifyWith = 8, kSealCreateKey = 16
+};
+// Bits of the functions the plugin has (loads it; 0 without the plugin).
+unsigned sealKeyFunctions();
+bool sealCertDer(const std::string& certId, const std::string& pfxPath, const std::string& password,
+                 std::vector<uint8_t>* der, std::string* error = nullptr);
+bool sealEncryptTo(const std::vector<uint8_t>& certDer, const std::vector<uint8_t>& in, std::vector<uint8_t>* out,
+                   std::string* error = nullptr);
+// The OS may ask for the key's PIN / Windows Hello here. *out is wiped by the caller.
+bool sealDecrypt(const std::string& certId, const std::string& pfxPath, const std::string& password,
+                 const std::vector<uint8_t>& in, std::vector<uint8_t>* out, std::string* error = nullptr);
+// Detached CMS over `data` with the plugin's sign() (SHA-256).
+bool sealSign(const std::string& certId, const std::string& pfxPath, const std::string& password,
+              const std::vector<uint8_t>& data, std::vector<uint8_t>* cms, std::string* error = nullptr);
+// True when `cms` is a valid signature over `data` by exactly the certificate `certDer`.
+bool sealVerifyWith(const std::vector<uint8_t>& cms, const std::vector<uint8_t>& data,
+                    const std::vector<uint8_t>& certDer, std::string* error = nullptr);
+// New non-exportable key + self-signed certificate "CN=<commonName>" (where: 0 TPM if present,
+// 1 TPM only, 2 software). *certId as listSigningCerts gives it.
+bool sealCreateKey(const std::string& commonName, int where, std::string* certId, bool* onTpm,
+                   std::string* error = nullptr);
+// Tests only: use this EpSignApi instead of the plugin (nullptr: the plugin again).
+void setSignApiForTests(const void* api);
 
 }  // namespace easypdf

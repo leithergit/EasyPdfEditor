@@ -33,6 +33,8 @@ class PropertyPanel : public QWidget {
     std::function<void()> snapshot;          // undo step: once when an editing burst starts
     std::function<void(int page)> changed;   // after a successful set (repaint that page)
     std::function<void(PageView::Tool, const easypdf::AnnotProps&)> defaultsChanged;
+    // A protected seal (0.7) was chosen: checks, stamp and sign (page < 0: no stamp selected).
+    std::function<void(const QString& name, int page, int index)> useSeal;
   };
   enum class Mode { None, Annotation, NotEditable, Defaults };
   // Edits of the same field within this time are one undo step.
@@ -88,6 +90,8 @@ class PropertyPanel : public QWidget {
   void deleteTemplate();
   void changeTemplatePassword();
   void lockTemplates();
+  void newSeal();
+  void importSeal();
   void updateTemplateActions();
   void setFontCombo(const std::string& file);
 
@@ -115,7 +119,7 @@ class PropertyPanel : public QWidget {
   QSpinBox* rotation_;
   QLineEdit *ringText_, *subText_;
   QToolButton *saveTemplate_, *deleteTemplate_, *templateMenu_;
-  QAction *lockTemplates_, *changePassword_;
+  QAction *lockTemplates_, *changePassword_, *newSeal_, *importSeal_;
   QWidget *rotationRow_, *templateRow_;
   std::vector<std::pair<uint32_t, QWidget*>> rows_;  // form rows by field
   uint32_t shown_ = 0;

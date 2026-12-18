@@ -8,7 +8,10 @@
 #include "convertdialogs.h"
 #include "easypdf/annotprops.h"
 #include "mainwindow.h"
+#include "easypdf/sealauth.h"
 #include "ocrdialogs.h"
+#include "propertypanel.h"
+#include "sealdialogs.h"
 #include "signdialogs.h"
 
 using namespace easypdf;
@@ -82,6 +85,12 @@ void MainWindow::stampAndSign(int page, int index) {
                              tr("Select a stamp on the page first (or right-click it), then choose Stamp and Sign."));
     return;
   }
+  // a stamp from a protected seal (e.g. pasted): only with the seal's own checks
+  const std::string seal = sealNameOfId(sealDir().toStdString(), props.templateId);
+  if (!seal.empty()) {
+    useProtectedSeal(QString::fromStdString(seal), page, index);
+    return;
+  }
   SealRequest r;
   r.page = page;
   r.annot = index;
@@ -92,6 +101,71 @@ void MainWindow::stampAndSign(int page, int index) {
   if (signDocumentDialog(this, d, cur_->path, &signedPath, page, nullptr, cjkFont_, &r))
     openResult(signedPath);  // the sealed copy (or this tab, sealed in place)
 }
+
+void MainWindow::useProtectedSeal(const QString& name, int page, int index) {
+  if (!cur_) return;
+  Document& d = *cur_->doc;
+  const QString title = tr("Use Protected Seal");
+  if (d.isEncrypted()) {
+    QMessageBox::information(this, title, tr("Password-protected documents cannot be signed. Remove the password first, then sign."));
+    return;
+  }
+  SealUse use;
+  if (!useProtectedSealDialog(this, sealDir(), name, &use)) return;
+  // what to put back afterwards: the file itself when the tab is untouched
+  const bool reopen = d.canReload() && !cur_->path.isEmpty();
+  std::vector<uint8_t> before;
+  if (!reopen) before = d.saveToMemory();
+  const bool wasDirty = cur_->dirty, wasModified = d.modified();
+  AnnotProps p;
+  bool onStamp = false;
+  if (page >= 0)
+    for (const AnnotInfo& a : d.annotations(page))
+      if (a.index == index) onStamp = a.type == AnnotType::Stamp;
+  std::string err;
+  bool placed = false;
+  if (onStamp && d.annotProps(page, index, &p) && !p.isTextBox) {
+    PropertyPanel::mergeStyle(&p, use.look, ~0u, true);
+    p.templateId = use.look.templateId;
+    placed = d.setAnnotProps(page, index, p, &err);
+  } else {  // a new stamp in the middle of the current page, at its natural size
+    page = view_->currentPage();
+    const SizeF ps = d.pageSize(page);
+    p = use.look;
+    p.rect = RectF{ps.width / 2, ps.height / 2, ps.width / 2, ps.height / 2};
+    index = d.addAnnot(page, p, &err);
+    placed = index >= 0;
+  }
+  if (placed) {
+    d.setModified(true);
+    SealRequest r;
+    r.page = page;
+    r.annot = index;
+    r.text = sealText(p, std::string());
+    r.templateId = use.sealId;
+    r.use = &use;
+    QString signedPath;
+    const bool ok = signDocumentDialog(this, d, cur_->path, &signedPath, page, nullptr, cjkFont_, &r);
+    p.text.assign(p.text.size(), '\0');
+    std::unique_ptr<Document> back = reopen ? Document::open(cur_->path.toStdString(), d.password())
+                                            : Document::openMemory(std::move(before), d.password());
+    if (back) {
+      setDocument(std::move(back), cur_->path, true);
+      cur_->doc->setModified(wasModified);
+      cur_->dirty = wasDirty;
+      updateTitle();
+      updateActions();
+    } else {
+      cur_->doc->removeAnnotation(page, index);  // at least not the look, unsigned
+      view_->invalidatePage(page);
+    }
+    if (ok) openResult(signedPath);
+    return;
+  }
+  QMessageBox::warning(this, title, tr("The seal could not be put on the page: %1").arg(QString::fromStdString(err)));
+}
+
+QString MainWindow::sealDir() const { return panel_ ? panel_->templateDir() : PropertyPanel::defaultTemplateDir(); }
 
 void MainWindow::showSealLog() { showSealLogDialog(this); }
 

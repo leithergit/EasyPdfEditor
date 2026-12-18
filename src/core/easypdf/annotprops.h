@@ -84,6 +84,7 @@ enum class TemplateStatus : uint8_t {
   Damaged,        // changed or broken file (fails its integrity check)
   Unsupported,    // made by a newer version, or this build has no encryption (no qpdf)
   WriteFailed,
+  ProtectedSeal,  // 0.7: a protected seal, used through easypdf/sealauth.h only
 };
 // The status as a short English message (for the CLI and logs).
 const char* templateStatusText(TemplateStatus s);
@@ -115,6 +116,7 @@ struct StampTemplateInfo {
   bool unlocked = false;  // its password was given (or it was saved) in this session
   bool plain = false;     // a 0.5 template, not yet encrypted
   std::string id;         // 32 hex digits (empty for plain templates)
+  bool protectedSeal = false;  // 0.7: needs an authorised key and a code (easypdf/sealauth.h)
 };
 StampTemplateInfo stampTemplateInfo(const std::string& dir, const std::string& name);
 // Sets, changes (`oldPassword` must be right, even when unlocked) or, with `newPassword`

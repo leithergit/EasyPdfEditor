@@ -1,6 +1,7 @@
 // EasyPdf Editor - seal usage log. See easypdf/seallog.h.
 //
-// Line: time TAB file TAB page TAB template TAB text TAB cert TAB user TAB result TAB h1:<hex>
+// Line: time TAB file TAB page TAB template TAB text TAB cert TAB user TAB result [TAB auth]
+// TAB m1:<hex> (auth since 0.7, only when set)
 // (fields escaped: \\ \t \n \r). h1 = SHA-256(previous line's tag + "\n" + the line before
 // its tag), "" before the first line.
 #include "easypdf/seallog.h"
@@ -84,6 +85,7 @@ std::string body(SealLogEntry& e) {
     if (i) o += '\t';
     o += f[i] ? escape(*f[i]) : std::to_string(e.page);
   }
+  if (!e.auth.empty()) o += '\t' + escape(e.auth);
   return o;
 }
 
@@ -178,24 +180,32 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
   uint8_t key[32];
   const bool keyed = vault::sealLogKey(folderOf(path), key);
   bool sawKeyed = false;  // after the first keyed line, unkeyed ones do not count
+  // With a key here, unkeyed lines count only when the first keyed line after them checks (its
+  // HMAC covers their chain); otherwise anyone could rewrite the whole log as "h1:" lines.
+  int firstUnkeyed = -1;
+  bool vouched = false;
   for (const std::string& ln : lines(data)) {
     std::vector<std::string> f;
     size_t start = 0;
     for (size_t i = 0; i <= ln.size(); ++i)
       if (i == ln.size() || ln[i] == '\t') f.push_back(ln.substr(start, i - start)), start = i + 1;
     SealLogEntry e;
-    bool good = f.size() == 9;
+    bool good = f.size() == 9 || f.size() == 10;
     if (good) {
       std::string* to[8];
       fields(e, to);
       for (int i = 0; i < 8; ++i)
         if (to[i]) *to[i] = unescape(f[size_t(i)]);
       e.page = std::atoi(f[2].c_str());
-      const bool m = f[8].compare(0, 3, "m1:") == 0;
+      const std::string& tag = f.back();
+      if (f.size() == 10) e.auth = unescape(f[8]);
+      const bool m = tag.compare(0, 3, "m1:") == 0;
+      const std::string line = ln.substr(0, ln.size() - tag.size() - 1);
+      good = m ? keyed && chainTag(prev, line, key) == tag : !sawKeyed && chainTag(prev, line, nullptr) == tag;
+      if (m && !sawKeyed) vouched = good;
+      if (!m && firstUnkeyed < 0) firstUnkeyed = int(out->size());
       sawKeyed = sawKeyed || m;
-      const std::string line = ln.substr(0, ln.size() - f[8].size() - 1);
-      good = m ? keyed && chainTag(prev, line, key) == f[8] : !sawKeyed && chainTag(prev, line, nullptr) == f[8];
-      prev = f[8];
+      prev = tag;
     } else {
       e.result = unescape(ln);  // not a log line: shown as it is
       prev = ln;
@@ -203,6 +213,7 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
     if (!good && *firstBad < 0) *firstBad = int(out->size());
     out->push_back(std::move(e));
   }
+  if (keyed && firstUnkeyed >= 0 && !vouched && (*firstBad < 0 || firstUnkeyed < *firstBad)) *firstBad = firstUnkeyed;
   vault::wipe(key, sizeof key);
   return true;
 }

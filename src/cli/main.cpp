@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -15,6 +16,7 @@
 #include "easypdf/document.h"
 #include "easypdf/signature.h"
 #include "easypdf/ocr.h"
+#include "easypdf/sealauth.h"
 #include "easypdf/seallog.h"
 #include "easypdf/structure.h"
 #include "easypdf/xfa.h"
@@ -385,6 +387,9 @@ Digital signatures (need the "sign" plugin in plugins/sign next to the program)
                                         sign with a stamp as the visible seal (default: the
                                         page's top stamp); --log appends to a usage log
   seal-log FILE                         list a usage log and check its chain (exit 3: changed)
+  seal-info FILE.stamp [--admins DIR]   a protected seal: validity, administrator, authorised
+                                        people; trusted when its administrator is in DIR (default:
+                                        the admins folder beside it). Exit 3: bad signature / untrusted
   verify IN                             check every signature; exit 0 when all are valid
 )";
 }
@@ -1310,6 +1315,38 @@ static int run(int argc, char** argv) {
     return 0;
   }
 
+  if (cmd == "seal-info") {
+    if (!need(1)) return 1;
+    std::string admins = a.get("admins");
+    if (admins.empty()) {
+      const size_t slash = p[0].find_last_of("/\\");
+      admins = sealAdminsDir(slash == std::string::npos ? "." : p[0].substr(0, slash));
+    }
+    const bool check = (sealKeyFunctions() & kSealVerifyWith) != 0;
+    SealInfo i;
+    std::string err;
+    const SealStatus st = readSealInfo(p[0], admins, check, &i, &err);
+    if (st != SealStatus::Ok) return fail(err.empty() ? sealStatusText(st) : err);
+    auto day = [](int64_t t) {
+      const std::time_t tt = std::time_t(t);
+      const std::tm* g = std::gmtime(&tt);  // null for a year out of range (unchecked files too)
+      char b[32];
+      if (!g || !std::strftime(b, sizeof b, "%Y-%m-%d %H:%M UTC", g)) return std::to_string(t) + " (Unix time)";
+      return std::string(b);
+    };
+    std::cout << "seal:        " << i.name << "\nid:          " << i.id << "\nvalid:       from " << day(i.notBefore)
+              << (i.notAfter ? " until " + day(i.notAfter) : std::string(", permanent")) << "\ncode:        "
+              << i.digits << " digits, "
+              << (i.everyMinutes ? "once per " + std::to_string(i.everyMinutes) + " min of use" : std::string("every use"))
+              << "\nadmin:       " << i.admin.subject << "\nfingerprint: " << fingerprintText(i.admin.thumbprint)
+              << "\ntrusted:     " << (i.adminTrusted ? "yes" : "no") << "\nsignature:   "
+              << (!check ? "not checked (the sign plugin has no key functions)" : i.signatureValid ? "valid" : "INVALID")
+              << "\n";
+    for (size_t k = 0; k < i.authorized.size(); ++k)
+      std::cout << (k ? "             " : "authorised:  ") << i.authorized[k].subject << "\n";
+    return (check && !i.signatureValid) || !i.adminTrusted ? 3 : 0;
+  }
+
   if (cmd == "verify") {
     if (!need(1)) return 1;
     Bytes in;
@@ -1335,6 +1372,9 @@ static int run(int argc, char** argv) {
         std::cout << "  seal:      " << s.sealText << (s.sealTemplate.empty() ? "" : " [" + s.sealTemplate + "]")
                   << (s.sealUser.empty() ? "" : ", used by " + s.sealUser)
                   << (s.sealHost.empty() ? "" : " on " + s.sealHost) << "\n";
+      if (!s.sealId.empty())
+        std::cout << "  protected: seal " << s.sealId << ", authorised " << s.sealAuthorized << ", auth=" << s.sealAuth
+                  << "\n";
       if (s.laterChanges == LaterChanges::Signatures) std::cout << "  later:     only signatures were added\n";
       if (!s.message.empty()) std::cout << "  note:      " << s.message << "\n";
       if (s.status != SignatureStatus::Valid) ++bad;

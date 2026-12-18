@@ -6,7 +6,7 @@
 // File "<name>.stamp" (integers little-endian):
 //   0   8  magic "EPSTAMP\x1A"
 //   8   1  version (1)
-//   9   1  flags (0)
+//   9   1  flags (0; 1: protected seal, 0.7, see below and sealauth.cpp)
 //   10  16 template id (random; the body repeats it as "id=")
 //   26  1  number of key wraps (1..8), then per wrap: kind (1), group (1), length (2), data
 //       16 CTR nonce
@@ -31,6 +31,15 @@
 // A wrap of the machine file or the password: KEK from its secret and a random salt,
 //   enc = share XOR HMAC(KEK, "pad"), tag = HMAC(KEK, "tag" || enc)[0..16]
 // (a wrong tag: wrong password, or for a matching key id, a damaged file).
+//
+// Protected seals (0.7, flags 1): group 0 only, opened by certificate wraps (kind 5: SHA-256 of
+// the authorised certificate, then the share encrypted to its public key by the sign plugin's
+// encryptTo; any one authorised private key opens it). After the MAC a clear trailer:
+//        4 info length, info (UTF-8 key=value: validity, authorised people, ...)
+//        4 admin certificate length, its DER
+//        4 CMS length, CMS: the admin's detached signature over every byte before this length.
+// Such a file is never opened as a template (TemplateStatus::ProtectedSeal): sealauth.cpp
+// checks the signature, the validity and the code first.
 //
 // Opened passwords are remembered in memory (the password share, keyed by id and salt) until
 // lockStampTemplates() or exit; key buffers are wiped after use.
@@ -281,9 +290,11 @@ using vault::wipe;
 const uint8_t kMagic[8] = {'E', 'P', 'S', 'T', 'A', 'M', 'P', 0x1A};
 constexpr uint8_t kVersion = 1;
 // Wrap kinds. 3 is kept for a macOS Keychain wrap; unknown kinds are skipped when reading.
-enum : uint8_t { kWrapMachineFile = 1, kWrapDpapi = 2, kWrapPassword = 4 };
+enum : uint8_t { kWrapMachineFile = 1, kWrapDpapi = 2, kWrapPassword = 4, kWrapCertificate = 5 };
+constexpr uint8_t kFlagSeal = 1;
 constexpr size_t kMaxBody = 65536, kMaxFile = 1 << 20;
-constexpr int kMaxGroups = 4, kMaxWraps = 8;
+constexpr int kMaxGroups = 4, kMaxWraps = 16;
+constexpr size_t kMaxTrailerPart = 65536;
 constexpr uint32_t kMinIterations = 1000, kMaxIterations = 10000000;
 const char kKeyLabel[] = "EasyPdf stamp key v1";
 
@@ -297,7 +308,8 @@ struct Header {
   uint8_t id[16] = {0};
   std::vector<Wrap> wraps;
   int groups = 0;
-  size_t nonceAt = 0, bodyAt = 0, bodyLen = 0, macAt = 0;
+  uint8_t flags = 0;
+  size_t nonceAt = 0, bodyAt = 0, bodyLen = 0, macAt = 0, trailerAt = 0;  // trailer: seals only
 };
 
 bool fail(std::string* err, const std::string& msg) {
@@ -327,7 +339,8 @@ bool isEncrypted(const std::vector<uint8_t>& f) { return f.size() >= 8 && std::m
 
 TemplateStatus parse(const std::vector<uint8_t>& f, Header* h) {
   if (f.size() < 27 || !isEncrypted(f)) return TemplateStatus::Damaged;
-  if (f[8] != kVersion) return TemplateStatus::Unsupported;
+  if (f[8] != kVersion || f[9] > kFlagSeal) return TemplateStatus::Unsupported;
+  h->flags = f[9];
   std::memcpy(h->id, &f[10], 16);
   size_t p = 26;
   const int count = f[p++];
@@ -351,9 +364,16 @@ TemplateStatus parse(const std::vector<uint8_t>& f, Header* h) {
   h->nonceAt = p;
   h->bodyLen = get32(&f[p + 16]);
   p += 20;
-  if (h->bodyLen > kMaxBody || f.size() - p != h->bodyLen + 32) return TemplateStatus::Damaged;
+  const bool seal = h->flags & kFlagSeal;
+  if (h->bodyLen > kMaxBody || f.size() - p < h->bodyLen + 32 || (!seal && f.size() - p != h->bodyLen + 32))
+    return TemplateStatus::Damaged;
   h->bodyAt = p;
   h->macAt = p + h->bodyLen;
+  h->trailerAt = h->macAt + 32;
+  // A seal has certificate wraps only (one group); a template none.
+  for (const Wrap& w : h->wraps)
+    if (seal != (w.kind == kWrapCertificate) || (seal && (w.group != 0 || w.data.size() < 33)))
+      return TemplateStatus::Damaged;
   return TemplateStatus::Ok;
 }
 
@@ -710,6 +730,33 @@ TemplateStatus openFile(const std::string& dir, const std::vector<uint8_t>& f, c
   return TemplateStatus::Ok;
 }
 
+// The file up to and including its MAC: header, wraps, encrypted body.
+std::vector<uint8_t> assemble(const uint8_t id[16], uint8_t flags, const std::vector<Wrap>& wraps,
+                              const uint8_t nonce[16], const std::string& body, const std::vector<Key>& shares) {
+  std::vector<uint8_t> f(kMagic, kMagic + 8);
+  f.push_back(kVersion);
+  f.push_back(flags);
+  append(f, id, 16);
+  f.push_back(uint8_t(wraps.size()));
+  for (const Wrap& w : wraps) {
+    f.push_back(w.kind), f.push_back(w.group);
+    put16(f, uint32_t(w.data.size()));
+    append(f, w.data.data(), w.data.size());
+  }
+  append(f, nonce, 16);
+  put32(f, uint32_t(body.size()));
+  const size_t bodyAt = f.size();
+  append(f, body.data(), body.size());
+  uint8_t encKey[32], macKey[32], mac[32];
+  contentKeys(shares, encKey, macKey);
+  if (!body.empty()) vault::aes256Ctr(encKey, nonce, &f[bodyAt], body.size());
+  vault::hmacSha256(macKey, 32, f.data(), f.size(), mac);
+  append(f, mac, 32);
+  wipe(encKey, sizeof encKey);
+  wipe(macKey, sizeof macKey);
+  return f;
+}
+
 // Writes an encrypted template (replacing `path` only once the new file is complete).
 TemplateStatus writeFile(const std::string& dir, const std::string& path, const std::string& body,
                          const uint8_t id[16], const std::string& password, std::string* err) {
@@ -743,27 +790,7 @@ TemplateStatus writeFile(const std::string& dir, const std::string& path, const 
     put32(w.data, iterations);
     append(w.data, salt, 16), append(w.data, enc, 32), append(w.data, tag, 16);
   }
-  std::vector<uint8_t> f(kMagic, kMagic + 8);
-  f.push_back(kVersion);
-  f.push_back(0);
-  append(f, id, 16);
-  f.push_back(uint8_t(wraps.size()));
-  for (const Wrap& w : wraps) {
-    f.push_back(w.kind), f.push_back(w.group);
-    put16(f, uint32_t(w.data.size()));
-    append(f, w.data.data(), w.data.size());
-  }
-  append(f, nonce, 16);
-  put32(f, uint32_t(body.size()));
-  const size_t bodyAt = f.size();
-  append(f, body.data(), body.size());
-  uint8_t encKey[32], macKey[32], mac[32];
-  contentKeys(shares, encKey, macKey);
-  if (!body.empty()) vault::aes256Ctr(encKey, nonce, &f[bodyAt], body.size());
-  vault::hmacSha256(macKey, 32, f.data(), f.size(), mac);
-  append(f, mac, 32);
-  wipe(encKey, sizeof encKey);
-  wipe(macKey, sizeof macKey);
+  std::vector<uint8_t> f = assemble(id, 0, wraps, nonce, body, shares);
   const bool ok = fileio::writeReplacing(path, f);
   unlocked().dropId(id);
   if (ok && groups > 1) unlocked().put(cacheKey(id, salt), shares[1].data());
@@ -825,6 +852,8 @@ TemplateStatus loadTemplate(const std::string& dir, const std::string& name, Ann
     if (out) *out = std::move(p);
     return st;
   }
+  if (f.size() > 9 && (f[9] & kFlagSeal))
+    return status(err, TemplateStatus::ProtectedSeal, "a protected seal: it needs an authorised key and a code");
   std::string text;
   uint8_t fid[16];
   st = openFile(dir, f, password, useCache, &text, fid, err);
@@ -852,6 +881,7 @@ const char* templateStatusText(TemplateStatus s) {
     case TemplateStatus::Damaged: return "the template file was changed or damaged";
     case TemplateStatus::Unsupported: return "the template was made by a newer version, or encryption is not available";
     case TemplateStatus::WriteFailed: return "cannot write the template";
+    case TemplateStatus::ProtectedSeal: return "a protected seal: it needs an authorised key and a code";
   }
   return "";
 }
@@ -895,6 +925,7 @@ StampTemplateInfo stampTemplateInfo(const std::string& dir, const std::string& n
   Header h;
   if (parse(f, &h) != TemplateStatus::Ok) return info;
   info.id = hex(h.id, 16);
+  info.protectedSeal = (h.flags & kFlagSeal) != 0;
   for (const Wrap& w : h.wraps)
     if (w.kind == kWrapPassword && w.data.size() == 68) {
       info.hasPassword = true;
@@ -919,6 +950,91 @@ TemplateStatus changeStampTemplatePassword(const std::string& dir, const std::st
 
 void lockStampTemplates() { unlocked().clear(); }
 int unlockedStampTemplateCount() { return unlocked().size(); }
+
+// ------------------------------------------------------------------ protected seal files
+bool vault::buildSealFile(const uint8_t id[16], const uint8_t share[32], const std::vector<SealWrap>& wraps,
+                          const std::string& body, const std::string& info, const std::vector<uint8_t>& adminDer,
+                          std::vector<uint8_t>* out) {
+  if (!available() || wraps.empty() || int(wraps.size()) > kMaxWraps || body.size() > kMaxBody ||
+      info.size() > kMaxTrailerPart || adminDer.empty() || adminDer.size() > kMaxTrailerPart)
+    return false;
+  std::vector<Wrap> ws;
+  for (const SealWrap& s : wraps) {
+    if (s.enc.empty() || s.enc.size() > 4096) return false;
+    Wrap w;
+    w.kind = kWrapCertificate, w.group = 0;
+    append(w.data, s.thumb, 32), append(w.data, s.enc.data(), s.enc.size());
+    ws.push_back(std::move(w));
+  }
+  uint8_t nonce[16];
+  if (!randomBytes(nonce, sizeof nonce)) return false;
+  std::vector<Key> shares(1);
+  std::memcpy(shares[0].data(), share, 32);
+  *out = assemble(id, kFlagSeal, ws, nonce, body, shares);
+  wipe(shares[0].data(), 32);
+  put32(*out, uint32_t(info.size()));
+  append(*out, info.data(), info.size());
+  put32(*out, uint32_t(adminDer.size()));
+  append(*out, adminDer.data(), adminDer.size());
+  return true;
+}
+
+void vault::appendSealCms(std::vector<uint8_t>* f, const std::vector<uint8_t>& cms) {
+  put32(*f, uint32_t(cms.size()));
+  append(*f, cms.data(), cms.size());
+}
+
+TemplateStatus vault::parseSealFile(const std::vector<uint8_t>& f, SealFile* out) {
+  Header h;
+  if (f.size() > kMaxFile) return TemplateStatus::Damaged;
+  TemplateStatus st = parse(f, &h);
+  if (st != TemplateStatus::Ok) return st;
+  if (!(h.flags & kFlagSeal)) return TemplateStatus::NotFound;  // a template, not a seal
+  std::memcpy(out->id, h.id, 16);
+  out->wraps.clear();
+  for (const Wrap& w : h.wraps) {
+    SealWrap s;
+    std::memcpy(s.thumb, w.data.data(), 32);
+    s.enc.assign(w.data.begin() + 32, w.data.end());
+    out->wraps.push_back(std::move(s));
+  }
+  // u32 + part, three times; each bounded by what is left
+  size_t p = h.trailerAt;
+  auto part = [&](std::vector<uint8_t>* v) {
+    if (f.size() - p < 4) return false;
+    const size_t n = get32(&f[p]);
+    p += 4;
+    if (n > kMaxTrailerPart || f.size() - p < n) return false;
+    v->assign(f.begin() + long(p), f.begin() + long(p + n));
+    p += n;
+    return true;
+  };
+  std::vector<uint8_t> info;
+  if (!part(&info) || !part(&out->adminDer)) return TemplateStatus::Damaged;
+  out->signedLen = p;
+  if (!part(&out->cms) || p != f.size()) return TemplateStatus::Damaged;
+  out->info.assign(info.begin(), info.end());
+  return TemplateStatus::Ok;
+}
+
+bool vault::openSealBody(const std::vector<uint8_t>& f, const uint8_t share[32], std::string* body) {
+  Header h;
+  if (parse(f, &h) != TemplateStatus::Ok || !(h.flags & kFlagSeal)) return false;
+  std::vector<Key> shares(1);
+  std::memcpy(shares[0].data(), share, 32);
+  uint8_t encKey[32], macKey[32], mac[32];
+  contentKeys(shares, encKey, macKey);
+  wipe(shares[0].data(), 32);
+  hmacSha256(macKey, 32, f.data(), h.macAt, mac);
+  const bool good = equalConstTime(mac, &f[h.macAt], 32);
+  wipe(macKey, sizeof macKey);
+  if (good) {
+    body->assign(f.begin() + long(h.bodyAt), f.begin() + long(h.macAt));
+    if (!body->empty()) aes256Ctr(encKey, &f[h.nonceAt], reinterpret_cast<uint8_t*>(&(*body)[0]), body->size());
+  }
+  wipe(encKey, sizeof encKey);
+  return good;
+}
 
 bool vault::sealLogKey(const std::string& dir, uint8_t key[32]) {
   if (!available()) return false;

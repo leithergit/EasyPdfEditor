@@ -80,6 +80,19 @@ inline void remove(const std::string& path) {
 #endif
 }
 
+// Creates the folder `dir` (its parent must exist); true when it exists afterwards.
+inline bool makeDir(const std::string& dir) {
+#ifdef _WIN32
+  const std::wstring w = widen(dir);
+  if (CreateDirectoryW(w.c_str(), nullptr)) return true;
+  const DWORD a = GetFileAttributesW(w.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+  struct stat st;
+  return ::mkdir(dir.c_str(), 0700) == 0 || (stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
+#endif
+}
+
 // Names in `dir` (no "." entries): sub-folders when `dirs`, otherwise files.
 inline std::vector<std::string> listDir(const std::string& dir, bool dirs) {
   std::vector<std::string> out;
