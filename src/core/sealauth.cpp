@@ -82,6 +82,10 @@ bool unhex(const std::string& s, Bytes* out) {
   }
   return true;
 }
+// A typed code against the expected one, without an early exit on the first different digit.
+bool sameCode(const std::string& a, const std::string& b) {
+  return a.size() == b.size() && vault::equalConstTime(a.data(), b.data(), a.size());
+}
 std::string oneLine(std::string s) {
   for (char& c : s)
     if (c == '\n' || c == '\r') c = ' ';
@@ -225,7 +229,7 @@ std::string infoText(const SealInfo& i) {
 }
 
 bool parseInt(const std::string& v, int64_t* out) {
-  if (v.empty() || v.size() > 19) return false;
+  if (v.empty() || v.size() > 18) return false;  // fits int64_t
   int64_t x = 0;
   for (char c : v) {
     if (c < '0' || c > '9') return false;
@@ -617,7 +621,7 @@ bool newSealSecrets(SealSecrets* out) {
 bool checkSetupCode(const SealSecrets& s, int digits, const std::string& code, int64_t now, int64_t* step) {
   for (int d = -1; d <= 1; ++d) {
     const int64_t st = now / kPeriod + d;
-    if (st >= 0 && code == hotpCode(s.totp, uint64_t(st), digits)) {
+    if (st >= 0 && sameCode(code, hotpCode(s.totp, uint64_t(st), digits))) {
       if (step) *step = st;
       return true;
     }
@@ -655,9 +659,10 @@ SealStatus createProtectedSeal(const std::string& dir, const NewSeal& s, const S
   const std::string path = stampTemplatePath(dir, s.name);
   if (path.empty()) return fail(err, SealStatus::WriteFailed, "invalid seal name");
   if ((s.digits != 6 && s.digits != 8) || s.everyMinutes < 0 || s.everyMinutes > 1440 || secrets.totp.size() != 20 ||
-      int(secrets.recovery.size()) != kRecoveryCodes || (s.notAfter && s.notAfter < s.notBefore))
+      int(secrets.recovery.size()) != kRecoveryCodes || s.notBefore < 0 || s.notAfter < 0 ||
+      (s.notAfter && s.notAfter < s.notBefore))
     return fail(err, SealStatus::WriteFailed, "invalid seal settings");
-  if (!(sealKeyFunctions() & (kSealCertDer | kSealEncryptTo)))
+  if ((sealKeyFunctions() & (kSealCertDer | kSealEncryptTo)) != (kSealCertDer | kSealEncryptTo))
     return fail(err, SealStatus::NoPlugin, "the sign plugin is missing or too old");
   SealInfo info;
   info.name = s.name;
@@ -821,18 +826,20 @@ SealStatus openProtectedSeal(const std::string& dir, const std::string& name, co
   if (good) {
     size_t at = sf.info.size();
     while (good && at < sep + 1) {
-      const size_t nl = body.find('\n', at);
-      const std::string line = body.substr(at, nl - at);
+      const size_t nl = body.find('\n', at), eq = body.find('=', at);
+      const std::string k = eq < nl ? body.substr(at, eq - at) : std::string();
+      std::string v = eq < nl ? body.substr(eq + 1, nl - eq - 1) : std::string();
       at = nl + 1;
       Bytes b;
-      if (line.compare(0, 5, "totp=") == 0) good = unhex(line.substr(5), &totp) && totp.size() >= 10;
-      else if (line.compare(0, 6, "rsalt=") == 0) good = unhex(line.substr(6), &salt) && salt.size() == 16;
-      else if (line.compare(0, 3, "rc=") == 0) {
-        good = unhex(line.substr(3), &b) && b.size() == 16;
-        rc.push_back(line.substr(3));
+      if (k == "totp") good = unhex(v, &totp) && totp.size() >= 10;
+      else if (k == "rsalt") good = unhex(v, &salt) && salt.size() == 16;
+      else if (k == "rc") {
+        good = unhex(v, &b) && b.size() == 16;
+        rc.push_back(v);
       }
       else good = false;
       wipeBytes(b);
+      wipeStr(v);  // the TOTP key in hex
     }
     std::string lookText = body.substr(sep + 4);
     good = good && !totp.empty() && rc.size() <= 32 && stampTemplateFromText(lookText, &out->look_) &&
@@ -868,6 +875,8 @@ SealStatus confirmSealUse(const std::string& dir, SealSession& s, const std::str
     s.lockedUntil_ = e.lockedUntil;
     return fail(err, SealStatus::LockedOut, "too many wrong codes");
   }
+  if (s.info_.notAfter && std::max(now, e.latest) > s.info_.notAfter)  // expired since it was opened
+    return fail(err, SealStatus::Expired, "the seal has expired");
   std::string code;
   for (char c : code0)
     if (c != ' ') code += c;
@@ -880,15 +889,14 @@ SealStatus confirmSealUse(const std::string& dir, SealSession& s, const std::str
     if (!recent) return fail(err, SealStatus::WrongCode, "enter the code");
     how = "totp-recent";
   } else if (digitsOnly && int(code.size()) == s.info_.digits) {
-    const Bytes key(s.totp_.begin(), s.totp_.end());
+    Bytes key(s.totp_.begin(), s.totp_.end());
     int64_t hit = -1;
     for (int d = 1; d >= -1; --d) {
       const int64_t step = now / kPeriod + d;
-      if (step >= 0 && hotpCode(key, uint64_t(step), s.info_.digits) == code) hit = step;
+      if (step >= 0 && sameCode(hotpCode(key, uint64_t(step), s.info_.digits), code)) hit = step;
       if (hit >= 0) break;
     }
-    Bytes k = key;
-    wipeBytes(k);
+    wipeBytes(key);
     if (hit < 0) wrong = true;
     else if (hit <= e.step) return fail(err, SealStatus::CodeUsed, "this code was already used; wait for the next one");
     else e.step = hit, e.codeAt = now, e.key = s.keyTag_, how = "totp";

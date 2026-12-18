@@ -1329,8 +1329,9 @@ static int run(int argc, char** argv) {
     if (st != SealStatus::Ok) return fail(err.empty() ? sealStatusText(st) : err);
     auto day = [](int64_t t) {
       const std::time_t tt = std::time_t(t);
+      const std::tm* g = std::gmtime(&tt);  // null for a year out of range (unchecked files too)
       char b[32];
-      std::strftime(b, sizeof b, "%Y-%m-%d %H:%M UTC", std::gmtime(&tt));
+      if (!g || !std::strftime(b, sizeof b, "%Y-%m-%d %H:%M UTC", g)) return std::to_string(t) + " (Unix time)";
       return std::string(b);
     };
     std::cout << "seal:        " << i.name << "\nid:          " << i.id << "\nvalid:       from " << day(i.notBefore)

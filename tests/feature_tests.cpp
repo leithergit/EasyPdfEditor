@@ -2762,9 +2762,21 @@ TEST(seal_validity_dates) {
   CHECK(v.use(a, "mock:bob", kNow + 60, std::string(), nullptr, "Later") == SealStatus::NotYetValid);
   CHECK(v.use(a, "mock:bob", kNow + 86400 + 60, std::string(), nullptr, "Later") == SealStatus::Ok);
   CHECK(v.use(a, "mock:bob", kNow + 2 * 86400 + 1, std::string(), nullptr, "Later") == SealStatus::Expired);
+  {  // opened just before the end, the code typed just after it
+    SealSecrets e;
+    NewSeal ending = v.spec("Ending");
+    ending.notAfter = kNow + 600;
+    CHECK(v.create(ending, &e) == SealStatus::Ok);
+    SealSession s;
+    CHECK(openProtectedSeal(v.dir, "Ending", "mock:bob", "", "", kNow + 590, &s) == SealStatus::Ok);
+    CHECK(confirmSealUse(v.dir, s, totpCode(e.totp, kNow + 610, 6), kNow + 610, nullptr) == SealStatus::Expired);
+    CHECK(!s.confirmed());
+  }
   NewSeal bad = v.spec("Bad");
   bad.notBefore = kNow, bad.notAfter = kNow - 1;
   std::string err;
+  CHECK(createProtectedSeal(v.dir, bad, a, 0, kNow, nullptr, &err) == SealStatus::WriteFailed);
+  bad.notBefore = -86400, bad.notAfter = 0;  // would be written as "from=-86400", which no reader takes
   CHECK(createProtectedSeal(v.dir, bad, a, 0, kNow, nullptr, &err) == SealStatus::WriteFailed);
   CHECK(v.create(v.spec("Forever"), &c) == SealStatus::Ok);
   const int64_t century = kNow + int64_t(100) * 365 * 86400;
