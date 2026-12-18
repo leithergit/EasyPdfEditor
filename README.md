@@ -50,7 +50,6 @@
 技术栈：C++17 + PDFium（BSD/Apache）+ Qt 6.12 Widgets（LGPL，动态链接）+ qpdf（Apache）+ HarfBuzz（MIT），全部可用于商业产品。
 
 - 功能规划与开发计划：[docs/PLAN.md](docs/PLAN.md)
-- 与 Foxit PDF Editor 2023 逐项对照：[docs/FOXIT_COMPARISON.md](docs/FOXIT_COMPARISON.md)
 - 开发规则（第一条：快速、短小精悍）：[docs/DEV_RULES.md](docs/DEV_RULES.md)，函数索引：[docs/FUNCTION_INDEX.md](docs/FUNCTION_INDEX.md)
 - 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
 - 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
