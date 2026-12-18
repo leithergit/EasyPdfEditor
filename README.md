@@ -34,7 +34,7 @@
   - 数字签名：签署与验证（Windows 用系统证书库，含智能卡；也可用 .pfx/.p12），插件 0.03 MB（Linux 0.2 MB）
   - OCR：扫描件转可搜索 PDF、查看识别文字，中英文，插件约 6 MB（含模型）
   - Office 互转：Word/Excel/PPT/WPS 转 PDF（调用电脑上已有的 Office、WPS 或 LibreOffice）；PDF 转 DOCX/XLSX/PPTX/RTF/HTML/TXT（自带），插件约 0.2 MB
-  - XFA 表单：静态 XFA 表单直接填写；动态 XFA 表单导出/导入数据、排版成普通页面（排版引擎约 33 MB，需另下载放进插件文件夹）
+  - XFA 表单：静态 XFA 表单直接填写；动态 XFA 表单导出/导入数据、排版成普通页面（排版引擎另有一个包 `plugin-xfa-engine`，Windows 13.2 MB，解压到程序目录即可，也可在插件文件夹里运行 fetch-pdfium-xfa 脚本下载）
 - **命令行**：`easypdf-cli` 可批量完成以上大多数操作（`easypdf-cli` 不带参数可看用法）
 
 | 标签页和所有工具 | 属性面板和图章 |
@@ -55,7 +55,7 @@
 - 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
 - 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-下载包（在 dist/ 目录，0.7.0）：Windows x64 免安装 zip 15.64 MB（解压后 35.9 MB），Linux x86-64 tar.xz 16.64 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB、数字签名 0.019 MB（Windows 大小；受保护印章需要 0.7 的数字签名插件）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
+下载包（在 dist/ 目录，0.7.0）：Windows x64 免安装 zip 15.64 MB（解压后 35.9 MB），Linux x86-64 tar.xz 16.64 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB（排版引擎 13.2 MB）、数字签名 0.019 MB（Windows 大小；受保护印章需要 0.7 的数字签名插件）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
 
 快速构建（Linux）：
 
