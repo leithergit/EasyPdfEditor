@@ -60,7 +60,7 @@
 - 构建、测试、打包和体积数据：[docs/BUILD.md](docs/BUILD.md)
 - 第三方许可证：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-下载包（在 dist/ 目录，0.7.0）：Windows x64 免安装 zip 15.64 MB（解压后 35.9 MB），Linux x86-64 tar.xz 16.64 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB（排版引擎 13.2 MB）、数字签名 0.019 MB（Windows 大小；受保护印章需要 0.7 的数字签名插件）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
+下载包（在 dist/ 目录，0.7.1）：Windows x64 免安装 zip 15.65 MB（解压后 35.9 MB），Linux x86-64 tar.xz 16.63 MB；插件包另外下载：OCR 4.2 MB、Office 0.11 MB、XFA 0.11 MB（排版引擎 13.2 MB）、数字签名 0.019 MB（Windows 大小；受保护印章需要 0.7 的数字签名插件）。全部免安装，不写注册表（设置保存在用户配置目录的 INI 文件里）。Windows 包是在 Linux 上交叉编译的，已在 Wine 里测试，还没在真正的 Windows 上运行过。
 
 快速构建（Linux）：
 
