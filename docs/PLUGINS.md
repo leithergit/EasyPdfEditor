@@ -245,6 +245,8 @@ pdfium-binaries 提供编译好的版本（Apache-2.0 打包；PDFium BSD-3/Apac
 release 下载 `pdfium-v8-<系统>-<架构>.tgz`。只往插件文件夹里放一个文件，不安装。
 `EASYPDF_XFA_PDFIUM` 可直接指定引擎文件。
 
+也可直接下载引擎包 `EasyPdfEditor-<版本>-plugin-xfa-engine-windows-x64.zip`（13.2 MB，解压后 32.6 MB）或 `...-linux-x86_64.tar.xz`（10.3 MB），解压到程序目录，和其他插件包一样。引擎包由 `scripts/package-xfa-engine.sh win|linux 包.nupkg` 从同一个 NuGet 包生成，校验与 fetch 脚本相同的 SHA-256。
+
 结果是“看得到、能打印”的静态副本（每页一张 150 dpi 图片，文字不可选）；数据的修改通过
 导出/导入 XML 完成。真正在界面里交互填写动态表单需要把 XFA 引擎放进程序内部，代价见上表，
 暂不做。
