@@ -1269,6 +1269,7 @@ std::vector<AnnotInfo> Document::annotations(int index) {
     };
     info.contents = getStr("Contents");
     info.author = getStr("T");
+    info.locked = FPDFAnnot_GetFlags(a) & FPDF_ANNOT_FLAG_LOCKED;
     FPDFPage_CloseAnnot(a);
     out.push_back(std::move(info));
   }
@@ -1350,6 +1351,30 @@ bool Document::setAnnotationContents(int index, int annotIndex, const std::strin
   if (!a) return false;
   auto w = utf8ToUtf16(text);
   bool ok = FPDFAnnot_SetStringValue(a, "Contents", wide(w));
+  FPDFPage_CloseAnnot(a);
+  if (ok) modified_ = true;
+  return ok;
+}
+
+bool Document::setAnnotationLocked(int index, int annotIndex, bool locked) {
+  FPDF_PAGE p = page(index);
+  FPDF_ANNOTATION a = p ? FPDFPage_GetAnnot(p, annotIndex) : nullptr;
+  if (!a) return false;
+  const int f = FPDFAnnot_GetFlags(a);
+  const bool ok = FPDFAnnot_SetFlags(a, locked ? f | FPDF_ANNOT_FLAG_LOCKED : f & ~FPDF_ANNOT_FLAG_LOCKED);
+  FPDFPage_CloseAnnot(a);
+  if (ok) modified_ = true;
+  return ok;
+}
+
+bool Document::setLinkRect(int index, int annotIndex, RectF r) {
+  FPDF_PAGE p = page(index);
+  FPDF_ANNOTATION a = p ? FPDFPage_GetAnnot(p, annotIndex) : nullptr;
+  if (!a) return false;
+  r = r.normalized();
+  const FS_RECTF fr{r.left, r.top, r.right, r.bottom};
+  const bool ok = FPDFAnnot_GetSubtype(a) == FPDF_ANNOT_LINK &&
+                  !(FPDFAnnot_GetFlags(a) & FPDF_ANNOT_FLAG_LOCKED) && FPDFAnnot_SetRect(a, &fr);
   FPDFPage_CloseAnnot(a);
   if (ok) modified_ = true;
   return ok;
@@ -1542,7 +1567,8 @@ FPDF_PAGEOBJECT makeText(FPDF_DOCUMENT doc, const std::string& utf8, float size,
 }
 
 bool Document::addText(int index, PointF baseline, const std::string& utf8, float fontSize, Color c,
-                       const std::string& fontFile, float rotationDeg, std::string* error) {
+                       const std::string& fontFile, float rotationDeg, std::string* error,
+                       bool markAdded) {
   FPDF_PAGE p = page(index);
   if (!p) return false;
   FPDF_PAGEOBJECT obj = makeText(doc_, utf8, fontSize, c, fontFile, error);
@@ -1550,8 +1576,29 @@ bool Document::addText(int index, PointF baseline, const std::string& utf8, floa
   double rad = rotationDeg * M_PI / 180.0;
   double cs = std::cos(rad), sn = std::sin(rad);
   FPDFPageObj_Transform(obj, cs, sn, -sn, cs, baseline.x, baseline.y);
+  if (markAdded) FPDFPageObj_AddMark(obj, kAddedMark);  // the Select tool can pick it (0.7.1)
   FPDFPage_InsertObject(p, obj);
   return commitPage(index);
+}
+
+bool hasAddedMark(FPDF_PAGEOBJECT o) {
+  for (int i = 0, n = FPDFPageObj_CountMarks(o); i < n; ++i) {
+    unsigned short buf[32];
+    unsigned long len = 0;
+    if (!FPDFPageObjMark_GetName(FPDFPageObj_GetMark(o, i), buf, sizeof buf, &len) || len != 26)
+      continue;
+    bool same = true;
+    for (int k = 0; k < 12 && same; ++k) same = buf[k] == static_cast<unsigned char>(kAddedMark[k]);
+    if (same) return true;
+  }
+  return false;
+}
+
+bool Document::isAddedText(int index, int obj) {
+  FPDF_PAGE p = page(index);
+  if (!p || obj < 0 || obj >= FPDFPage_CountObjects(p)) return false;
+  FPDF_PAGEOBJECT o = FPDFPage_GetObject(p, obj);
+  return FPDFPageObj_GetType(o) == FPDF_PAGEOBJ_TEXT && hasAddedMark(o);
 }
 
 static FPDF_BITMAP toBitmap(const Image& img, float opacity, std::vector<uint8_t>* storage) {

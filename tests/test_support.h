@@ -39,8 +39,8 @@ static std::unique_ptr<Document> makeTextDoc(int pages = 3) {
   auto d = Document::createNew();
   for (int i = 0; i < pages; ++i) {
     d->insertBlankPage(i, 612, 792);
-    d->addText(i, {72, 700}, "Hello World page " + std::to_string(i + 1), 24, {0, 0, 0, 255});
-    d->addText(i, {72, 650}, "The quick brown fox jumps over the lazy dog", 14, {0, 0, 0, 255});
+    d->addText(i, {72, 700}, "Hello World page " + std::to_string(i + 1), 24, {0, 0, 0, 255}, {}, 0.f, nullptr, false);
+    d->addText(i, {72, 650}, "The quick brown fox jumps over the lazy dog", 14, {0, 0, 0, 255}, {}, 0.f, nullptr, false);
   }
   return Document::openMemory(d->saveToMemory());
 }

@@ -743,11 +743,27 @@ bool AnnotShape::readForeign(FPDF_ANNOTATION a, AnnotProps* p) const {
 namespace {
 
 // Square and Circle annotations (one class, `ellipse` picks the outline).
+// A pen that maps every point through m before handing it on (affine maps keep Bezier curves exact).
+struct MappedPen : Pen {
+  Pen& out;
+  Matrix m;
+  MappedPen(Pen& o, const Matrix& mm) : out(o), m(mm) {}
+  void move(float x, float y) override { PointF q = m.map({x, y}); out.move(q.x, q.y); }
+  void line(float x, float y) override { PointF q = m.map({x, y}); out.line(q.x, q.y); }
+  void curve(float x1, float y1, float x2, float y2, float x3, float y3) override {
+    PointF a = m.map({x1, y1}), b = m.map({x2, y2}), c = m.map({x3, y3});
+    out.curve(a.x, a.y, b.x, b.y, c.x, c.y);
+  }
+  void close() override { out.close(); }
+};
+
+// Rectangle / ellipse. Rotated (0.7.1) like stamps: rect is the unrotated box, /Rect the
+// rotated bounding box.
 class BoxShape : public AnnotShape {
  public:
   explicit BoxShape(bool ellipse) : ellipse_(ellipse) {}
   uint32_t fields() const override {
-    return kFieldColor | kFieldFill | kFieldOpacity | kFieldWidth | kFieldLineStyle;
+    return kFieldColor | kFieldFill | kFieldOpacity | kFieldWidth | kFieldLineStyle | kFieldRotation;
   }
   FPDF_ANNOTATION_SUBTYPE subtype(const AnnotProps&) const override {
     return ellipse_ ? FPDF_ANNOT_CIRCLE : FPDF_ANNOT_SQUARE;
@@ -758,15 +774,18 @@ class BoxShape : public AnnotShape {
     if (r.width() < 1 || r.height() < 1) return fail(err, "the shape is too small");
     const float w = std::max(0.f, p.width);
     setStyleKeys(a, p, true, true);
-    setRect(a, r);
+    const Matrix m = rotation(p.rotation, {(r.left + r.right) / 2, (r.top + r.bottom) / 2});
+    setRect(a, p.rotation != 0 ? mappedBox(m, r) : r);
     StreamPen s;
+    MappedPen mp(s, m);
+    Pen& pen = p.rotation != 0 ? static_cast<Pen&>(mp) : s;
     gsPrefix(s, p);
     const bool stroke = w > 0, fill = p.fill.a > 0;
     if (stroke) s.color(p.color, true), s.width(w), s.dash(p.lineStyle, w);
     if (fill) s.color(p.fill, false);
     RectF in = grow(r, -w / 2);
-    if (ellipse_) ellipsePath(s, (in.left + in.right) / 2, (in.top + in.bottom) / 2, in.width() / 2, in.height() / 2);
-    else rectPath(s, in);
+    if (ellipse_) ellipsePath(pen, (in.left + in.right) / 2, (in.top + in.bottom) / 2, in.width() / 2, in.height() / 2);
+    else rectPath(pen, in);
     s.op(stroke && fill ? "B" : fill ? "f" : stroke ? "S" : "n");
     return setAp(a, s.s);
   }
@@ -1542,6 +1561,8 @@ bool Document::setAnnotProps(int index, int annotIndex, const AnnotProps& in, st
   bool ok = false;
   if (!sh) {
     if (error) *error = "this annotation cannot be edited";
+  } else if (FPDFAnnot_GetFlags(a) & FPDF_ANNOT_FLAG_LOCKED) {
+    if (error) *error = "the annotation is locked";
   } else if (in.type != cur.type || in.isTextBox != cur.isTextBox) {
     if (error) *error = "the annotation is of another kind";
   } else {

@@ -7,6 +7,7 @@
 #include <QList>
 #include <QPixmap>
 #include <QPointer>
+#include <QPolygonF>
 #include <QVector>
 
 #include "easypdf/document.h"
@@ -22,6 +23,17 @@ struct TextSearch {
   void reset() { hits.clear(); index = -1; query.clear(); }
   // A new search starts at the first hit on or after `fromPage`. Returns the hit index, -1 = none.
   int step(easypdf::Document& doc, const QString& q, bool forward, int fromPage);
+};
+
+// What the selection handles act on (0.7.1), in page space: an annotation or an image.
+struct SelFrame {
+  enum Kind { Box, Rotatable, Line };
+  Kind kind = Box;
+  easypdf::RectF box;       // Box: /Rect; Rotatable: the unrotated box (top > bottom)
+  float rot = 0;            // degrees, counter-clockwise about the box centre
+  easypdf::PointF a, b;     // Line: its two ends
+  bool locked = false;      // shown, but not moved, resized, rotated or deleted
+  bool moveOnly = false;    // no handles (e.g. a mirrored image)
 };
 
 class PageView : public QAbstractScrollArea {
@@ -72,6 +84,10 @@ class PageView : public QAbstractScrollArea {
   bool markupSelection(easypdf::AnnotType type, const QColor& c, const QString& comment = {});
   void redactSelection();  // marks the selected text for redaction (applied later)
   bool hasSelectedAnnotation() const { return selAnnotPage_ >= 0; }
+  bool hasSelectedImage() const { return selImage_ && selObjPage_ >= 0; }
+  const SelFrame& selectionFrame() const { return frame_; }
+  // Locks / unlocks the selected annotation (0.7.1); a locked one can't be moved or deleted.
+  bool setSelectedAnnotationLocked(bool locked);
   void selectAnnotation(int page, int index);  // index from Document::annotationAt
   void deleteSelectedAnnotation();
   void editAnnotation(int page, int index);    // asks for its comment
@@ -112,10 +128,12 @@ class PageView : public QAbstractScrollArea {
   bool facingPages() const { return facing_; }
   // BGRA page image -> QImage (deep copy); `invert` = night mode (brightness inverted, hue kept).
   static QImage toQImage(const easypdf::Image& img, bool invert = false);
-  static void invertBrightness(QImage* image);  // night mode, in place
+  // Night mode, in place; the rects in `keep` (pixels: photos, pictures) keep their colours.
+  static void invertBrightness(QImage* image, const QVector<QRect>& keep = {});
   // A rendered page or thumbnail (opaque) without a copy: the QImage keeps img's pixels. RGB32,
   // so QPixmap::fromImage takes it as it is (ARGB32 would be converted, pixel by pixel).
-  static QImage toPageImage(easypdf::Image&& img, bool invert = false);
+  static QImage toPageImage(easypdf::Image&& img, bool invert = false,
+                            const QVector<QRect>& keep = {});
   // True when the built-in Helvetica can show `s` (Latin-1 only); otherwise a CJK font is needed.
   static bool isLatin(const QString& s);
 
@@ -208,8 +226,14 @@ class PageView : public QAbstractScrollArea {
   // ---- annotation selection / placement (0.5)
   void setAnnotSelection(int page, int index, bool placed = false);
   bool refreshAnnotRect();  // false: the selected annotation is gone (selection cleared)
-  int annotHandleAt(const QPoint& pos);    // 0-3 corners (TL, TR, BR, BL), 4 body, -1 none
-  easypdf::RectF draggedAnnotRect(const QPoint& pos);  // page space, while moving / resizing
+  // Handle under pos: 0-3 corners (TL, TR, BR, BL), 4 body, 5 rotate, 6 / 7 line ends, -1 none.
+  int annotHandleAt(const QPoint& pos);
+  int framePage() const;  // page of the selected annotation or image, -1 none
+  void loadImageFrame();
+  SelFrame draggedFrame(const QPoint& pos) const;  // while moving / resizing / rotating
+  QPolygonF framePolygon(int page, const SelFrame& f, qreal grow) const;  // viewport
+  QPointF rotateHandle(int page, const QPolygonF& poly) const;
+  bool applyFrame(const SelFrame& f);
   // The newest annotation on `page` (just added by tool `t`) gets the panel's other defaults
   // (fill, line style, ends, opacity...), when the core can edit it.
   void applyToolDefaults(int page, Tool t, const QColor& c = {});  // c: colour override
@@ -246,7 +270,12 @@ class PageView : public QAbstractScrollArea {
   int selAnnotCount_ = -1;  // annotations on that page when it was selected
   easypdf::RectF selAnnotRect_;
   int annotDrag_ = -1;     // handle being dragged (see annotHandleAt)
+  SelFrame frame_;         // of the selected annotation or image
+  Qt::KeyboardModifiers dragMods_;
+  bool selImage_ = false;  // selObj* is an image or added text picked with the Select tool
   int pendingAnnot_ = -1;  // annotation under a press that also hit text: a click selects it
+  int pendingObj_ = -1;    // added text under a press: a click picks it, a drag selects text
+  void pickObject(int page, int index);
   // page object selection (Edit Object tool)
   int selObjPage_ = -1, selObjIndex_ = -1;
   easypdf::RectF selObjBounds_;
