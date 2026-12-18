@@ -447,6 +447,54 @@ bool Document::movePageObject(int index, int obj, float dx, float dy) {
   return commitPage(index);
 }
 
+static FPDF_PAGEOBJECT imageObj(FPDF_PAGE p, int obj) {
+  if (!p || obj < 0 || obj >= FPDFPage_CountObjects(p)) return nullptr;
+  FPDF_PAGEOBJECT o = FPDFPage_GetObject(p, obj);
+  return FPDFPageObj_GetType(o) == FPDF_PAGEOBJ_IMAGE ? o : nullptr;
+}
+
+std::vector<RectF> Document::imageBounds(int index) {
+  std::vector<RectF> out;
+  FPDF_PAGE p = page(index);
+  if (!p) return out;
+  const SizeF s = pageSize(index);
+  for (int i = 0, n = FPDFPage_CountObjects(p); i < n; ++i) {
+    FPDF_PAGEOBJECT o = FPDFPage_GetObject(p, i);
+    if (FPDFPageObj_GetType(o) != FPDF_PAGEOBJ_IMAGE) continue;
+    const RectF b = objBounds(o).normalized();
+    if (b.width() * b.height() <= 0.85f * s.width * s.height) out.push_back(b);
+  }
+  return out;
+}
+
+bool Document::imageFrame(int index, int obj, RectF* box, float* rotationDeg) {
+  FPDF_PAGEOBJECT o = imageObj(page(index), obj);
+  FS_MATRIX m;
+  if (!o || !FPDFPageObj_GetMatrix(o, &m)) return false;
+  // The image fills the unit square: (a, b) is its bottom edge, (c, d) its left edge.
+  const float w = std::hypot(m.a, m.b), h = std::hypot(m.c, m.d);
+  if (w <= 0 || h <= 0 || std::abs(m.a * m.c + m.b * m.d) > 1e-3f * w * h ||
+      m.a * m.d - m.b * m.c <= 0)
+    return false;  // skewed or mirrored
+  const float cx = m.e + (m.a + m.c) / 2, cy = m.f + (m.b + m.d) / 2;
+  *box = {cx - w / 2, cy + h / 2, cx + w / 2, cy - h / 2};
+  *rotationDeg = float(std::atan2(m.b, m.a) * 180 / M_PI);
+  return true;
+}
+
+bool Document::setImageFrame(int index, int obj, RectF box, float rotationDeg) {
+  FPDF_PAGEOBJECT o = imageObj(page(index), obj);
+  box = box.normalized();
+  const float w = box.width(), h = box.height();
+  if (!o || w <= 0 || h <= 0) return false;
+  const double r = rotationDeg * M_PI / 180;
+  const float cs = float(std::cos(r)), sn = float(std::sin(r));
+  FS_MATRIX m{w * cs, w * sn, -h * sn, h * cs, 0, 0};
+  m.e = (box.left + box.right) / 2 - (m.a + m.c) / 2;
+  m.f = (box.top + box.bottom) / 2 - (m.b + m.d) / 2;
+  return FPDFPageObj_SetMatrix(o, &m) && commitPage(index);
+}
+
 bool Document::removePageObject(int index, int obj) {
   FPDF_PAGE p = page(index);
   if (!p || obj < 0 || obj >= FPDFPage_CountObjects(p)) return false;

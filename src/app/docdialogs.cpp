@@ -601,7 +601,9 @@ QMenu* MainWindow::contextMenu(const QPoint& pos) {
     if (!text.isEmpty())
       item(m, tr("Copy Comment"), [text] { QApplication::clipboard()->setText(text); });
     m->addSeparator();
-    item(m, tr("Delete Annotation"), [v] { v->deleteSelectedAnnotation(); });
+    const bool locked = v->selectionFrame().locked;
+    item(m, locked ? tr("Unlock") : tr("Lock"), [v, locked] { v->setSelectedAnnotationLocked(!locked); });
+    item(m, tr("Delete Annotation"), [v] { v->deleteSelectedAnnotation(); })->setEnabled(!locked);
     return m;
   }
   std::string uri;

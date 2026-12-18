@@ -61,7 +61,8 @@ struct AnnotProps {
 //    width or height gives a stamp its natural size around the rect's centre (also how a
 //    template is placed). A stamp whose text, font, size, shape or width changes while rect
 //    stays the same is fitted again around its centre; a text box grows downwards to fit.
-//  - Square / Circle / Note: /Rect.
+//  - Square / Circle: the unrotated box too (0.7.1; same as /Rect while rotation is 0).
+//  - Note: /Rect.
 
 // The props as "key=value" lines (the template and /EasyPdfProps format; also what the CLI
 // prints): kind, color/fill (RRGGBBAA), opacity, width, style, ends, size, font, rotation,

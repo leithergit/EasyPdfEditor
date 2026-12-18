@@ -4305,6 +4305,159 @@ TEST(gui_protected_seal_screenshots) {
   QLocale::setDefault(QLocale::c());
 }
 
+// ---------------------------------------------------------------- 0.7.1 selection frames
+namespace {
+void dragPx(Fixture& f, QPoint a, QPoint b, int steps = 8) {
+  QTest::mousePress(f.vp(), Qt::LeftButton, {}, a);
+  for (int i = 1; i <= steps; ++i) {
+    QPoint p = a + (b - a) * i / steps;
+    QMouseEvent mv(QEvent::MouseMove, p, f.vp()->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(f.vp(), &mv);
+  }
+  QTest::mouseRelease(f.vp(), Qt::LeftButton, {}, b);
+}
+bool near1(float a, float b, float tol = 1.f) { return std::abs(a - b) <= tol; }
+PointF turned(PointF c, float dx, float dy, float deg) {
+  const double t = deg * M_PI / 180;
+  return {float(c.x + dx * std::cos(t) - dy * std::sin(t)), float(c.y + dx * std::sin(t) + dy * std::cos(t))};
+}
+}  // namespace
+
+// A turned stamp: its outline is the turned box. Moving it again and again, and pulling a
+// corner, keep its size and turn (it used to grow to its bounding box on every drag).
+TEST(gui_rotated_stamp_move_and_resize) {
+  Fixture f(makeTextDoc(1));
+  AnnotProps p = PropertyPanel::toolDefaults(PageView::Tool::Stamp);
+  p.text = "OK";
+  p.rect = {250, 350, 370, 300};
+  p.rotation = 30;
+  const int idx = f.doc->addAnnot(0, p);
+  CHECK(idx >= 0);
+  AnnotProps q;
+  CHECK(f.doc->annotProps(0, idx, &q));
+  const RectF r0 = q.rect.normalized();
+  const float w0 = r0.width(), h0 = r0.height();
+  f.view.selectAnnotation(0, idx);
+  CHECK(f.view.selectionFrame().kind == SelFrame::Rotatable && near1(f.view.selectionFrame().rot, 30, 0.5f));
+  const PointF c{(r0.left + r0.right) / 2, (r0.top + r0.bottom) / 2};
+  for (int k = 0; k < 3; ++k) f.drag(0, {c.x + 20.f * k, c.y}, {c.x + 20.f * (k + 1), c.y});
+  CHECK(f.doc->annotProps(0, idx, &q));
+  CHECK(near1(q.rect.normalized().width(), w0) && near1(q.rect.normalized().height(), h0));
+  CHECK(near1(q.rect.normalized().left, r0.left + 60, 2) && near1(q.rotation, 30, 0.5f));
+  // Top-left corner a third of the way to the centre: smaller, the bottom-right corner stays.
+  const RectF r1 = q.rect.normalized();
+  const PointF c1{(r1.left + r1.right) / 2, (r1.top + r1.bottom) / 2};
+  const PointF tl = turned(c1, -w0 / 2, h0 / 2, 30), br = turned(c1, w0 / 2, -h0 / 2, 30);
+  f.drag(0, tl, {tl.x + (c1.x - tl.x) / 3, tl.y + (c1.y - tl.y) / 3});
+  CHECK(f.doc->annotProps(0, idx, &q));
+  const RectF r2 = q.rect.normalized();
+  CHECK(r2.width() < w0 - 10 && r2.height() < h0 - 5 && near1(q.rotation, 30, 0.5f));
+  const PointF c2{(r2.left + r2.right) / 2, (r2.top + r2.bottom) / 2};
+  const PointF br2 = turned(c2, r2.width() / 2, -r2.height() / 2, 30);
+  CHECK(near1(br2.x, br.x, 1.5f) && near1(br2.y, br.y, 1.5f));
+}
+
+// The round handle above a box turns it about its centre; its size stays.
+TEST(gui_rotate_by_handle) {
+  Fixture f(makeTextDoc(1));
+  AnnotProps p = PropertyPanel::toolDefaults(PageView::Tool::Rect);
+  p.rect = {200, 400, 300, 350};
+  const int idx = f.doc->addAnnot(0, p);
+  CHECK(idx >= 0);
+  f.view.selectAnnotation(0, idx);
+  CHECK(f.view.selectionFrame().kind == SelFrame::Rotatable);
+  const QPoint handle = f.at(0, 250, 400) + QPoint(0, -25);
+  const QPoint centre = f.at(0, 250, 375);
+  dragPx(f, handle, centre + QPoint(60, 0), 12);  // a quarter turn, clockwise on screen
+  AnnotProps q;
+  CHECK(f.doc->annotProps(0, idx, &q));
+  CHECK(near1(q.rotation, -90, 1.5f) && near1(q.rect.normalized().width(), 100) &&
+        near1(q.rect.normalized().height(), 50));
+  for (const AnnotInfo& a : f.doc->annotations(0))  // /Rect: the turned box's bounds
+    if (a.index == idx) CHECK(a.rect.normalized().height() > 95 && a.rect.normalized().width() < 60);
+}
+
+// A line or arrow: an end follows the mouse about the other end.
+TEST(gui_line_end_drag) {
+  Fixture f(makeTextDoc(1));
+  AnnotProps p = PropertyPanel::toolDefaults(PageView::Tool::Arrow);
+  p.strokes = {{{200, 300}, {300, 300}}};
+  const int idx = f.doc->addAnnot(0, p);
+  CHECK(idx >= 0);
+  f.view.selectAnnotation(0, idx);
+  CHECK(f.view.selectionFrame().kind == SelFrame::Line);
+  f.drag(0, {300, 300}, {300, 400});
+  AnnotProps q;
+  CHECK(f.doc->annotProps(0, idx, &q) && q.strokes.size() == 1 && q.strokes[0].size() == 2);
+  if (q.strokes.size() == 1 && q.strokes[0].size() == 2) {
+    CHECK(near1(q.strokes[0][0].x, 200) && near1(q.strokes[0][0].y, 300));
+    CHECK(near1(q.strokes[0][1].x, 300, 1.5f) && near1(q.strokes[0][1].y, 400, 1.5f));
+  }
+  f.drag(0, {250, 350}, {250, 330});  // the body moves both ends
+  CHECK(f.doc->annotProps(0, idx, &q) && near1(q.strokes[0][0].y, 280, 1.5f) && near1(q.strokes[0][1].y, 380, 1.5f));
+}
+
+// An added image: the Select tool picks it, moves, resizes (keeping its shape), turns and
+// deletes it.
+TEST(gui_image_select_edit_delete) {
+  Fixture f(makeTextDoc(1));
+  QImage img(40, 20, QImage::Format_RGB32);
+  img.fill(Qt::blue);
+  const QString path = QDir::temp().filePath("easypdf_gui_img071.png");
+  CHECK(img.save(path));
+  const int objs = f.doc->pageObjectCount(0);
+  CHECK(f.doc->addImage(0, {300, 300, 400, 250}, Image::fromFile(path.toStdString())));
+  f.view.invalidatePage(0);
+  f.view.setTool(PageView::Tool::Select);
+  f.click(0, 350, 275);
+  CHECK(f.view.hasSelectedImage());
+  f.drag(0, {350, 275}, {370, 255});
+  RectF b;
+  float rot = 0;
+  CHECK(f.doc->imageFrame(0, objs, &b, &rot) && near1(b.left, 320, 1.5f) && near1(b.top, 280, 1.5f));
+  f.drag(0, {420, 230}, {470, 230});  // bottom-right corner: 1.5 times, same proportions
+  CHECK(f.doc->imageFrame(0, objs, &b, &rot));
+  CHECK(near1(b.width(), 150, 2) && near1(b.top - b.bottom, 75, 2) && near1(b.left, 320, 1.5f) && near1(b.top, 280, 1.5f));
+  const PointF c{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
+  dragPx(f, f.at(0, c.x, b.top) + QPoint(0, -25), f.at(0, c.x, c.y) + QPoint(-80, 0), 12);
+  CHECK(f.doc->imageFrame(0, objs, &b, &rot) && near1(rot, 90, 1.5f) && near1(b.width(), 150, 2));
+  QTest::keyClick(f.vp(), Qt::Key_Delete);
+  CHECK(f.doc->pageObjectCount(0) == objs && !f.view.hasSelectedImage());
+}
+
+// Locked annotations can be selected but not moved or deleted; night mode keeps pictures.
+TEST(gui_locked_annotation_and_night_image) {
+  Fixture f(makeTextDoc(1));
+  AnnotProps p = PropertyPanel::toolDefaults(PageView::Tool::Rect);
+  p.rect = {200, 400, 300, 350};
+  const int idx = f.doc->addAnnot(0, p);
+  CHECK(idx >= 0 && f.doc->setAnnotationLocked(0, idx, true));
+  f.view.invalidatePage(0);
+  f.view.setTool(PageView::Tool::Select);
+  f.click(0, 250, 375);
+  CHECK(f.view.selectedAnnotIndex() == idx && f.view.selectionFrame().locked);
+  f.drag(0, {250, 375}, {280, 375});
+  AnnotProps q;
+  CHECK(f.doc->annotProps(0, idx, &q) && near1(q.rect.normalized().left, 200));
+  QTest::keyClick(f.vp(), Qt::Key_Delete);
+  CHECK(f.doc->annotations(0).size() == 1);
+  CHECK(f.view.setSelectedAnnotationLocked(false) && !f.view.selectionFrame().locked);
+  QTest::keyClick(f.vp(), Qt::Key_Delete);
+  CHECK(f.doc->annotations(0).empty());
+  // Night mode turns the page dark, but a red picture stays red.
+  QImage img(20, 20, QImage::Format_RGB32);
+  img.fill(QColor(220, 30, 30));
+  const QString path = QDir::temp().filePath("easypdf_gui_night071.png");
+  CHECK(img.save(path));
+  CHECK(f.doc->addImage(0, {300, 300, 400, 200}, Image::fromFile(path.toStdString())));
+  f.view.invalidatePage(0);
+  f.view.setNightMode(true);
+  const QImage shot = f.vp()->grab().toImage();
+  const QRgb in = shot.pixel(f.at(0, 350, 250)), paper = shot.pixel(f.at(0, 500, 150));
+  CHECK(qRed(in) > 180 && qGreen(in) < 80 && qGray(paper) < 60);
+  f.view.setNightMode(false);
+}
+
 int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
   QSettings::setDefaultFormat(QSettings::IniFormat);

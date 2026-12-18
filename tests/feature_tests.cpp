@@ -3072,6 +3072,42 @@ TEST(annot_props_legacy_stamp_textbox) {
   CHECK(!annotPropsFromText("colour=red\n", &q));
 }
 
+// 0.7.1: rectangles and ellipses turn; their rect stays the unrotated box, /Rect is the
+// turned box's bounds. Image frames and the Locked flag round-trip.
+TEST(box_rotation_image_frame_and_lock) {
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  for (AnnotType t : {AnnotType::Square, AnnotType::Circle}) {
+    AnnotProps p = propsOf(t);
+    p.rect = {100, 500, 300, 400};
+    const int i = d->addAnnot(0, p);
+    CHECK(i >= 0);
+    AnnotProps q = readProps(*d, 0, i);
+    CHECK(q.fields & kFieldRotation);
+    q.rotation = 90;
+    CHECK(d->setAnnotProps(0, i, q));
+    q = readProps(*d, 0, i);
+    CHECK(nearly(q.rotation, 90) && sameRect(q.rect, {100, 500, 300, 400}, 0.1f));
+    for (const AnnotInfo& a : d->annotations(0))
+      if (a.index == i) CHECK(a.rect.normalized().width() < 110 && a.rect.normalized().height() > 195);
+  }
+  CHECK(!d->annotations(0)[0].locked && d->setAnnotationLocked(0, 0, true));
+  CHECK(d->annotations(0)[0].locked && d->setAnnotationLocked(0, 0, false) && !d->annotations(0)[0].locked);
+  // Image frame: set a turned box, read it back; the pixels follow.
+  const int n = d->pageObjectCount(0);
+  CHECK(d->addImage(0, {300, 300, 400, 250}, solidImage(20, 10, {0, 0, 255, 255})));
+  RectF b;
+  float r = 1;
+  CHECK(d->imageFrame(0, n, &b, &r) && sameRect(b, {300, 300, 400, 250}, 0.01f) && nearly(r, 0));
+  CHECK(d->setImageFrame(0, n, {200, 400, 300, 350}, 90));
+  CHECK(d->imageFrame(0, n, &b, &r) && sameRect(b, {200, 400, 300, 350}, 0.01f) && nearly(r, 90));
+  CHECK(d->imageBounds(0).size() == 1 && sameRect(d->imageBounds(0)[0], {225, 425, 275, 325}, 0.5f));
+  Image img = d->renderPage(0, 1.f);
+  Color in = pixel(img, 250, 792 - 410), out = pixel(img, 210, 792 - 375);
+  CHECK(in.b > 200 && in.r < 60 && out.r > 200);
+  CHECK(!d->imageFrame(0, n + 1, &b, &r));  // no such object
+}
+
 int main() {
   initLibrary();
   return runAllTests();

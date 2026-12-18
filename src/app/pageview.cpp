@@ -18,6 +18,8 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 
 #include "easypdf/annotprops.h"
 #include "propertypanel.h"
@@ -69,6 +71,7 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
   clearSelection();
   setAnnotSelection(-1, -1);
   selObjPage_ = selObjIndex_ = -1;
+  selImage_ = false;
   redactMarks_.clear();
   formActive_ = false;
   hits_.clear();
@@ -95,6 +98,7 @@ void PageView::setTool(Tool t) {
   clearSelection();
   setAnnotSelection(-1, -1);  // a tool is for the next object; the panel shows its defaults
   selObjPage_ = selObjIndex_ = -1;
+  selImage_ = false;
   switch (t) {
     case Tool::Hand: viewport()->setCursor(Qt::OpenHandCursor); break;
     case Tool::Select:
@@ -304,7 +308,16 @@ QPixmap PageView::pagePixmap(int page) {
     return it.value();
   }
   const qreal dpr = devicePixelRatioF();
-  QPixmap pm = QPixmap::fromImage(toPageImage(doc_->renderPage(page, float(zoom_ * dpr)), night_));
+  QVector<QRect> keep;  // night mode: pictures keep their colours (0.7.1)
+  if (night_) {
+    const QPointF o = pageRectInViewport(page).topLeft();
+    for (const RectF& b : doc_->imageBounds(page)) {
+      const QRectF v = toViewport(page, b).translated(-o);
+      keep << QRectF(v.topLeft() * dpr, v.size() * dpr).toAlignedRect();
+    }
+  }
+  QPixmap pm = QPixmap::fromImage(
+      toPageImage(doc_->renderPage(page, float(zoom_ * dpr)), night_, keep));
   pm.setDevicePixelRatio(dpr);
   cache_.insert(page, pm);
   cacheOrder_.append(page);
@@ -338,21 +351,32 @@ QImage PageView::toQImage(const Image& img, bool invert) {
   return qi;
 }
 
-QImage PageView::toPageImage(Image&& img, bool invert) {
+QImage PageView::toPageImage(Image&& img, bool invert, const QVector<QRect>& keep) {
   if (img.isNull()) return QImage();
   auto* px = new std::vector<uint8_t>(std::move(img.pixels));
   QImage qi(px->data(), img.width, img.height, img.stride, QImage::Format_RGB32,
             [](void* p) { delete static_cast<std::vector<uint8_t>*>(p); }, px);
-  if (invert) invertBrightness(&qi);
+  if (invert) invertBrightness(&qi, keep);
   return qi;
 }
 
-void PageView::invertBrightness(QImage* qi) {
+void PageView::invertBrightness(QImage* qi, const QVector<QRect>& keep) {
   // Night mode: invert the brightness but keep the hue ("smart invert"), so white paper turns
   // black while a blue link stays blue. Done once per render, never per paint.
+  QVector<int> skip;  // per row: [from, to) column ranges to leave alone
   for (int y = 0; y < qi->height(); ++y) {
     auto* px = reinterpret_cast<QRgb*>(qi->scanLine(y));
+    skip.clear();
+    for (const QRect& k : keep)
+      if (y >= k.top() && y <= k.bottom()) skip << std::max(0, k.left()) << std::min(qi->width(), k.right() + 1);
     for (int x = 0; x < qi->width(); ++x) {
+      bool kept = false;
+      for (int j = 0; j + 1 < skip.size() && !kept; j += 2)
+        if (x >= skip[j] && x < skip[j + 1]) {
+          x = skip[j + 1] - 1;
+          kept = true;
+        }
+      if (kept) continue;
       const int r = qRed(px[x]), g = qGreen(px[x]), b = qBlue(px[x]);
       const int d = 255 - 2 * ((r * 77 + g * 150 + b * 29) >> 8);
       px[x] = qRgba(qBound(0, r + d, 255), qBound(0, g + d, 255), qBound(0, b + d, 255),
@@ -392,6 +416,10 @@ void PageView::invalidatePage(int page) {
   // Edited from the panel: new bounds. Removed or shifted (another pane deleted one before
   // it): the selection goes, and the panel with it.
   if (page == selAnnotPage_ && !refreshAnnotRect()) emit annotationSelected(-1, -1, false);
+  if (selImage_ && page == selObjPage_) {
+    refreshSelectedObject();
+    if (selObjPage_ >= 0) loadImageFrame();
+  }
   viewport()->update();
 }
 
@@ -400,6 +428,10 @@ void PageView::invalidateAll() {
   cacheOrder_.clear();
   relayout();
   if (selAnnotPage_ >= 0 && !refreshAnnotRect()) emit annotationSelected(-1, -1, false);
+  if (selImage_ && selObjPage_ >= 0) {
+    refreshSelectedObject();
+    if (selObjPage_ >= 0) loadImageFrame();
+  }
   viewport()->update();
 }
 
@@ -436,7 +468,7 @@ void PageView::paintEvent(QPaintEvent*) {
       p.setBrush(Qt::NoBrush);
       p.drawRect(toViewport(i, rr));
     }
-    if (selObjPage_ == i) {
+    if (selObjPage_ == i && !selImage_) {
       QRectF b = toViewport(i, selObjBounds_).adjusted(-2, -2, 2, 2);
       if (dragging_ && tool_ == Tool::EditObject) b.translate(lastPos_ - pressPos_);
       p.setPen(QPen(accent, 1.5, Qt::DashLine));
@@ -456,16 +488,40 @@ void PageView::paintEvent(QPaintEvent*) {
         p.fillRect(toViewport(i, rr), QColor(30, 110, 255, 80));
     }
     // Selected annotation: outline and corner handles (moving / resizing: the new place).
-    if (selAnnotPage_ == i) {
+    // Selected annotation or image: outline and handles (moving / resizing / rotating: the
+    // new place). Locked: the outline only, in grey.
+    if (framePage() == i) {
       const bool moving = dragging_ && annotDrag_ >= 0 && lastPos_ != pressPos_;
-      const QRectF b = toViewport(i, moving ? draggedAnnotRect(lastPos_) : selAnnotRect_).adjusted(-3, -3, 3, 3);
-      p.setPen(QPen(accent, 1.5, Qt::DashLine));
+      const SelFrame f = moving ? draggedFrame(lastPos_) : frame_;
+      const bool fixed = f.locked || f.moveOnly;
+      const QColor line = f.locked ? pal.color(QPalette::PlaceholderText) : accent;
+      p.save();
+      p.setRenderHint(QPainter::Antialiasing);
+      p.setPen(QPen(line, 1.5, Qt::DashLine));
       p.setBrush(Qt::NoBrush);
-      p.drawRect(b);
-      p.setPen(QPen(accent, 1.2));
-      p.setBrush(pal.color(QPalette::Base));
-      for (const QPointF& c : {b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()})
-        p.drawRect(QRectF(c - QPointF(3.5, 3.5), QSizeF(7, 7)));
+      const QPointF knob(3.5, 3.5);
+      if (f.kind == SelFrame::Line) {
+        const QPointF A = toViewport(i, f.a), B = toViewport(i, f.b);
+        p.drawLine(A, B);
+        p.setPen(QPen(line, 1.2));
+        p.setBrush(pal.color(QPalette::Base));
+        if (!fixed)
+          for (const QPointF& c : {A, B}) p.drawEllipse(c, 4.5, 4.5);
+      } else {
+        const QPolygonF poly = framePolygon(i, f, 3);
+        p.drawPolygon(poly);
+        p.setPen(QPen(line, 1.2));
+        p.setBrush(pal.color(QPalette::Base));
+        if (!fixed) {
+          for (const QPointF& c : poly) p.drawRect(QRectF(c - knob, QSizeF(7, 7)));
+          if (f.kind == SelFrame::Rotatable) {
+            const QPointF h = rotateHandle(i, poly);
+            p.drawLine((poly[0] + poly[1]) / 2, h);
+            p.drawEllipse(h, 4.5, 4.5);
+          }
+        }
+      }
+      p.restore();
     }
   }
   // In-progress drawing feedback
@@ -680,6 +736,10 @@ void PageView::editAnnotation(int page, int ai) {
 
 void PageView::deleteSelectedAnnotation() {
   if (selAnnotPage_ < 0) return;
+  if (frame_.locked) {
+    emit statusMessage(tr("This annotation is locked"));
+    return;
+  }
   int page = selAnnotPage_;
   beginEdit();
   doc_->removeAnnotation(page, selAnnotIndex_);
@@ -809,6 +869,7 @@ void PageView::refreshSelectedObject() {
 }
 
 bool PageView::selectObjectAt(int page, PointF pt) {
+  selImage_ = false;
   selObjIndex_ = doc_ ? doc_->pageObjectAt(page, pt) : -1;
   selObjPage_ = selObjIndex_ >= 0 ? page : -1;
   refreshSelectedObject();
@@ -832,6 +893,7 @@ bool PageView::deleteSelectedObject() {
   beginEdit();
   bool ok = doc_->removePageObject(page, selObjIndex_);
   selObjPage_ = selObjIndex_ = -1;
+  selImage_ = false;
   endEdit(page);
   return ok;
 }
@@ -937,23 +999,41 @@ void PageView::mousePressEvent(QMouseEvent* e) {
         formActive_ = false;
       }
       // The selected annotation: a press on it or on a corner handle moves / resizes it.
-      annotDrag_ = selAnnotPage_ == pressPage_ ? annotHandleAt(pressPos_) : -1;
+      annotDrag_ = framePage() == pressPage_ ? annotHandleAt(pressPos_) : -1;
+      dragMods_ = e->modifiers();
       pendingAnnot_ = -1;
       if (annotDrag_ >= 0) {
         clearSelection();
+        if (frame_.locked) {
+          annotDrag_ = -1;
+          emit statusMessage(tr("This annotation is locked"));
+        }
         return;
       }
       int ai = doc_->annotationAt(pressPage_, pt);
       int ci = doc_->charIndexAt(pressPage_, pt, 4.f / zoom_ + 1);
+      int ot = 0;
+      const int oi = ai < 0 ? doc_->pageObjectAt(pressPage_, pt, &ot) : -1;
       clearSelection();
       setAnnotSelection(-1, -1);
-      if (ci >= 0) {
+      selObjPage_ = selObjIndex_ = -1;
+      selImage_ = false;
+      if (oi >= 0 && ot == PageObjectInfo::ImageObj) {  // an image (also over text) (0.7.1)
+        selObjPage_ = pressPage_;
+        selObjIndex_ = oi;
+        selImage_ = true;
+        refreshSelectedObject();
+        loadImageFrame();
+        annotDrag_ = 4;
+        emit statusMessage(tr("Image selected - drag to move, drag a corner to resize (Shift: "
+                              "freely), the round handle to rotate, Delete to remove"));
+      } else if (ci >= 0) {
         selPage_ = pressPage_;
         selAnchor_ = ci;
         pendingAnnot_ = ai;  // over text (a highlight, a stamp on text): a click selects it
       } else if (ai >= 0) {
         setAnnotSelection(pressPage_, ai);
-        annotDrag_ = 4;  // and dragging moves it
+        annotDrag_ = frame_.locked ? -1 : 4;  // and dragging moves it
         emit statusMessage(tr("Annotation selected - drag to move, Delete to remove, "
                               "double-click to edit"));
       } else {
@@ -997,10 +1077,13 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
       int pg = pageAt(pos);
       if (pg >= 0) {
         PointF pt = toPage(pg, pos);
-        const int h = pg == selAnnotPage_ ? annotHandleAt(pos) : -1;
-        if (h >= 0)
-          viewport()->setCursor(h == 4 ? Qt::SizeAllCursor
-                                : h % 2 ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor);
+        const int h = pg == framePage() ? annotHandleAt(pos) : -1;
+        if (h >= 0 && h < 4) {  // the diagonal the corner really lies on
+          const QPolygonF poly = framePolygon(pg, frame_, 3);
+          const QPointF d = poly[h] - (poly[0] + poly[2]) / 2;
+          viewport()->setCursor(d.x() * d.y() > 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+        } else if (h >= 0)
+          viewport()->setCursor(h == 4 ? Qt::SizeAllCursor : Qt::CrossCursor);
         else if (doc_->formHasFieldAt(pg, pt))
           viewport()->setCursor(Qt::PointingHandCursor);
         else
@@ -1024,6 +1107,7 @@ void PageView::mouseMoveEvent(QMouseEvent* e) {
         return;
       }
       if (annotDrag_ >= 0) {  // the outline follows; the annotation changes on release
+        dragMods_ = e->modifiers();
         viewport()->update();
         return;
       }
@@ -1092,7 +1176,8 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
         return;
       }
       if (annotDrag_ >= 0) {
-        if (!click) setSelectedAnnotationRect(draggedAnnotRect(pos));
+        dragMods_ = e->modifiers();
+        if (!click) applyFrame(draggedFrame(pos));
         annotDrag_ = -1;
         viewport()->update();
         return;
@@ -1234,6 +1319,11 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
         emit statusMessage(tr("No annotation here"));
         return;
       }
+      for (const AnnotInfo& a : doc_->annotations(page))
+        if (a.index == ai && a.locked) {
+          emit statusMessage(tr("This annotation is locked"));
+          return;
+        }
       beginEdit();
       doc_->removeAnnotation(page, ai);
       if (page == selAnnotPage_) setAnnotSelection(-1, -1);  // the indices after it moved
@@ -1328,12 +1418,13 @@ void PageView::keyPressEvent(QKeyEvent* e) {
   }
   if (e->key() == Qt::Key_Escape && (selObjPage_ >= 0 || hasSelectedAnnotation())) {
     selObjPage_ = selObjIndex_ = -1;
+    selImage_ = false;
     setAnnotSelection(-1, -1);
     viewport()->update();
     return;
   }
   if (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) {
-    if (tool_ == Tool::EditObject && hasSelectedObject()) {
+    if ((tool_ == Tool::EditObject || selImage_) && hasSelectedObject()) {
       deleteSelectedObject();
       return;
     }
@@ -1372,6 +1463,7 @@ void PageView::setAnnotSelection(int page, int index, bool placed) {
   const bool same = page == selAnnotPage_ && index == selAnnotIndex_;
   selAnnotPage_ = page;
   selAnnotIndex_ = page >= 0 ? index : -1;
+  if (page >= 0 && selImage_) selObjPage_ = selObjIndex_ = -1, selImage_ = false;
   selAnnotCount_ = -1;  // counted again below
   refreshAnnotRect();
   viewport()->update();
@@ -1389,38 +1481,213 @@ bool PageView::refreshAnnotRect() {
       if (a.index == selAnnotIndex_) {
         selAnnotRect_ = a.rect.normalized();
         selAnnotCount_ = int(list.size());
+        frame_ = {};
+        frame_.box = selAnnotRect_;
+        frame_.locked = a.locked;
+        AnnotProps p;
+        if (doc_->annotProps(selAnnotPage_, a.index, &p)) {
+          if ((p.type == AnnotType::Line || p.type == AnnotType::Ink) && p.strokes.size() == 1 &&
+              p.strokes[0].size() == 2) {
+            frame_.kind = SelFrame::Line;
+            frame_.a = p.strokes[0][0];
+            frame_.b = p.strokes[0][1];
+          } else if (p.fields & kFieldRotation && p.rect.width() != 0 && p.rect.height() != 0) {
+            frame_.kind = SelFrame::Rotatable;  // the box before rotation, not /Rect
+            frame_.box = p.rect.normalized();
+            frame_.rot = p.rotation;
+          }
+        }
         return true;
       }
   selAnnotPage_ = selAnnotIndex_ = selAnnotCount_ = -1;  // gone (e.g. after a page was rebuilt)
   return false;
 }
 
-int PageView::annotHandleAt(const QPoint& pos) {
-  if (selAnnotPage_ < 0) return -1;
-  const QRectF b = toViewport(selAnnotPage_, selAnnotRect_).adjusted(-3, -3, 3, 3);
-  const QPointF corners[] = {b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()};
-  for (int i = 0; i < 4; ++i)
-    if (std::abs(pos.x() - corners[i].x()) <= 5 && std::abs(pos.y() - corners[i].y()) <= 5) return i;
-  return b.contains(pos) ? 4 : -1;
+namespace {
+PointF centerOf(const RectF& r) { return {(r.left + r.right) / 2, (r.top + r.bottom) / 2}; }
+PointF turn(PointF v, float deg) {  // about the origin, counter-clockwise
+  const double t = deg * M_PI / 180, c = std::cos(t), s = std::sin(t);
+  return {float(v.x * c - v.y * s), float(v.x * s + v.y * c)};
+}
+// The frame's corners in page space: TL, TR, BR, BL of its box, turned about the centre.
+std::array<PointF, 4> frameCorners(const SelFrame& f, float grow = 0) {
+  const RectF b = f.box.normalized();
+  const PointF c = centerOf(b);
+  const float hw = b.width() / 2 + grow, hh = b.height() / 2 + grow;
+  std::array<PointF, 4> k = {PointF{-hw, hh}, PointF{hw, hh}, PointF{hw, -hh}, PointF{-hw, -hh}};
+  for (PointF& p : k) {
+    p = turn(p, f.rot);
+    p.x += c.x, p.y += c.y;
+  }
+  return k;
+}
+qreal segmentDistance(QPointF p, QPointF a, QPointF b) {
+  const QPointF d = b - a;
+  const qreal l2 = QPointF::dotProduct(d, d);
+  const qreal t = l2 > 0 ? std::clamp(QPointF::dotProduct(p - a, d) / l2, 0.0, 1.0) : 0.0;
+  return QLineF(p, a + t * d).length();
+}
+}  // namespace
+
+int PageView::framePage() const {
+  if (selAnnotPage_ >= 0) return selAnnotPage_;
+  return selImage_ && selObjPage_ >= 0 ? selObjPage_ : -1;
 }
 
-RectF PageView::draggedAnnotRect(const QPoint& pos) {
-  const int page = selAnnotPage_;
-  if (page < 0 || annotDrag_ < 0) return selAnnotRect_;
-  if (annotDrag_ == 4) {  // move
-    const PointF a = toPage(page, pressPos_), b = toPage(page, pos);
-    RectF r = selAnnotRect_;
-    r.left += b.x - a.x, r.right += b.x - a.x, r.top += b.y - a.y, r.bottom += b.y - a.y;
-    return r;
+void PageView::loadImageFrame() {
+  frame_ = {};
+  frame_.box = selObjBounds_;
+  RectF b;
+  float r = 0;
+  if (doc_ && doc_->imageFrame(selObjPage_, selObjIndex_, &b, &r)) {
+    frame_.kind = SelFrame::Rotatable;
+    frame_.box = b;
+    frame_.rot = r;
+  } else {
+    frame_.moveOnly = true;
   }
-  // Resize: the opposite corner stays. Done in view space, so rotated pages work too.
-  const QRectF v = toViewport(page, selAnnotRect_);
-  const QPointF corners[] = {v.topLeft(), v.topRight(), v.bottomRight(), v.bottomLeft()};
-  const PointF fixed = toPage(page, corners[(annotDrag_ + 2) % 4]);
-  const PointF moved = toPage(page, corners[annotDrag_] + QPointF(pos - pressPos_));
-  RectF r = RectF{fixed.x, fixed.y, moved.x, moved.y}.normalized();
-  if (r.width() < 4 || r.height() < 4) return selAnnotRect_;  // too small to grab again
-  return r;
+}
+
+QPolygonF PageView::framePolygon(int page, const SelFrame& f, qreal grow) const {
+  QPolygonF poly;
+  auto* self = const_cast<PageView*>(this);
+  for (const PointF& k : frameCorners(f, float(grow / zoom_))) poly << self->toViewport(page, k);
+  return poly;
+}
+
+QPointF PageView::rotateHandle(int page, const QPolygonF& poly) const {
+  // Beyond the middle of the box's top edge, away from its centre.
+  const QPointF top = (poly[0] + poly[1]) / 2, c = (poly[0] + poly[2]) / 2;
+  QPointF d = top - c;
+  const qreal len = std::hypot(d.x(), d.y());
+  d = len > 0.5 ? d / len : QPointF(0, -1);
+  (void)page;
+  return top + 22 * d;
+}
+
+int PageView::annotHandleAt(const QPoint& pos) {
+  const int page = framePage();
+  if (page < 0) return -1;
+  const QPointF v(pos);
+  auto near = [&](QPointF q, qreal r) { return QLineF(v, q).length() <= r; };
+  const bool fixed = frame_.locked || frame_.moveOnly;
+  if (frame_.kind == SelFrame::Line) {
+    const QPointF A = toViewport(page, frame_.a), B = toViewport(page, frame_.b);
+    if (!fixed && near(A, 7)) return 6;
+    if (!fixed && near(B, 7)) return 7;
+    return segmentDistance(v, A, B) <= 6 ? 4 : -1;
+  }
+  const QPolygonF poly = framePolygon(page, frame_, 3);
+  if (!fixed) {
+    if (frame_.kind == SelFrame::Rotatable && near(rotateHandle(page, poly), 7)) return 5;
+    for (int i = 0; i < 4; ++i)
+      if (near(poly[i], 6)) return i;
+  }
+  return poly.containsPoint(v, Qt::OddEvenFill) ? 4 : -1;
+}
+
+SelFrame PageView::draggedFrame(const QPoint& pos) const {
+  SelFrame f = frame_;
+  const int page = framePage();
+  if (page < 0 || annotDrag_ < 0 || pos == pressPos_) return f;
+  auto* self = const_cast<PageView*>(this);
+  const PointF a = self->toPage(page, pressPos_), b = self->toPage(page, pos);
+  const PointF d{b.x - a.x, b.y - a.y};
+  const bool shift = dragMods_ & Qt::ShiftModifier;
+  auto snap = [](float deg) { return std::round(deg / 15.f) * 15.f; };
+  switch (annotDrag_) {
+    case 4:  // move
+      f.box.left += d.x, f.box.right += d.x, f.box.top += d.y, f.box.bottom += d.y;
+      f.a = {f.a.x + d.x, f.a.y + d.y};
+      f.b = {f.b.x + d.x, f.b.y + d.y};
+      return f;
+    case 5: {  // rotate about the centre
+      const PointF c = centerOf(f.box);
+      float r = f.rot + float((std::atan2(b.y - c.y, b.x - c.x) - std::atan2(a.y - c.y, a.x - c.x)) *
+                              180 / M_PI);
+      if (shift) r = snap(r);
+      r = std::fmod(r, 360.f);
+      if (r > 180) r -= 360;
+      if (r <= -180) r += 360;
+      f.rot = std::abs(r) < 0.01f ? 0 : r;
+      return f;
+    }
+    case 6:
+    case 7: {  // one end follows the mouse, the other stays (Shift: 15 degree steps)
+      const PointF& fix = annotDrag_ == 6 ? f.b : f.a;
+      PointF& end = annotDrag_ == 6 ? f.a : f.b;
+      end = {end.x + d.x, end.y + d.y};
+      if (shift) {
+        const float dx = end.x - fix.x, dy = end.y - fix.y, len = std::hypot(dx, dy);
+        const float t = snap(float(std::atan2(dy, dx) * 180 / M_PI)) * float(M_PI / 180);
+        end = {fix.x + len * std::cos(t), fix.y + len * std::sin(t)};
+      }
+      return f;
+    }
+    default: {  // resize: the opposite corner stays, in the box's own (turned) axes
+      const auto k = frameCorners(frame_);
+      const PointF F = k[(annotDrag_ + 2) % 4], C = k[annotDrag_];
+      PointF loc = turn({C.x + d.x - F.x, C.y + d.y - F.y}, -f.rot);
+      // Images keep their proportions (Shift: free); other boxes the other way round.
+      if (selImage_ != shift) {
+        const float w0 = frame_.box.width(), h0 = std::abs(frame_.box.height());
+        const float sc = std::max(std::abs(loc.x) / w0, std::abs(loc.y) / h0);
+        loc = {std::copysign(w0 * sc, loc.x), std::copysign(h0 * sc, loc.y)};
+      }
+      const float w = std::abs(loc.x), h = std::abs(loc.y);
+      if (w < 4 || h < 4) return frame_;  // too small to grab again
+      const PointF m = turn(loc, f.rot);
+      const PointF c{F.x + m.x / 2, F.y + m.y / 2};
+      f.box = {c.x - w / 2, c.y + h / 2, c.x + w / 2, c.y - h / 2};
+      return f;
+    }
+  }
+}
+
+bool PageView::applyFrame(const SelFrame& f) {
+  if (!doc_ || framePage() < 0) return false;
+  if (frame_.locked) {
+    emit statusMessage(tr("This annotation is locked"));
+    return false;
+  }
+  if (selImage_) {
+    const int page = selObjPage_;
+    beginEdit();
+    const bool ok = f.kind == SelFrame::Rotatable
+                        ? doc_->setImageFrame(page, selObjIndex_, f.box, f.rot)
+                        : doc_->movePageObject(page, selObjIndex_, f.box.left - frame_.box.left,
+                                               f.box.top - frame_.box.top);
+    endEdit(page);  // refreshes the frame
+    return ok;
+  }
+  const int page = selAnnotPage_, index = selAnnotIndex_;
+  AnnotProps p;
+  if (!doc_->annotProps(page, index, &p)) {
+    emit statusMessage(tr("This annotation was not made with EasyPdf Editor tools and cannot be "
+                          "moved here"));
+    return false;
+  }
+  if (f.kind == SelFrame::Line) {
+    p.strokes = {{f.a, f.b}};
+  } else {
+    p.rect = f.box.normalized();
+    if (f.kind == SelFrame::Rotatable) p.rotation = f.rot;
+  }
+  std::string err;
+  beginEdit();
+  const bool ok = doc_->setAnnotProps(page, index, p, &err);
+  endEdit(page);
+  if (!ok) emit statusMessage(QString::fromStdString(err));
+  return ok;
+}
+
+bool PageView::setSelectedAnnotationLocked(bool locked) {
+  if (!doc_ || selAnnotPage_ < 0) return false;
+  const int page = selAnnotPage_;
+  beginEdit();
+  const bool ok = doc_->setAnnotationLocked(page, selAnnotIndex_, locked);
+  endEdit(page);
+  return ok;
 }
 
 bool PageView::setSelectedAnnotationRect(const RectF& r) {

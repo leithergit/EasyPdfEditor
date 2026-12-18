@@ -1269,6 +1269,7 @@ std::vector<AnnotInfo> Document::annotations(int index) {
     };
     info.contents = getStr("Contents");
     info.author = getStr("T");
+    info.locked = FPDFAnnot_GetFlags(a) & FPDF_ANNOT_FLAG_LOCKED;
     FPDFPage_CloseAnnot(a);
     out.push_back(std::move(info));
   }
@@ -1350,6 +1351,17 @@ bool Document::setAnnotationContents(int index, int annotIndex, const std::strin
   if (!a) return false;
   auto w = utf8ToUtf16(text);
   bool ok = FPDFAnnot_SetStringValue(a, "Contents", wide(w));
+  FPDFPage_CloseAnnot(a);
+  if (ok) modified_ = true;
+  return ok;
+}
+
+bool Document::setAnnotationLocked(int index, int annotIndex, bool locked) {
+  FPDF_PAGE p = page(index);
+  FPDF_ANNOTATION a = p ? FPDFPage_GetAnnot(p, annotIndex) : nullptr;
+  if (!a) return false;
+  const int f = FPDFAnnot_GetFlags(a);
+  const bool ok = FPDFAnnot_SetFlags(a, locked ? f | FPDF_ANNOT_FLAG_LOCKED : f & ~FPDF_ANNOT_FLAG_LOCKED);
   FPDFPage_CloseAnnot(a);
   if (ok) modified_ = true;
   return ok;

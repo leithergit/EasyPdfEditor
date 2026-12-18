@@ -110,6 +110,7 @@ struct AnnotInfo {
   Color color;
   std::string contents;
   std::string author;
+  bool locked = false;  // /F Locked (0.7.1): can be selected but not moved, resized or deleted
 };
 
 struct FormFieldInfo {
@@ -254,6 +255,7 @@ class Document {
                 const std::string& fontFile = {}, float fontSize = 22,
                 std::string* error = nullptr);
   bool removeAnnotation(int page, int index);
+  bool setAnnotationLocked(int page, int index, bool locked);  // /F Locked (0.7.1)
   // Editable properties (0.5, see annotprops.h). annotProps returns false for annotations
   // EasyPdf can't edit; setAnnotProps rebuilds the appearance and keeps the index.
   bool annotProps(int page, int index, AnnotProps* out);
@@ -278,6 +280,13 @@ class Document {
   Image objectImage(int page, int index);
   bool movePageObject(int page, int index, float dx, float dy);
   bool removePageObject(int page, int index);
+  // An image object as a frame (0.7.1): `box` is the unrotated box (page space, top > bottom),
+  // `rotationDeg` counter-clockwise about its centre. False for other objects, or a skewed or
+  // mirrored image.
+  bool imageFrame(int page, int index, RectF* box, float* rotationDeg);
+  // Bounds of the page's image objects, except ones covering most of the page (scans).
+  std::vector<RectF> imageBounds(int page);
+  bool setImageFrame(int page, int index, RectF box, float rotationDeg);
   // Replace the text of a text object. Keeps the original font when it can show every new
   // character (all characters already appear in the old text); otherwise the object is
   // re-created at the same place with Helvetica or `fontFile`.
