@@ -30,6 +30,9 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
+#include <QCheckBox>
+#include <QLabel>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSpinBox>
@@ -65,10 +68,13 @@
 #include "stampvault.h"  // not fileio.h: <windows.h> defines near
 #include "../src/app/sidebar.h"
 #include "../src/app/signdialogs.h"
+#include "../src/app/sealdialogs.h"
+#include "easypdf/sealauth.h"
 #include "easypdf/seallog.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
 #include "test_support.h"
+#include "mock_sign.h"
 
 #ifdef Q_OS_LINUX
 #include <poll.h>
@@ -3889,6 +3895,412 @@ TEST(gui_seal_screenshot) {
   if (show) show->trigger();
   CHECK(done);
   CHECK(win.toImage().convertToFormat(QImage::Format_Indexed8, Qt::ThresholdDither).save(shotPath));
+  QCoreApplication::removeTranslator(&tr);
+  QLocale::setDefault(QLocale::c());
+}
+
+
+// ---------------------------------------------------------------- protected seals (0.7)
+namespace {
+// Calls `fn` once on the next visible dialog with this object name.
+void onDialog(const QString& name, std::function<void(QDialog*)> fn) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, name, fn] {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      auto* d = qobject_cast<QDialog*>(w);
+      if (!d || !d->isVisible() || d->objectName() != name) continue;
+      t->stop();
+      t->deleteLater();
+      fn(d);
+      return;
+    }
+  });
+  t->start(20);
+}
+QPushButton* okOf(QDialog* d) {
+  auto* bb = d->findChild<QDialogButtonBox*>();
+  return bb ? bb->button(QDialogButtonBox::Ok) : nullptr;
+}
+// The mock key functions (tests/mock_sign.h: Alice, Bob, Carol) and fast template keys.
+struct SealGui {
+  QTemporaryDir tmp;
+  QString dir;
+  SealGui() {
+    mockSign::keyFunctions() = true;
+    setSignApiForTests(&mockSign::api());
+    easypdf::vault::setTestHooks("", 2000);
+    lockStampTemplates();
+    dir = tmp.filePath("stamps");
+    QDir().mkpath(dir);
+    QFile::remove(sealLogPath());
+  }
+  ~SealGui() {
+    setSignApiForTests(nullptr);
+    easypdf::vault::setTestHooks("", 0);
+    lockStampTemplates();
+    QFile::remove(sealLogPath());
+  }
+};
+struct SealShown {  // what the set-up dialog showed
+  std::vector<uint8_t> key;
+  QStringList recovery;
+  bool okDisabled = false, qr = false;
+};
+// "New Protected Seal..." in the panel's menu: Alice and Bob may use it, Carol administers it.
+// `shot`: called with the secrets dialog before it is answered (screenshots).
+void answerNewSeal(SealShown* shown, std::function<void(QDialog*)> shot = {}, const QString& name = "Contract seal") {
+  onDialog("newSealDialog", [name, shot](QDialog* d) {
+    d->findChild<QLineEdit*>("sealName")->setText(name);
+    auto* people = d->findChild<QListWidget*>("sealPeople");
+    for (int i = 0; i < people->count(); ++i)
+      people->item(i)->setCheckState(people->item(i)->data(Qt::UserRole).toString() == "mock:carol" ? Qt::Unchecked
+                                                                                                    : Qt::Checked);
+    auto* admin = d->findChild<QComboBox*>("sealAdmin");
+    admin->setCurrentIndex(admin->findData("mock:carol"));
+    if (shot) shot(d);
+    okOf(d)->click();
+  });
+  onDialog("sealSecretsDialog", [shown, shot](QDialog* d) {
+    auto* qr = d->findChild<QLabel*>("sealQr");
+    shown->qr = qr && !qr->pixmap().isNull() && qr->pixmap().width() > 100;
+    base32Decode(d->findChild<QLabel*>("sealSecret")->text().toStdString(), &shown->key);
+    shown->recovery = d->findChild<QLabel*>("sealRecovery")->text().split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+    shown->okDisabled = !okOf(d)->isEnabled();
+    d->findChild<QLineEdit*>("sealSetupCode")
+        ->setText(QString::fromStdString(totpCode(shown->key, QDateTime::currentSecsSinceEpoch(), 6)));
+    shown->okDisabled = shown->okDisabled && !okOf(d)->isEnabled();  // a code alone is not enough
+    d->findChild<QCheckBox*>("sealScanned")->setChecked(true);
+    if (shot) shot(d);
+    okOf(d)->click();
+  });
+}
+// The key and code dialogs of a use: `key` (certId), then the codes in turn.
+void answerSealUse(const QString& key, QStringList codes, std::shared_ptr<QStringList> problems) {
+  if (!key.isEmpty())
+    onDialog("sealKeyDialog", [key](QDialog* d) {
+      auto* k = d->findChild<QComboBox*>("sealKey");
+      k->setCurrentIndex(k->findData(key));
+      okOf(d)->click();
+    });
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, codes, problems]() mutable {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      auto* d = qobject_cast<QDialog*>(w);
+      if (!d || !d->isVisible() || d->objectName() != "sealCodeDialog") continue;
+      auto* code = d->findChild<QLineEdit*>("sealCode");
+      if (!code->text().isEmpty()) return;  // not taken yet
+      if (auto* p = d->findChild<QLabel*>("sealCodeProblem"); p && p->isVisible()) problems->append(p->text());
+      if (codes.isEmpty()) {
+        t->stop();
+        t->deleteLater();
+        d->reject();
+        return;
+      }
+      code->setText(codes.takeFirst());
+      if (codes.isEmpty()) t->stop(), t->deleteLater();
+      okOf(d)->click();
+      return;
+    }
+  });
+  t->start(20);
+}
+void answerStampAndSign(const QString& out) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, out] {
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+      auto* d = qobject_cast<QDialog*>(w);
+      if (!d || !d->isVisible() || d->windowTitle() != QCoreApplication::translate("SignDialogs", "Stamp and Sign")) continue;
+      t->stop();
+      t->deleteLater();
+      answerFileDialog(out);
+      d->accept();
+      return;
+    }
+  });
+  t->start(20);
+}
+QString sealDoc(const QDir& dir) {
+  auto d = makeTextDoc(1);
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = "EXAMPLE OFFICE";
+  p.text = "Sample Seal";
+  p.color = Color{208, 0, 0, 255};
+  p.width = 2.5f;
+  p.fontSize = 16;
+  p.rect = RectF{420, 300, 420, 300};
+  d->addAnnot(0, p);
+  d->renderPage(0, 0.25f);
+  const QString path = dir.filePath("pseal_src.pdf");
+  d->save(path.toStdString(), false);
+  return path;
+}
+}  // namespace
+
+// Create from the selected stamp (QR, key, recovery codes, a phone code), then use: key, code,
+// stamp and sign; the tab keeps its own stamp; the signature and the log record the use.
+TEST(gui_protected_seal_create_and_use) {
+  SealGui g;
+  QDir dir(tabsDir());
+  const QString src = sealDoc(dir), out = dir.filePath("pseal_src-sealed.pdf");
+  QFile::remove(out);
+  MainWindow w;
+  w.openFiles({src});
+  CHECK(w.tabCount() == 1);
+  if (w.tabCount() != 1) return;
+  PageView* v = w.tabAt(0)->view;
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel);
+  if (!panel) return;
+  panel->setTemplateDir(g.dir);
+  v->selectAnnotation(0, -1);
+  v->selectAnnotation(0, 0);
+  SealShown shown;
+  answerNewSeal(&shown);
+  QAction* make = panel->findChild<QAction*>("newProtectedSeal");
+  CHECK(make);
+  if (!make) return;
+  make->trigger();
+  const std::string tdir = g.dir.toStdString();
+  StampTemplateInfo ti = stampTemplateInfo(tdir, "Contract seal");
+  CHECK(ti.protectedSeal && shown.qr && shown.okDisabled && shown.key.size() == 20 && shown.recovery.size() == 8);
+  if (!ti.protectedSeal) return;
+  // the list: a shield, who may use it and until when; no password to change
+  auto* list = panel->findChild<QComboBox*>("templates");
+  const int at = list->findData("Contract seal");
+  CHECK(at > 0 && !list->itemIcon(at).isNull());
+  CHECK(list->itemData(at, Qt::ToolTipRole).toString().contains("Bob Example"));
+  // use it on the selected stamp: Bob's key, a wrong code, then the right one
+  auto problems = std::make_shared<QStringList>();
+  const QString good = QString::fromStdString(totpCode(shown.key, QDateTime::currentSecsSinceEpoch() + 30, 6));
+  QString wrong = good;
+  wrong[0] = wrong[0] == '9' ? '0' : QChar(wrong[0].unicode() + 1);
+  answerSealUse("mock:bob", {wrong, good}, problems);
+  answerStampAndSign(out);
+  list->setCurrentIndex(at);
+  CHECK(problems->size() == 1 && problems->value(0) == sealProblem(SealStatus::WrongCode));
+  CHECK(list->currentIndex() == 0);  // never applied as a plain template
+  QFile f(out);
+  CHECK(f.open(QIODevice::ReadOnly));
+  const QByteArray b = f.readAll();
+  f.close();
+  std::vector<SignatureInfo> sigs;
+  CHECK(verifySignatures(std::vector<uint8_t>(b.begin(), b.end()), &sigs) && sigs.size() == 1);
+  if (sigs.size() == 1) {
+    CHECK(sigs[0].seal && sigs[0].signatureValid && sigs[0].sealId == ti.id && sigs[0].sealTemplate == ti.id);
+    CHECK(sigs[0].sealAuthorized == "CN=Bob Example, O=Example Works Ltd" && sigs[0].sealAuth == "totp");
+    CHECK(sigs[0].signer == "CN=Bob Example, O=Example Works Ltd");
+  }
+  std::vector<SealLogEntry> log;
+  int bad = 0;
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad) && log.size() == 1 && bad == -1);
+  if (log.size() == 1) CHECK(log[0].templateId == ti.id && log[0].auth == "totp" && log[0].result == "signed");
+  // the sealed copy opened; the working tab still has its own plain stamp
+  CHECK(w.tabCount() == 2);
+  AnnotProps back;
+  CHECK(w.tabAt(0)->doc->annotProps(0, 0, &back) && back.text == "Sample Seal" && back.templateId != ti.id);
+  // the stamp in the sealed copy is now a signature; a stamp that claims the seal's id gets the
+  // seal's checks, not a plain signature (cancelled here at the code)
+  back.templateId = ti.id;
+  CHECK(w.tabAt(0)->doc->setAnnotProps(0, 0, back));
+  w.setCurrentIndex(0);
+  w.tabAt(0)->view->selectAnnotation(0, 0);
+  auto again = std::make_shared<QStringList>();
+  answerSealUse("mock:alice", {}, again);
+  findAction(w, "Stamp and Sig&n...")->trigger();
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad) && log.size() == 1);  // nothing signed
+  // a recovery code works once
+  const QString out2 = dir.filePath("pseal_src-sealed2.pdf");
+  QFile::remove(out2);
+  answerSealUse("mock:alice", {shown.recovery.value(3)}, again);
+  answerStampAndSign(out2);
+  findAction(w, "Stamp and Sig&n...")->trigger();
+  CHECK(readSealLog(sealLogPath().toStdString(), &log, &bad) && log.size() == 2);
+  if (log.size() == 2) CHECK(log[1].auth == "recovery" && log[1].cert.find("Alice Example") != std::string::npos);
+  for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+}
+
+// No authorised key here: the key dialog offers a certificate file only; the import checks the
+// administrator's signature and asks to trust the administrator once.
+TEST(gui_protected_seal_import_and_refusals) {
+  SealGui g;
+  const std::string tdir = g.dir.toStdString();
+  // a seal made elsewhere: Alice and Carol may use it, Carol administers it
+  SealSecrets sec;
+  CHECK(newSealSecrets(&sec));
+  NewSeal ns;
+  ns.name = "Office seal";
+  ns.look.type = AnnotType::Stamp;
+  ns.look.text = "Sample";
+  SealCert alice;
+  CHECK(sealCertOfKey("mock:alice", "", "", &alice));
+  SealCert carol;
+  CHECK(sealCertOfKey("mock:carol", "", "", &carol));
+  ns.authorized = {alice, carol};
+  ns.adminCertId = "mock:carol";
+  QTemporaryDir other;
+  const int64_t now = QDateTime::currentSecsSinceEpoch();
+  CHECK(createProtectedSeal(other.path().toStdString(), ns, sec, 0, now, nullptr) == SealStatus::Ok);
+  const QString file = other.filePath("Office seal.stamp");
+  PropertyPanel panel;
+  panel.setTemplateDir(g.dir);
+  FakeAnnots fake;
+  panel.setHooks(fake.hooks());
+  AnnotProps a = shapeProps(PropertyPanel::toolFields(PageView::Tool::Stamp));
+  a.type = AnnotType::Stamp;
+  fake.props[std::make_pair(0, 0)] = a;
+  panel.showAnnotation(0, 0);
+  // a changed file is refused
+  QFile::copy(file, other.filePath("changed.stamp"));
+  {
+    QFile c(other.filePath("changed.stamp"));
+    CHECK(c.open(QIODevice::ReadWrite));
+    QByteArray all = c.readAll();
+    all[40] = char(all[40] ^ 1);
+    c.seek(0);
+    c.write(all);
+  }
+  auto boxes = std::make_shared<int>(0);
+  answerFileDialog(other.filePath("changed.stamp"));
+  answerMessageBoxes(QMessageBox::Ok, 1, boxes);
+  panel.findChild<QAction*>("importProtectedSeal")->trigger();
+  CHECK(*boxes == 1 && !stampTemplateInfo(tdir, "Office seal").exists);
+  // the real file: asked to trust Carol (fingerprint shown), declined, then accepted
+  QString text;
+  onDialog("sealTrustAdmin", [&text](QDialog* d) {
+    text = static_cast<QMessageBox*>(d)->informativeText();
+    static_cast<QMessageBox*>(d)->button(QMessageBox::No)->click();
+  });
+  answerFileDialog(file);
+  panel.findChild<QAction*>("importProtectedSeal")->trigger();
+  SealInfo info;
+  CHECK(readSealInfo(file.toStdString(), sealAdminsDir(other.path().toStdString()), false, &info) == SealStatus::Ok);
+  CHECK(text.contains(QString::fromStdString(fingerprintText(info.admin.thumbprint))));
+  CHECK(!stampTemplateInfo(tdir, "Office seal").exists);
+  onDialog("sealTrustAdmin", [](QDialog* d) { static_cast<QMessageBox*>(d)->button(QMessageBox::Yes)->click(); });
+  answerFileDialog(file);
+  panel.findChild<QAction*>("importProtectedSeal")->trigger();
+  CHECK(stampTemplateInfo(tdir, "Office seal").protectedSeal);
+  CHECK(readSealInfo(sealFile(tdir, "Office seal"), sealAdminsDir(tdir), true, &info) == SealStatus::Ok && info.adminTrusted);
+  // Bob is not authorised: his key is not offered, and his .pfx is refused
+  SealUse use;
+  bool offered = true;
+  onDialog("sealKeyDialog", [&offered](QDialog* d) {
+    auto* k = d->findChild<QComboBox*>("sealKey");
+    offered = k->findData("mock:bob") >= 0 || k->findData("mock:alice") < 0;
+    k->setCurrentIndex(k->count() - 1);
+    d->findChild<QLineEdit*>("sealPfx")->setText(QDir::temp().filePath("bob.mockpfx"));
+    QFile touch(QDir::temp().filePath("bob.mockpfx"));
+    CHECK(touch.open(QIODevice::WriteOnly));
+    for (QLineEdit* e : d->findChildren<QLineEdit*>())
+      if (e->echoMode() == QLineEdit::Password) e->setText("pw");
+    okOf(d)->click();
+  });
+  boxes = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Ok, 1, boxes);
+  CHECK(!useProtectedSealDialog(&panel, g.dir, "Office seal", &use));
+  CHECK(!offered && *boxes == 1);
+  QFile::remove(QDir::temp().filePath("bob.mockpfx"));
+  // an older plugin: a clear message, no dialog
+  mockSign::keyFunctions() = false;
+  setSignApiForTests(&mockSign::api());
+  boxes = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Ok, 1, boxes);
+  CHECK(!useProtectedSealDialog(&panel, g.dir, "Office seal", &use) && *boxes == 1);
+  // the messages, in words
+  CHECK(sealProblem(SealStatus::LockedOut, QDateTime(QDate(2027, 1, 15), QTime(14, 35)).toSecsSinceEpoch()).contains("14:35"));
+  CHECK(qrCodeImage("otpauth://totp/EasyPdf%20Seal:x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 3).width() >= 29 * 3);
+}
+
+// EASYPDF_PSEAL_SHOTS=<folder> (and EASYPDF_SHOT_QM=<easypdf_zh_CN.qm>): the set-up step with the
+// QR code and recovery codes, and the code prompt of a use, for the docs. Fictional names.
+TEST(gui_protected_seal_screenshots) {
+  const QString outDir = qEnvironmentVariable("EASYPDF_PSEAL_SHOTS");
+  if (outDir.isEmpty()) return;
+  QTranslator tr;
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  theme::apply(*g_app, false);
+  QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+  QSettings().setValue("toolsPanel", false);
+  SealGui g;
+  const std::string cjk = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+  QDir dir(QDir::temp().filePath("easypdf_pseal_shot"));
+  dir.mkpath(".");
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  const Color ink{30, 30, 34, 255};
+  d->addText(0, {72, 712}, "\xE9\x87\x87\xE8\xB4\xAD\xE5\x90\x88\xE5\x90\x8C", 26, {0, 0, 0, 255}, cjk);  // 采购合同
+  for (int l = 0; l < 16; ++l)
+    d->addText(0, {72, float(660 - l * 22)},
+               l % 2 ? "The buyer orders the goods listed in the annex at the prices shown there."
+                     : "\xE4\xB9\xB0\xE6\x96\xB9\xE6\x8C\x89\xE9\x99\x84\xE4\xBB\xB6\xE6\x89\x80\xE5\x88\x97\xE4\xBB\xB7\xE6\xA0\xBC\xE8\xAE\xA2\xE8\xB4\xAD\xE8\xB4\xA7\xE7\x89\xA9\xE3\x80\x82",
+               12, ink, l % 2 ? std::string() : cjk);
+  d->addText(0, {330, 250}, "\xE4\xB9\xB0\xE6\x96\xB9\xEF\xBC\x88\xE7\x9B\x96\xE7\xAB\xA0\xEF\xBC\x89", 14, ink, cjk);  // 买方（盖章）
+  AnnotProps p;
+  p.type = AnnotType::Stamp;
+  p.shape = StampShape::Circle;
+  p.ringText = "\xE7\xA4\xBA\xE4\xBE\x8B\xE7\xA7\x91\xE6\x8A\x80\xE6\x9C\x89\xE9\x99\x90\xE5\x85\xAC\xE5\x8F\xB8";  // 示例科技有限公司
+  p.text = "\xE5\x90\x88\xE5\x90\x8C\xE4\xB8\x93\xE7\x94\xA8\xE7\xAB\xA0";  // 合同专用章
+  p.fontFile = cjk;
+  p.color = Color{208, 0, 0, 255};
+  p.width = 3;
+  p.fontSize = 16;
+  p.rect = RectF{420, 200, 420, 200};
+  CHECK(d->addAnnot(0, p) == 0);
+  const QString pdf = dir.filePath("contract.pdf");
+  CHECK(d->save(pdf.toStdString(), false));
+  MainWindow w;
+  w.resize(1180, 800);
+  w.show();
+  w.openFile(pdf);
+  QTest::qWait(150);
+  w.tabAt(0)->view->setZoom(0.9f);
+  w.tabAt(0)->view->goToPage(0, 300);
+  PageView* v = w.tabAt(0)->view;
+  v->selectAnnotation(0, 0);
+  auto* panel = w.findChild<PropertyPanel*>();
+  CHECK(panel);
+  if (!panel) return;
+  panel->setTemplateDir(g.dir);
+  v->selectAnnotation(0, -1);
+  v->selectAnnotation(0, 0);
+  QTest::qWait(150);
+  auto overlay = [&w](QDialog* dl, const QString& path) {
+    QTest::qWait(100);
+    QPixmap win = w.grab();
+    QPixmap dp = dl->grab();
+    QPainter pt(&win);
+    const QRect at((win.width() - dp.width()) / 2 - 120, std::max(10, (win.height() - dp.height()) / 2), dp.width(), dp.height());
+    pt.fillRect(at.adjusted(-1, -1, 1, 1), QColor(0, 0, 0, 60));
+    pt.drawPixmap(at.topLeft(), dp);
+    pt.end();
+    CHECK(win.toImage().convertToFormat(QImage::Format_Indexed8, Qt::ThresholdDither).save(path));
+  };
+  SealShown shown;
+  const QString name = QString::fromUtf8(p.text.c_str());
+  answerNewSeal(&shown, [&](QDialog* dl) {  // the settings (not in the docs), then the secrets
+    overlay(dl, outDir + (dl->objectName() == "newSealDialog" ? "/seal-settings.png" : "/screenshot-0.7-seal-create.png"));
+  }, name);
+  panel->findChild<QAction*>("newProtectedSeal")->trigger();
+  auto* list = panel->findChild<QComboBox*>("templates");
+  const int at = list->findData(name);
+  CHECK(at > 0);
+  onDialog("sealKeyDialog", [](QDialog* dl) {
+    auto* k = dl->findChild<QComboBox*>("sealKey");
+    k->setCurrentIndex(k->findData("mock:alice"));
+    okOf(dl)->click();
+  });
+  onDialog("sealCodeDialog", [&](QDialog* dl) {
+    dl->findChild<QLineEdit*>("sealCode")->setText("4917");
+    overlay(dl, outDir + "/screenshot-0.7-seal-use.png");
+    dl->reject();
+  });
+  list->setCurrentIndex(at);
+  w.currentTab()->dirty = false;
+  QSettings().setValue("toolsPanel", true);
   QCoreApplication::removeTranslator(&tr);
   QLocale::setDefault(QLocale::c());
 }

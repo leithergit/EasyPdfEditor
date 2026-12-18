@@ -24,6 +24,9 @@ struct SealLogEntry {
   std::string cert;        // subject of the signing certificate
   std::string user;        // operating-system user
   std::string result;      // "signed", or "failed: <reason>"
+  // 0.7 protected seals: how the use was confirmed ("totp", "totp-recent", "recovery"); written
+  // as a 9th field only when set, so older lines read as before.
+  std::string auth;
 };
 
 // Appends one line. Creates the file, not its folder.

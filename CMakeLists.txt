@@ -72,11 +72,12 @@ endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
   src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
   src/core/signature.cpp src/core/ocr.cpp
-  src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp src/core/stampvault.cpp src/core/seallog.cpp)
+  src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp src/core/stampvault.cpp src/core/seallog.cpp src/core/sealauth.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 if(NOT MSVC)
   # Rarely used, never on a hot path: optimise these for size.
-  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp src/core/seallog.cpp PROPERTIES COMPILE_OPTIONS -Os)
+  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp src/core/seallog.cpp
+    src/core/sealauth.cpp PROPERTIES COMPILE_OPTIONS -Os)
 endif()
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
 target_compile_definitions(easypdf_core PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
@@ -165,6 +166,12 @@ endif()
 if(EASYPDF_BUILD_GUI)
   find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets PrintSupport)
   qt_standard_project_setup()
+  # QR codes of protected seals (Nayuki, MIT): one small C file, built for size.
+  set(EASYPDF_QR_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.c)
+  include_directories(third_party/qrcodegen)
+  if(NOT MSVC)
+    set_source_files_properties(${EASYPDF_QR_SOURCES} src/app/sealdialogs.cpp PROPERTIES COMPILE_OPTIONS -Os)
+  endif()
   qt_add_executable(easypdf
     src/app/main.cpp
     src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
@@ -179,7 +186,8 @@ if(EASYPDF_BUILD_GUI)
     src/app/icons.cpp src/app/icons.h
     src/app/theme.cpp src/app/theme.h src/app/appicon.h
     src/app/starttrace.cpp src/app/starttrace.h
-    src/app/ocrdialogs.cpp src/app/ocrdialogs.h)
+    src/app/ocrdialogs.cpp src/app/ocrdialogs.h
+    src/app/sealdialogs.cpp src/app/sealdialogs.h ${EASYPDF_QR_SOURCES})
   easypdf_add_app_icon(easypdf)
   # Delay-load libraries go first on the link line (cmake/DelayLoad.cmake).
   easypdf_delayload_target(easypdf easypdf_core)
@@ -324,7 +332,8 @@ if(EASYPDF_BUILD_TESTS)
   # New features (autotag, outline, labels, sanitize, redact, ...), see tests/feature_tests.cpp.
   add_executable(feature_tests tests/feature_tests.cpp)
   target_link_libraries(feature_tests PRIVATE easypdf_core)
-  target_compile_definitions(feature_tests PRIVATE EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>)
+  target_compile_definitions(feature_tests PRIVATE EASYPDF_WITH_QPDF_TEST=$<BOOL:${EASYPDF_WITH_QPDF}>
+    EASYPDF_SIGN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/sign")
   add_test(NAME feature_tests COMMAND feature_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   # Two broken "plugins" in <build>/test-plugins/<id>/ (never packaged) for the loader tests.
   foreach(_fake noentry badabi)
@@ -366,6 +375,7 @@ if(EASYPDF_BUILD_TESTS)
       src/app/propertypanel.cpp src/app/propertypanel.h
       src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
       src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp src/app/instance.h
+      src/app/sealdialogs.cpp src/app/sealdialogs.h ${EASYPDF_QR_SOURCES}
       src/app/icons.cpp src/app/icons.h
       src/app/doctabs.cpp src/app/doctabs.h src/app/toolspanel.cpp src/app/toolspanel.h src/app/toolsactions.cpp
       src/app/theme.cpp src/app/theme.h)
@@ -377,6 +387,7 @@ if(EASYPDF_BUILD_TESTS)
     qt_add_executable(easypdf-bench tests/bench_open.cpp src/app/convertdialogs.cpp
       src/app/pageview.cpp src/app/propertypanel.cpp src/app/sidebar.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
       src/app/splitview.cpp src/app/ruler.cpp src/app/pluginactions.cpp src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp
+      src/app/sealdialogs.cpp ${EASYPDF_QR_SOURCES}
       src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
       src/app/icons.cpp src/app/theme.cpp)
     set_target_properties(easypdf-bench PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF EXCLUDE_FROM_ALL ON)

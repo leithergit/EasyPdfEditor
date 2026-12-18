@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#include "easypdf/annotprops.h"
 
 namespace easypdf {
 namespace vault {
@@ -30,6 +33,28 @@ uint32_t calibratedIterations();
 // The key that signs the seal usage log kept in `dir` (this computer and account only; made on
 // first use). False when there is none (no qpdf, no key file can be made).
 bool sealLogKey(const std::string& dir, uint8_t key[32]);
+
+// Protected seal files (0.7; format in stampvault.cpp, logic in sealauth.cpp).
+struct SealWrap {
+  uint8_t thumb[32];         // SHA-256 of the authorised certificate (DER)
+  std::vector<uint8_t> enc;  // the group share, encrypted to it (EpSignApi::encryptTo)
+};
+struct SealFile {
+  uint8_t id[16];
+  std::vector<SealWrap> wraps;
+  std::string info;                    // clear key=value text
+  std::vector<uint8_t> adminDer, cms;  // admin certificate; its signature (empty: unsigned)
+  size_t signedLen = 0;                // the CMS covers bytes [0, signedLen)
+};
+// Everything but the signature: append it with appendSealCms (an empty CMS: unsigned).
+bool buildSealFile(const uint8_t id[16], const uint8_t share[32], const std::vector<SealWrap>& wraps,
+                   const std::string& body, const std::string& info, const std::vector<uint8_t>& adminDer,
+                   std::vector<uint8_t>* out);
+void appendSealCms(std::vector<uint8_t>* f, const std::vector<uint8_t>& cms);
+// Ok, NotFound (a template, not a seal), Damaged or Unsupported.
+TemplateStatus parseSealFile(const std::vector<uint8_t>& f, SealFile* out);
+// Checks the MAC with the share and decrypts the body; false: wrong share or changed file.
+bool openSealBody(const std::vector<uint8_t>& f, const uint8_t share[32], std::string* body);
 
 // Tests only. `machineSalt` is mixed into the machine binding (another value acts like another
 // computer or account); `iterations` (0: calibrated) fixes the cost of new passwords.

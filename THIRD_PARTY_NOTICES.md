@@ -9,6 +9,7 @@ texts must be distributed with the application.
 | Qt 6 (https://www.qt.io) | LGPL-3.0 (dynamically linked) | User interface |
 | qpdf (https://qpdf.sourceforge.io) | Apache-2.0 | Encryption, decryption, stream compression |
 | HarfBuzz hb-subset (https://harfbuzz.github.io) | MIT | Subsetting fonts embedded for CJK text |
+| QR Code generator library (C) by Project Nayuki (https://www.nayuki.io/page/qr-code-generator-library) | MIT | QR code of a protected seal's TOTP key (third_party/qrcodegen, compiled in) |
 | stb_image / stb_image_write (https://github.com/nothings/stb) | Public domain / MIT | Image decoding/encoding |
 | Mbed TLS 3.6 (https://github.com/Mbed-TLS/mbedtls) | Apache-2.0 | Digital-signature plugin on Linux/macOS only (plugins/sign, compiled in); Windows uses the system CryptoAPI |
 | Glyphless font from Tesseract (https://github.com/tesseract-ocr/tesseract, src/api/pdf_ttf.h) | Apache-2.0 | Invisible font of the OCR text layer (src/core/glyphless_font.h) |

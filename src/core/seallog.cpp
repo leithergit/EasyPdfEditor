@@ -1,6 +1,7 @@
 // EasyPdf Editor - seal usage log. See easypdf/seallog.h.
 //
-// Line: time TAB file TAB page TAB template TAB text TAB cert TAB user TAB result TAB h1:<hex>
+// Line: time TAB file TAB page TAB template TAB text TAB cert TAB user TAB result [TAB auth]
+// TAB m1:<hex> (auth since 0.7, only when set)
 // (fields escaped: \\ \t \n \r). h1 = SHA-256(previous line's tag + "\n" + the line before
 // its tag), "" before the first line.
 #include "easypdf/seallog.h"
@@ -84,6 +85,7 @@ std::string body(SealLogEntry& e) {
     if (i) o += '\t';
     o += f[i] ? escape(*f[i]) : std::to_string(e.page);
   }
+  if (!e.auth.empty()) o += '\t' + escape(e.auth);
   return o;
 }
 
@@ -184,18 +186,20 @@ bool readSealLog(const std::string& path, std::vector<SealLogEntry>* out, int* f
     for (size_t i = 0; i <= ln.size(); ++i)
       if (i == ln.size() || ln[i] == '\t') f.push_back(ln.substr(start, i - start)), start = i + 1;
     SealLogEntry e;
-    bool good = f.size() == 9;
+    bool good = f.size() == 9 || f.size() == 10;
     if (good) {
       std::string* to[8];
       fields(e, to);
       for (int i = 0; i < 8; ++i)
         if (to[i]) *to[i] = unescape(f[size_t(i)]);
       e.page = std::atoi(f[2].c_str());
-      const bool m = f[8].compare(0, 3, "m1:") == 0;
+      const std::string& tag = f.back();
+      if (f.size() == 10) e.auth = unescape(f[8]);
+      const bool m = tag.compare(0, 3, "m1:") == 0;
       sawKeyed = sawKeyed || m;
-      const std::string line = ln.substr(0, ln.size() - f[8].size() - 1);
-      good = m ? keyed && chainTag(prev, line, key) == f[8] : !sawKeyed && chainTag(prev, line, nullptr) == f[8];
-      prev = f[8];
+      const std::string line = ln.substr(0, ln.size() - tag.size() - 1);
+      good = m ? keyed && chainTag(prev, line, key) == tag : !sawKeyed && chainTag(prev, line, nullptr) == tag;
+      prev = tag;
     } else {
       e.result = unescape(ln);  // not a log line: shown as it is
       prev = ln;
