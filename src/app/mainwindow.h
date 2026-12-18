@@ -148,6 +148,10 @@ class MainWindow : public QMainWindow {
   void showSignatures();
   // A stamp becomes a digital signature ("seal"); page < 0: the selected annotation.
   void stampAndSign(int page = -1, int index = -1);
+  // A protected seal (0.7): checks, then its look on the stamp (or a new one), signed; the tab
+  // is put back as it was (the look never stays unsigned). page < 0: a new stamp mid-page.
+  void useProtectedSeal(const QString& name, int page = -1, int index = -1);
+  QString sealDir() const;  // where the stamp templates are (the panel's folder)
   void showSealLog();
   void recognizeText();
   void recognizedText();

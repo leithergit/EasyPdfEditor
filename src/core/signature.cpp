@@ -33,10 +33,15 @@ namespace easypdf {
 
 using Bytes = std::vector<uint8_t>;
 
-bool signPluginAvailable() { return pluginAvailable("sign"); }
+namespace {
+const EpSignApi* g_testApi = nullptr;  // setSignApiForTests
+}
+
+bool signPluginAvailable() { return g_testApi || pluginAvailable("sign"); }
 
 namespace {
 const EpSignApi* signApi(std::string* error) {
+  if (g_testApi) return g_testApi;
   std::string err;
   const EpPlugin* p = loadPlugin("sign", &err);
   if (!p || p->kind != EP_KIND_SIGN || !p->api) {
@@ -610,6 +615,9 @@ std::vector<SignatureInfo> readSigs(const Bytes& pdf, QPDF& q) {
       s.sealText = str(seal.getKey("/Text"));
       s.sealUser = str(seal.getKey("/User"));
       s.sealHost = str(seal.getKey("/Host"));
+      s.sealId = str(seal.getKey("/Seal"));
+      s.sealAuthorized = str(seal.getKey("/Authorized"));
+      s.sealAuth = str(seal.getKey("/Auth"));
     };
     readDetails(v);
     QOH contents = v.getKey("/Contents");
@@ -1112,12 +1120,16 @@ bool signOnce(const Bytes& in, const SignOptions& o, const EpSignApi* api, const
       if (!o.reason.empty()) w.add(" /Reason " + pdfString(o.reason));
       if (!o.location.empty()) w.add(" /Location " + pdfString(o.location));
       if (!o.contactInfo.empty()) w.add(" /ContactInfo " + pdfString(o.contactInfo));
-      if (!o.sealTemplate.empty() || !o.sealText.empty() || !o.sealUser.empty() || !o.sealHost.empty() || seal) {
+      if (!o.sealTemplate.empty() || !o.sealText.empty() || !o.sealUser.empty() || !o.sealHost.empty() || seal ||
+          !o.sealId.empty()) {
         w.add(" /EasyPdfSeal <<");
         if (!o.sealTemplate.empty()) w.add(" /Template " + pdfString(o.sealTemplate));
         if (!o.sealText.empty()) w.add(" /Text " + pdfString(o.sealText));
         if (!o.sealUser.empty()) w.add(" /User " + pdfString(o.sealUser));
         if (!o.sealHost.empty()) w.add(" /Host " + pdfString(o.sealHost));
+        if (!o.sealId.empty()) w.add(" /Seal " + pdfString(o.sealId));
+        if (!o.sealAuthorized.empty()) w.add(" /Authorized " + pdfString(o.sealAuthorized));
+        if (!o.sealAuth.empty()) w.add(" /Auth " + pdfString(o.sealAuth));
         w.add(" >>");
       }
       w.add(" /Prop_Build << /App << /Name /EasyPdfEditor >> >> >>");
@@ -1268,5 +1280,115 @@ bool signPdf(const Bytes&, const SignOptions&, Bytes*, std::string* error) {
   return false;
 }
 #endif
+
+// ================================================================ 0.7 key functions
+// Wrappers over the plugin's protected-seal key functions (EpSignApi, ABI 2). Kept in their own
+// section (merge note: the p8-keys branch may add the same names).
+namespace {
+const EpSignApi* keyApi(unsigned need, std::string* error) {
+  const EpSignApi* api = signApi(error);
+  if (!api) return nullptr;
+  if (!(sealKeyFunctions() & need)) {
+    if (error) *error = "the sign plugin is too old for protected seals";
+    return nullptr;
+  }
+  return api;
+}
+const char* cstr(const std::string& s) { return s.empty() ? nullptr : s.c_str(); }
+// Copies a plugin buffer into *out and wipes and frees it.
+void take(const EpSignApi* api, EpBuffer& b, std::vector<uint8_t>* out) {
+  out->assign(b.data, b.data + b.size);
+  if (b.data) {
+    volatile unsigned char* v = b.data;
+    for (size_t i = 0; i < b.size; ++i) v[i] = 0;
+  }
+  api->freeBuffer(&b);
+}
+bool failed(const char* err, const char* fallback, std::string* error) {
+  if (error) *error = err[0] ? err : fallback;
+  return false;
+}
+}  // namespace
+
+void setSignApiForTests(const void* api) { g_testApi = static_cast<const EpSignApi*>(api); }
+
+unsigned sealKeyFunctions() {
+  std::string e;
+  const EpSignApi* a = signApi(&e);
+  if (!a) return 0;
+  return (a->certDer ? kSealCertDer : 0u) | (a->encryptTo ? kSealEncryptTo : 0u) | (a->decrypt ? kSealDecrypt : 0u) |
+         (a->verifyWith ? kSealVerifyWith : 0u) | (a->createKey ? kSealCreateKey : 0u);
+}
+
+bool sealCertDer(const std::string& certId, const std::string& pfxPath, const std::string& password,
+                 Bytes* der, std::string* error) {
+  const EpSignApi* api = keyApi(kSealCertDer, error);
+  if (!api) return false;
+  char err[512] = {0};
+  EpBuffer b{};
+  if (api->certDer(cstr(certId), cstr(pfxPath), password.c_str(), &b, err, sizeof err) != 0)
+    return failed(err, "cannot read the certificate", error);
+  take(api, b, der);
+  return !der->empty() || failed("", "cannot read the certificate", error);
+}
+
+bool sealEncryptTo(const Bytes& certDer, const Bytes& in, Bytes* out, std::string* error) {
+  const EpSignApi* api = keyApi(kSealEncryptTo, error);
+  if (!api) return false;
+  char err[512] = {0};
+  EpBuffer b{};
+  if (api->encryptTo(certDer.data(), certDer.size(), in.data(), in.size(), &b, err, sizeof err) != 0)
+    return failed(err, "cannot encrypt to the certificate", error);
+  take(api, b, out);
+  return true;
+}
+
+bool sealDecrypt(const std::string& certId, const std::string& pfxPath, const std::string& password, const Bytes& in,
+                 Bytes* out, std::string* error) {
+  const EpSignApi* api = keyApi(kSealDecrypt, error);
+  if (!api) return false;
+  char err[512] = {0};
+  EpBuffer b{};
+  if (api->decrypt(cstr(certId), cstr(pfxPath), password.c_str(), in.data(), in.size(), &b, err, sizeof err) != 0)
+    return failed(err, "the key could not decrypt the seal", error);
+  take(api, b, out);
+  return true;
+}
+
+bool sealSign(const std::string& certId, const std::string& pfxPath, const std::string& password, const Bytes& data,
+              Bytes* cms, std::string* error) {
+  const EpSignApi* api = signApi(error);
+  if (!api) return false;
+  char err[512] = {0};
+  EpBuffer b{};
+  if (api->sign(cstr(certId), cstr(pfxPath), password.c_str(), data.data(), data.size(), &b, err, sizeof err) != 0)
+    return failed(err, "signing failed", error);
+  take(api, b, cms);
+  return true;
+}
+
+bool sealVerifyWith(const Bytes& cms, const Bytes& data, const Bytes& certDer, std::string* error) {
+  const EpSignApi* api = keyApi(kSealVerifyWith, error);
+  if (!api) return false;
+  EpVerifyInfo info{};
+  if (api->verifyWith(cms.data(), cms.size(), data.data(), data.size(), certDer.data(), certDer.size(), &info) != 0) {
+    if (error) *error = info.message[0] ? info.message : "the signature cannot be read";
+    return false;
+  }
+  if (!info.signatureValid && error) *error = info.message[0] ? info.message : "the signature does not match";
+  return info.signatureValid != 0;
+}
+
+bool sealCreateKey(const std::string& commonName, int where, std::string* certId, bool* onTpm, std::string* error) {
+  const EpSignApi* api = keyApi(kSealCreateKey, error);
+  if (!api) return false;
+  char err[512] = {0}, id[512] = {0};
+  int tpm = 0;
+  if (api->createKey(commonName.c_str(), where, id, sizeof id, &tpm, err, sizeof err) != 0)
+    return failed(err, "cannot create the key", error);
+  if (certId) *certId = id;
+  if (onTpm) *onTpm = tpm != 0;
+  return true;
+}
 
 }  // namespace easypdf

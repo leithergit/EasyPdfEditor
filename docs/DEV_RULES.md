@@ -83,3 +83,7 @@
 | 2026-12-17 | 从模板盖的章签名后，签名和用印记录里的模板编号是空的 | `AnnotProps` 新加的 `templateId` 字段没有加进 `applyFields`，`addAnnot`/`setAnnotProps` 复制属性时把它丢了；界面那头的 `sealTemplateId` 也还是占位的空实现 | 给 `AnnotProps` 加字段时，把所有复制属性的地方（`applyFields`、面板、命令行）一起查一遍，并写一个“放置后读回”的测试 |
 | 2026-12-18 | 签名插件的 `encryptTo` 在 Wine 里先报“密钥太短”，改为从证书取密钥长度 | 用 `BCryptGetProperty(BCRYPT_KEY_LENGTH)` 读公钥长度，Wine 没有实现，返回 0 | 证书本身能给出的信息（密钥长度、算法）用 crypt32 从证书读（`CertGetPublicKeyLength`），不另开一个 CNG 对象去问；新用的每个 CNG 调用都在 Wine 里跑一次，看返回值 |
 | 2026-12-18 | 签名插件加了 bcrypt 后，`BCryptEncrypt` 等仍从 ncrypt.dll 导入 | 链接顺序 `ncrypt bcrypt`：mingw 的 ncrypt 导入库也列出了 ncrypt.dll 转发的 BCrypt 函数，先被它解析 | 系统 DLL 的导入库按“真正实现函数的 DLL 在前”排列（`crypt32 bcrypt ncrypt`）；加新系统库后用 `objdump -p` 确认每个函数从哪个 DLL 导入 |
+| 2026-12-18 | 受保护印章的测试里，嵌套的第二个测试夹具结束后，外层测试的签名接口不见了，最后一步失败 | 夹具的析构函数把全局的测试接口（`setSignApiForTests`）清空，嵌套使用时把外层的也清掉了 | 设置全局测试钩子的夹具不要嵌套；确实要用两个时，内层结束后由外层重新装上（`again()`），并在最后一步之前断言钩子还在 |
+| 2026-12-18 | 模拟签名插件的签名在 PDF 里验不过，单独验却通过 | PDF 的 `/Contents` 会在签名数据后补零到预留长度，模拟实现要求长度严格相等 | 测试用的模拟插件按真实插件的约定处理输入（签名数据后面可以有补零），写模拟实现前先看真实调用方怎么传数据 |
+| 2026-12-18 | 印章对话框的界面字符串没有出现在翻译文件里，截图全是英文 | 用 `using T = SealDialogs;` 后写 `T::tr(...)`，lupdate 把上下文认成 `T` | 翻译函数一律写全类名（`SealDialogs::tr`），不要用别名；截图前先确认 lupdate 后没有“untranslated”而且截图里是中文 |
+| 2026-12-18 | 界面测试在 Wine 里卡住，Linux 上通过 | 测试读完签名后的文件没有关闭就删除并让保存对话框写同名文件；Windows 删不掉打开的文件，保存对话框弹出“是否替换”没人应答 | 测试里读完文件立即 `close()`；同一测试里多次输出用不同的文件名，不依赖删除成功 |

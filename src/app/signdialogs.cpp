@@ -2,6 +2,7 @@
 #include "signdialogs.h"
 
 #include <QApplication>
+#include <algorithm>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -28,6 +29,7 @@
 #include <QVBoxLayout>
 
 #include "dialogs.h"
+#include "sealdialogs.h"
 #include "easypdf/seallog.h"
 #include "easypdf/signature.h"
 
@@ -170,6 +172,7 @@ void logSeal(QWidget* parent, const SealRequest& seal, const QString& outPath, c
   e.templateId = o.sealTemplate;
   e.text = o.sealText;
   e.user = o.sealUser;
+  e.auth = o.sealAuth;
   e.result = failure.empty() ? "signed" : "failed: " + failure;
   if (out) {  // the subject of the certificate that signed, from the signature itself
     std::vector<SignatureInfo> sigs;
@@ -271,8 +274,15 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
   dlg.addNote(SignDialogs::tr("The signed copy keeps the original bytes and adds the signature at the end, so earlier "
                     "signatures stay valid."));
 
+  const SealUse* use = seal ? seal->use : nullptr;
+  if (use)
+    dlg.addNote(SignDialogs::tr("Signed with the key that opened the protected seal (%1).")
+                    .arg(QString::fromStdString(commonName(use->authorized.toStdString()))));
   auto update = [&] {
     bool file = cert->currentData().toString().isEmpty();
+    dlg.form()->setRowVisible(cert, !use);
+    dlg.form()->setRowVisible(pw, !use);
+    file = file && !use;
     dlg.form()->setRowVisible(pfxRow, file);
     if (auto* l = qobject_cast<QLabel*>(dlg.form()->labelForField(pw))) l->setText(file ? SignDialogs::tr("Password:") : SignDialogs::tr("PIN:"));
     pw->setPlaceholderText(file ? QString() : SignDialogs::tr("leave empty to be asked by the card"));
@@ -291,6 +301,7 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
   SignOptions o;
   for (;;) {
     if (!dlg.run()) return false;
+    if (use) break;
     o.certId = cert->currentData().toString().toStdString();
     if (o.certId.empty()) {
       if (pfx->text().isEmpty() || !QFileInfo(pfx->text()).isFile()) {
@@ -305,11 +316,20 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
     }
     break;
   }
-  o.password = pw->text().toStdString();
   o.reason = reason->text().trimmed().toStdString();
   o.location = location->text().trimmed().toStdString();
-  set.setValue("sign/cert", cert->currentData().toString());
-  if (o.certId.empty()) set.setValue("sign/pfx", pfx->text());
+  if (use) {
+    o.certId = use->certId.toStdString();
+    o.pfxPath = use->pfxPath.toStdString();
+    o.password = use->password;
+    o.sealId = use->sealId.toStdString();
+    o.sealAuthorized = use->authorized.toStdString();
+    o.sealAuth = use->auth.toStdString();
+  } else {
+    o.password = pw->text().toStdString();
+    set.setValue("sign/cert", cert->currentData().toString());
+    if (o.certId.empty()) set.setValue("sign/pfx", pfx->text());
+  }
   if (!seal) set.setValue("sign/reason", reason->text().trimmed());
   set.setValue("sign/location", location->text().trimmed());
 
@@ -367,6 +387,8 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
     in = doc.saveToMemory(hadSignatures && !doc.needsFullSave());
   std::vector<uint8_t> out;
   bool ok = !in.empty() && signPdf(in, o, &out, &err);
+  std::fill(o.password.begin(), o.password.end(), '\0');  // a .pfx password or PIN: not kept
+  o.password.clear();
   QApplication::restoreOverrideCursor();
   if (!ok) {
     if (seal) logSeal(parent, *seal, outPath, o, nullptr, err.empty() ? "signing failed" : err);
