@@ -3035,7 +3035,12 @@ TEST(seal_real_plugin_round_trip) {
   s.adminPfx = pfx, s.adminPassword = "test123";
   SealSecrets sec;
   CHECK(newSealSecrets(&sec));
-  CHECK(createProtectedSeal(v.dir, s, sec, 0, kNow, nullptr, &err) == SealStatus::Ok);
+  const SealStatus made = createProtectedSeal(v.dir, s, sec, 0, kNow, nullptr, &err);
+  if (made != SealStatus::Ok && err.find("0xc0000002") != std::string::npos) {  // STATUS_NOT_IMPLEMENTED: Wine has no bcrypt OAEP
+    std::cout << "  (skipped: this Windows has no RSA-OAEP in bcrypt, as under Wine)\n";
+    return;
+  }
+  CHECK(made == SealStatus::Ok);
   if (!err.empty()) std::cerr << "  " << err << "\n";
   SealSession ss;
   CHECK(openProtectedSeal(v.dir, "Real seal", "", pfx, "test123", kNow + 30, &ss, &err) == SealStatus::Ok);
