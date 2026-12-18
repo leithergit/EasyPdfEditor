@@ -1990,62 +1990,77 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
         <translation>&lt;h3&gt;EasyPdf Editor %1&lt;/h3&gt;&lt;p&gt;小巧、快速的 PDF 编辑器。&lt;/p&gt;&lt;p&gt;基于 PDFium (BSD/Apache-2.0)、Qt %2 (LGPL-3.0)、qpdf (Apache-2.0)、HarfBuzz (MIT) 和 stb（公有领域）构建。&lt;/p&gt;</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="19"/>
+        <location filename="../src/app/pluginactions.cpp" line="22"/>
         <source>%1 works on the saved file. Save %2 first?</source>
         <translation>“%1”需要使用已保存的文件。先保存 %2 吗？</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="40"/>
+        <location filename="../src/app/pluginactions.cpp" line="43"/>
         <source>Reloaded %1</source>
         <translation>已重新载入 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="81"/>
+        <location filename="../src/app/pluginactions.cpp" line="84"/>
         <source>Stamp and Sign</source>
         <translation>盖章并签名</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="82"/>
+        <location filename="../src/app/pluginactions.cpp" line="85"/>
         <source>Select a stamp on the page first (or right-click it), then choose Stamp and Sign.</source>
         <translation>请先在页面上选中一个图章（或右键单击它），再选择“盖章并签名”。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="123"/>
+        <location filename="../src/app/pluginactions.cpp" line="108"/>
+        <source>Use Protected Seal</source>
+        <translation>使用受保护印章</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginactions.cpp" line="110"/>
+        <source>Password-protected documents cannot be signed. Remove the password first, then sign.</source>
+        <translation>无法对加密文档签名。请先移除密码，再签名。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginactions.cpp" line="165"/>
+        <source>The seal could not be put on the page: %1</source>
+        <translation>无法把印章放到页面上：%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginactions.cpp" line="197"/>
         <source>Export to Office</source>
         <translation>导出为 Office 文档</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="127"/>
+        <location filename="../src/app/pluginactions.cpp" line="201"/>
         <source>Export XFA Data</source>
         <translation>导出 XFA 数据</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="132"/>
+        <location filename="../src/app/pluginactions.cpp" line="206"/>
         <source>Import XFA Data</source>
         <translation>导入 XFA 数据</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginactions.cpp" line="138"/>
+        <location filename="../src/app/pluginactions.cpp" line="212"/>
         <source>Lay Out XFA Form</source>
         <translation>排版 XFA 表单</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1186"/>
+        <location filename="../src/app/propertypanel.cpp" line="1230"/>
         <source>P&amp;roperties</source>
         <translation>属性(&amp;R)</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1188"/>
+        <location filename="../src/app/propertypanel.cpp" line="1232"/>
         <source>Ctrl+Alt+I</source>
         <translation>Ctrl+Alt+I</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1189"/>
+        <location filename="../src/app/propertypanel.cpp" line="1233"/>
         <source>Show or hide the properties of the selected annotation (Ctrl+Alt+I)</source>
         <translation>显示或隐藏选中批注的属性 (Ctrl+Alt+I)</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1205"/>
+        <location filename="../src/app/propertypanel.cpp" line="1249"/>
         <source>Properties</source>
         <translation>属性</translation>
     </message>
@@ -2471,547 +2486,1031 @@ To add it, unpack %2 into the program folder %3 (it adds the folder %4), then tr
 <context>
     <name>PropertyPanel</name>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="52"/>
+        <location filename="../src/app/propertypanel.cpp" line="53"/>
         <source>Red</source>
         <translation>红色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="53"/>
+        <location filename="../src/app/propertypanel.cpp" line="54"/>
         <source>Orange</source>
         <translation>橙色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="54"/>
+        <location filename="../src/app/propertypanel.cpp" line="55"/>
         <source>Yellow</source>
         <translation>黄色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="55"/>
+        <location filename="../src/app/propertypanel.cpp" line="56"/>
         <source>Green</source>
         <translation>绿色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="56"/>
+        <location filename="../src/app/propertypanel.cpp" line="57"/>
         <source>Blue</source>
         <translation>蓝色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="57"/>
+        <location filename="../src/app/propertypanel.cpp" line="58"/>
         <source>Purple</source>
         <translation>紫色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="58"/>
+        <location filename="../src/app/propertypanel.cpp" line="59"/>
         <source>Black</source>
         <translation>黑色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="59"/>
+        <location filename="../src/app/propertypanel.cpp" line="60"/>
         <source>White</source>
         <translation>白色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="183"/>
+        <location filename="../src/app/propertypanel.cpp" line="184"/>
         <source>Current password:</source>
         <translation>当前密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="185"/>
-        <location filename="../src/app/propertypanel.cpp" line="953"/>
+        <location filename="../src/app/propertypanel.cpp" line="186"/>
+        <location filename="../src/app/propertypanel.cpp" line="997"/>
         <source>Optional</source>
         <translation>可选</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="187"/>
+        <location filename="../src/app/propertypanel.cpp" line="188"/>
         <source>New password:</source>
         <translation>新密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="187"/>
+        <location filename="../src/app/propertypanel.cpp" line="188"/>
         <source>Password:</source>
         <translation>密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="188"/>
+        <location filename="../src/app/propertypanel.cpp" line="189"/>
         <source>Confirm password:</source>
         <translation>确认密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="189"/>
+        <location filename="../src/app/propertypanel.cpp" line="190"/>
         <source>Templates open only on this computer. With a password, it is asked once each time EasyPdf Editor starts.</source>
         <translation>模板只能在这台电脑上打开。设了密码的模板，每次启动 EasyPdf Editor 后第一次使用时要输入一次密码。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="195"/>
+        <location filename="../src/app/propertypanel.cpp" line="196"/>
         <source>The passwords do not match.</source>
         <translation>两次输入的密码不一致。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="200"/>
-        <location filename="../src/app/propertypanel.cpp" line="861"/>
+        <location filename="../src/app/propertypanel.cpp" line="201"/>
+        <location filename="../src/app/propertypanel.cpp" line="905"/>
         <source>OK</source>
         <translation>确定</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="201"/>
-        <location filename="../src/app/propertypanel.cpp" line="862"/>
+        <location filename="../src/app/propertypanel.cpp" line="202"/>
+        <location filename="../src/app/propertypanel.cpp" line="906"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="373"/>
-        <location filename="../src/app/propertypanel.cpp" line="451"/>
+        <location filename="../src/app/propertypanel.cpp" line="374"/>
+        <location filename="../src/app/propertypanel.cpp" line="452"/>
         <source>Colour</source>
         <translation>颜色</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="385"/>
-        <location filename="../src/app/propertypanel.cpp" line="491"/>
+        <location filename="../src/app/propertypanel.cpp" line="386"/>
+        <location filename="../src/app/propertypanel.cpp" line="492"/>
         <source>None</source>
         <translation>无</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="387"/>
+        <location filename="../src/app/propertypanel.cpp" line="388"/>
         <source>Other Colour...</source>
         <translation>其他颜色...</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="457"/>
+        <location filename="../src/app/propertypanel.cpp" line="458"/>
         <source>Fill</source>
         <translation>填充</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="467"/>
+        <location filename="../src/app/propertypanel.cpp" line="468"/>
         <source>Opacity</source>
         <translation>不透明度</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="477"/>
+        <location filename="../src/app/propertypanel.cpp" line="478"/>
         <source>Line width</source>
         <translation>线宽</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="482"/>
+        <location filename="../src/app/propertypanel.cpp" line="483"/>
         <source>Solid</source>
         <translation>实线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="483"/>
+        <location filename="../src/app/propertypanel.cpp" line="484"/>
         <source>Dashed</source>
         <translation>虚线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="484"/>
+        <location filename="../src/app/propertypanel.cpp" line="485"/>
         <source>Dotted</source>
         <translation>点线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="485"/>
+        <location filename="../src/app/propertypanel.cpp" line="486"/>
         <source>Line style</source>
         <translation>线型</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="492"/>
+        <location filename="../src/app/propertypanel.cpp" line="493"/>
         <source>Open arrow</source>
         <translation>开放箭头</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="493"/>
+        <location filename="../src/app/propertypanel.cpp" line="494"/>
         <source>Closed arrow</source>
         <translation>实心箭头</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="494"/>
+        <location filename="../src/app/propertypanel.cpp" line="495"/>
         <source>Circle</source>
         <translation>圆形</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="495"/>
+        <location filename="../src/app/propertypanel.cpp" line="496"/>
         <source>Square</source>
         <translation>方形</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="496"/>
+        <location filename="../src/app/propertypanel.cpp" line="497"/>
         <source>Diamond</source>
         <translation>菱形</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="499"/>
+        <location filename="../src/app/propertypanel.cpp" line="500"/>
         <source>Line start</source>
         <translation>起点</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="499"/>
+        <location filename="../src/app/propertypanel.cpp" line="500"/>
         <source>Line end</source>
         <translation>终点</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="508"/>
-        <location filename="../src/app/propertypanel.cpp" line="1051"/>
+        <location filename="../src/app/propertypanel.cpp" line="509"/>
+        <location filename="../src/app/propertypanel.cpp" line="1095"/>
         <source>Text</source>
         <translation>文字</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="516"/>
+        <location filename="../src/app/propertypanel.cpp" line="517"/>
         <source>Font</source>
         <translation>字体</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="522"/>
+        <location filename="../src/app/propertypanel.cpp" line="523"/>
         <source>Choose a font</source>
         <translation>选择字体</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="524"/>
+        <location filename="../src/app/propertypanel.cpp" line="525"/>
         <source>TrueType fonts (*.ttf *.ttc *.otf)</source>
         <translation>TrueType 字体 (*.ttf *.ttc *.otf)</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="535"/>
+        <location filename="../src/app/propertypanel.cpp" line="536"/>
         <source>Font size</source>
         <translation>字号</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="548"/>
+        <location filename="../src/app/propertypanel.cpp" line="549"/>
         <source>Drag to rotate</source>
         <translation>拖动以旋转</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="555"/>
+        <location filename="../src/app/propertypanel.cpp" line="556"/>
         <source>Rotation</source>
         <translation>旋转角度</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="563"/>
-        <location filename="../src/app/propertypanel.cpp" line="1171"/>
+        <location filename="../src/app/propertypanel.cpp" line="564"/>
+        <location filename="../src/app/propertypanel.cpp" line="1215"/>
         <source>Rectangle</source>
         <translation>矩形</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="564"/>
+        <location filename="../src/app/propertypanel.cpp" line="565"/>
         <source>Rounded rectangle</source>
         <translation>圆角方章</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="565"/>
+        <location filename="../src/app/propertypanel.cpp" line="566"/>
         <source>Round</source>
         <translation>圆章</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="566"/>
+        <location filename="../src/app/propertypanel.cpp" line="567"/>
         <source>Oval</source>
         <translation>椭圆章</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="567"/>
+        <location filename="../src/app/propertypanel.cpp" line="568"/>
         <source>Triangle</source>
         <translation>三角章</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="568"/>
-        <location filename="../src/app/propertypanel.cpp" line="1175"/>
+        <location filename="../src/app/propertypanel.cpp" line="569"/>
+        <location filename="../src/app/propertypanel.cpp" line="1219"/>
         <source>Shape</source>
         <translation>形状</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="575"/>
+        <location filename="../src/app/propertypanel.cpp" line="576"/>
         <source>Text along the edge</source>
         <translation>沿边缘环绕的文字</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="576"/>
+        <location filename="../src/app/propertypanel.cpp" line="577"/>
         <source>Edge text</source>
         <translation>环绕文字</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="582"/>
+        <location filename="../src/app/propertypanel.cpp" line="583"/>
         <source>Smaller line, e.g. a date</source>
         <translation>较小的一行，例如日期</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="583"/>
+        <location filename="../src/app/propertypanel.cpp" line="584"/>
         <source>Second line</source>
         <translation>副文字</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="593"/>
+        <location filename="../src/app/propertypanel.cpp" line="594"/>
         <source>Apply a saved stamp template</source>
         <translation>应用已保存的图章模板</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="597"/>
+        <location filename="../src/app/propertypanel.cpp" line="598"/>
         <source>Save as Template...</source>
         <translation>存为模板...</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="600"/>
-        <location filename="../src/app/propertypanel.cpp" line="994"/>
+        <location filename="../src/app/propertypanel.cpp" line="601"/>
+        <location filename="../src/app/propertypanel.cpp" line="1038"/>
         <source>Delete Template</source>
         <translation>删除模板</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="603"/>
+        <location filename="../src/app/propertypanel.cpp" line="604"/>
         <source>More Template Actions</source>
         <translation>更多模板操作</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="607"/>
+        <location filename="../src/app/propertypanel.cpp" line="608"/>
         <source>Lock Templates</source>
         <translation>锁定模板</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="609"/>
+        <location filename="../src/app/propertypanel.cpp" line="610"/>
         <source>Ask again for the passwords of protected templates</source>
         <translation>再次使用加密模板时重新询问密码</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="610"/>
+        <location filename="../src/app/propertypanel.cpp" line="611"/>
         <source>Change Template Password...</source>
         <translation>更改模板密码...</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="617"/>
+        <location filename="../src/app/propertypanel.cpp" line="614"/>
+        <source>New Protected Seal...</source>
+        <translation>新建受保护印章…</translation>
+    </message>
+    <message>
+        <location filename="../src/app/propertypanel.cpp" line="616"/>
+        <source>A seal from this stamp that only the people you name can use, each time with their key and a code from a phone</source>
+        <translation>用这个印章外观创建只有指定人员才能使用的印章，每次使用都需要其密钥和手机验证码</translation>
+    </message>
+    <message>
+        <location filename="../src/app/propertypanel.cpp" line="618"/>
+        <source>Import Protected Seal...</source>
+        <translation>导入受保护印章…</translation>
+    </message>
+    <message>
+        <location filename="../src/app/propertypanel.cpp" line="625"/>
         <source>Templates</source>
         <translation>模板</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="639"/>
+        <location filename="../src/app/propertypanel.cpp" line="647"/>
         <source>Built-in (Latin)</source>
         <translation>内置（拉丁字母）</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="643"/>
+        <location filename="../src/app/propertypanel.cpp" line="651"/>
         <source>CJK font (%1)</source>
         <translation>中文字体（%1）</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="646"/>
+        <location filename="../src/app/propertypanel.cpp" line="654"/>
         <source>Other...</source>
         <translation>其他...</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="716"/>
+        <location filename="../src/app/propertypanel.cpp" line="724"/>
         <source>Changes apply to the selected annotation at once.</source>
         <translation>修改会立即应用到选中的批注。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="720"/>
-        <location filename="../src/app/propertypanel.cpp" line="1179"/>
+        <location filename="../src/app/propertypanel.cpp" line="728"/>
+        <location filename="../src/app/propertypanel.cpp" line="1223"/>
         <source>Annotation</source>
         <translation>批注</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="721"/>
+        <location filename="../src/app/propertypanel.cpp" line="729"/>
         <source>This annotation was not made with EasyPdf Editor tools, so its properties cannot be changed here.</source>
         <translation>这个批注不是用 EasyPdf Editor 的工具创建的，无法在这里修改属性。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="733"/>
+        <location filename="../src/app/propertypanel.cpp" line="741"/>
         <source>New %1</source>
         <translation>新建%1</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="734"/>
+        <location filename="../src/app/propertypanel.cpp" line="742"/>
         <source>Used for the next one you add. Select an annotation to change it.</source>
         <translation>用于下一个新添加的对象。选中一个批注即可修改它。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="742"/>
+        <location filename="../src/app/propertypanel.cpp" line="750"/>
         <source>Properties</source>
         <translation>属性</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="743"/>
+        <location filename="../src/app/propertypanel.cpp" line="751"/>
         <source>Select an annotation to change it, or choose a drawing tool to set up the next one.</source>
         <translation>选中一个批注即可修改它；或选择一个绘图工具，设置下一个对象的样式。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="779"/>
+        <location filename="../src/app/propertypanel.cpp" line="787"/>
         <source>The annotation could not be changed.</source>
         <translation>无法修改这个批注。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="793"/>
+        <location filename="../src/app/propertypanel.cpp" line="801"/>
         <source>Apply template...</source>
         <translation>应用模板...</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="812"/>
+        <location filename="../src/app/propertypanel.cpp" line="829"/>
         <source>Protected by a password (unlocked until you lock the templates or quit)</source>
         <translation>（加密）已解锁，锁定模板或退出程序后需重新输入密码</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="813"/>
+        <location filename="../src/app/propertypanel.cpp" line="830"/>
         <source>Protected by a password</source>
         <translation>（加密）需要密码</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="837"/>
+        <location filename="../src/app/propertypanel.cpp" line="858"/>
+        <source>Created the protected seal “%1”.</source>
+        <translation>已创建受保护印章“%1”。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/propertypanel.cpp" line="865"/>
+        <source>Imported the protected seal “%1”.</source>
+        <translation>已导入受保护印章“%1”。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/propertypanel.cpp" line="871"/>
         <source>The template “%1” was made on another computer or by another user account, so it cannot be used here.</source>
         <translation>模板“%1”是在另一台电脑或另一个用户账户下创建的，不能在这里使用。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="840"/>
+        <location filename="../src/app/propertypanel.cpp" line="874"/>
         <source>The template “%1” is damaged or was changed, so it cannot be used.</source>
         <translation>模板“%1”的文件已损坏或被改动，不能使用。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="842"/>
+        <location filename="../src/app/propertypanel.cpp" line="876"/>
         <source>The template “%1” needs a newer version of EasyPdf Editor.</source>
         <translation>模板“%1”需要更新版本的 EasyPdf Editor 才能打开。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="843"/>
+        <location filename="../src/app/propertypanel.cpp" line="877"/>
         <source>Wrong password for the template “%1”.</source>
         <translation>模板“%1”的密码不正确。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="844"/>
+        <location filename="../src/app/propertypanel.cpp" line="878"/>
         <source>The template “%1” needs its password.</source>
         <translation>模板“%1”需要输入密码才能使用。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="845"/>
+        <location filename="../src/app/propertypanel.cpp" line="879"/>
         <source>Cannot read the template “%1”.</source>
         <translation>无法读取模板“%1”。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="853"/>
+        <location filename="../src/app/propertypanel.cpp" line="897"/>
         <source>The template “%1” is protected. Password:</source>
         <translation>模板“%1”已加密，请输入密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="855"/>
+        <location filename="../src/app/propertypanel.cpp" line="899"/>
         <source>Wrong password. Password for “%1”:</source>
         <translation>密码不正确，请重新输入“%1”的密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="858"/>
-        <location filename="../src/app/propertypanel.cpp" line="952"/>
+        <location filename="../src/app/propertypanel.cpp" line="902"/>
+        <location filename="../src/app/propertypanel.cpp" line="996"/>
         <source>Template Password</source>
         <translation>模板密码</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="903"/>
-        <location filename="../src/app/propertypanel.cpp" line="918"/>
+        <location filename="../src/app/propertypanel.cpp" line="947"/>
+        <location filename="../src/app/propertypanel.cpp" line="962"/>
         <source>Save Stamp Template</source>
         <translation>保存图章模板</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="181"/>
+        <location filename="../src/app/propertypanel.cpp" line="182"/>
         <source>Template name:</source>
         <translation>模板名称：</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="914"/>
+        <location filename="../src/app/propertypanel.cpp" line="958"/>
         <source>Choose another name for the template.</source>
         <translation>请为模板换一个名称。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="918"/>
+        <location filename="../src/app/propertypanel.cpp" line="962"/>
         <source>Replace the template “%1”?</source>
         <translation>替换模板“%1”吗？</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="931"/>
+        <location filename="../src/app/propertypanel.cpp" line="975"/>
         <source>Cannot save the template.</source>
         <translation>无法保存模板。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="943"/>
+        <location filename="../src/app/propertypanel.cpp" line="987"/>
         <source>Saved the template “%1” with a password.</source>
         <translation>已保存模板“%1”（已设密码）。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="944"/>
+        <location filename="../src/app/propertypanel.cpp" line="988"/>
         <source>Saved the template “%1”.</source>
         <translation>已保存模板“%1”。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="953"/>
+        <location filename="../src/app/propertypanel.cpp" line="997"/>
         <source>Leave empty to remove the password</source>
         <translation>留空表示取消密码</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="969"/>
+        <location filename="../src/app/propertypanel.cpp" line="1013"/>
         <source>The template “%1” now has a new password.</source>
         <translation>模板“%1”的密码已更改。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="970"/>
+        <location filename="../src/app/propertypanel.cpp" line="1014"/>
         <source>The template “%1” no longer has a password.</source>
         <translation>模板“%1”已取消密码。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="988"/>
+        <location filename="../src/app/propertypanel.cpp" line="1032"/>
         <source>Templates locked: protected templates ask for their passwords again.</source>
         <translation>模板已锁定：再次使用加密模板时需要重新输入密码。</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="994"/>
+        <location filename="../src/app/propertypanel.cpp" line="1038"/>
         <source>Delete the template “%1”?</source>
         <translation>删除模板“%1”吗？</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1055"/>
+        <location filename="../src/app/propertypanel.cpp" line="1099"/>
         <source>APPROVED</source>
         <translation>已批准</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1166"/>
+        <location filename="../src/app/propertypanel.cpp" line="1210"/>
         <source>Highlight</source>
         <translation>高亮</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1167"/>
+        <location filename="../src/app/propertypanel.cpp" line="1211"/>
         <source>Underline</source>
         <translation>下划线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1168"/>
+        <location filename="../src/app/propertypanel.cpp" line="1212"/>
         <source>Strikeout</source>
         <translation>删除线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1169"/>
+        <location filename="../src/app/propertypanel.cpp" line="1213"/>
         <source>Squiggly Underline</source>
         <translation>波浪线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1170"/>
+        <location filename="../src/app/propertypanel.cpp" line="1214"/>
         <source>Pen</source>
         <translation>画笔</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1172"/>
+        <location filename="../src/app/propertypanel.cpp" line="1216"/>
         <source>Ellipse</source>
         <translation>椭圆</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1173"/>
+        <location filename="../src/app/propertypanel.cpp" line="1217"/>
         <source>Arrow</source>
         <translation>箭头</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1173"/>
+        <location filename="../src/app/propertypanel.cpp" line="1217"/>
         <source>Line</source>
         <translation>直线</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1176"/>
+        <location filename="../src/app/propertypanel.cpp" line="1220"/>
         <source>Sticky Note</source>
         <translation>便签注释</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1177"/>
-        <location filename="../src/app/propertypanel.cpp" line="1178"/>
+        <location filename="../src/app/propertypanel.cpp" line="1221"/>
+        <location filename="../src/app/propertypanel.cpp" line="1222"/>
         <source>Text Box</source>
         <translation>文本框</translation>
     </message>
     <message>
-        <location filename="../src/app/propertypanel.cpp" line="1178"/>
+        <location filename="../src/app/propertypanel.cpp" line="1222"/>
         <source>Stamp</source>
         <translation>图章</translation>
+    </message>
+</context>
+<context>
+    <name>SealDialogs</name>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="62"/>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="81"/>
+        <source>The digital signature plugin is not installed.</source>
+        <translation>未安装数字签名插件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="85"/>
+        <source>The digital signature plugin is too old for protected seals. Install the one that came with this version.</source>
+        <translation>数字签名插件版本太旧，不支持受保护印章。请安装本版本附带的插件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="94"/>
+        <source>The PIN prompt was cancelled.</source>
+        <translation>已取消 PIN 输入。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="95"/>
+        <source>Wrong password.</source>
+        <translation>密码错误。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="96"/>
+        <source>Wrong PIN.</source>
+        <translation>PIN 码错误。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="97"/>
+        <source>The certificate was not found (was the card removed?).</source>
+        <translation>找不到该证书（智能卡是否已拔出？）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="116"/>
+        <source>The protected seal was not found.</source>
+        <translation>找不到这个受保护印章。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="117"/>
+        <source>The protected seal file is damaged or was changed.</source>
+        <translation>受保护印章文件已损坏或被改动。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="118"/>
+        <source>The protected seal needs a newer version of EasyPdf Editor.</source>
+        <translation>这个受保护印章需要更新版本的 EasyPdf Editor。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="120"/>
+        <source>Protected seals need the digital signature plugin of this version.</source>
+        <translation>受保护印章需要本版本的数字签名插件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="121"/>
+        <source>The protected seal carries no administrator signature, so it cannot be used.</source>
+        <translation>受保护印章没有管理员签名，不能使用。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="123"/>
+        <source>The administrator signature of the protected seal is not valid: the file was changed.</source>
+        <translation>受保护印章的管理员签名无效：文件已被改动。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="125"/>
+        <source>The administrator of this seal is not trusted on this computer. Import the seal again and compare the administrator&apos;s fingerprint.</source>
+        <translation>这台电脑不信任该印章的管理员。请重新导入印章，并核对管理员证书的指纹。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="127"/>
+        <source>The protected seal is not valid yet.</source>
+        <translation>受保护印章尚未生效。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="128"/>
+        <source>The protected seal has expired.</source>
+        <translation>受保护印章已过期。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="130"/>
+        <source>This computer&apos;s clock was moved back. Set the right time, then try again.</source>
+        <translation>这台电脑的时钟被往回调过。请把时间调正确后再试。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="132"/>
+        <source>Too many wrong codes. The seal is locked until %1.</source>
+        <translation>验证码错误次数过多，印章已锁定到 %1。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="134"/>
+        <source>The seal use record on this computer was changed.</source>
+        <translation>这台电脑上的用印记录被改动过。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="135"/>
+        <source>This certificate is not authorised to use the seal.</source>
+        <translation>这个证书未被授权使用该印章。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="136"/>
+        <source>The key could not open the seal.</source>
+        <translation>密钥无法打开该印章。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="137"/>
+        <source>Wrong code.</source>
+        <translation>验证码错误。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="138"/>
+        <source>This code was already used. Wait for the next code on the phone.</source>
+        <translation>这个验证码已经用过，请等手机上出现下一个验证码。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="139"/>
+        <source>Cannot write the protected seal.</source>
+        <translation>无法写入受保护印章。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="145"/>
+        <source>Valid %1 to %2</source>
+        <translation>有效期 %1 至 %2</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="146"/>
+        <source>Valid from %1, permanent</source>
+        <translation>自 %1 起永久有效</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="149"/>
+        <source>Protected seal: each use needs an authorised key and a code</source>
+        <translation>受保护印章：每次用印都需要授权密钥和验证码</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="150"/>
+        <source>Authorised: %1</source>
+        <translation>授权使用人：%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="150"/>
+        <source>Administrator: %1</source>
+        <translation>管理员：%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="205"/>
+        <source>Use Protected Seal</source>
+        <translation>使用受保护印章</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="225"/>
+        <source>Choose your key for the seal “%1”.</source>
+        <translation>请选择用于印章“%1”的密钥。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="231"/>
+        <location filename="../src/app/sealdialogs.cpp" line="387"/>
+        <source>Certificate file (.pfx, .p12)</source>
+        <translation>证书文件 (.pfx, .p12)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="232"/>
+        <source>Key:</source>
+        <translation>密钥：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="238"/>
+        <location filename="../src/app/sealdialogs.cpp" line="396"/>
+        <source>Choose...</source>
+        <translation>选择...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="242"/>
+        <location filename="../src/app/sealdialogs.cpp" line="425"/>
+        <location filename="../src/app/sealdialogs.cpp" line="430"/>
+        <location filename="../src/app/sealdialogs.cpp" line="437"/>
+        <source>Certificate File</source>
+        <translation>证书文件</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="243"/>
+        <location filename="../src/app/sealdialogs.cpp" line="426"/>
+        <source>Certificate files (*.pfx *.p12);;All files (*)</source>
+        <translation>证书文件 (*.pfx *.p12);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="246"/>
+        <location filename="../src/app/sealdialogs.cpp" line="399"/>
+        <source>File:</source>
+        <translation>文件：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="247"/>
+        <location filename="../src/app/sealdialogs.cpp" line="400"/>
+        <source>Password:</source>
+        <translation>密码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="250"/>
+        <source>None of the keys on this computer is authorised for this seal; a certificate file of an authorised person works too.</source>
+        <translation>这台电脑上的密钥都未获该印章授权；也可以使用被授权人的证书文件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="259"/>
+        <source>Continue</source>
+        <translation>继续</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="264"/>
+        <source>Choose a certificate file (.pfx or .p12).</source>
+        <translation>请选择证书文件（.pfx 或 .p12）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="285"/>
+        <source>&lt;b&gt;%1&lt;/b&gt;, used by %2</source>
+        <translation>&lt;b&gt;%1&lt;/b&gt;，使用人：%2</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="286"/>
+        <source>Enter the %1-digit code that the authenticator app on the custodian&apos;s phone shows for this seal, or one of its recovery codes.</source>
+        <translation>请输入印章保管人手机验证器 App 上显示的 %1 位验证码，或一个恢复码。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="288"/>
+        <source>Code:</source>
+        <translation>验证码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="295"/>
+        <source>Stamp and Sign</source>
+        <translation>盖章并签名</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="326"/>
+        <source>New Protected Seal</source>
+        <translation>新建受保护印章</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="335"/>
+        <source>Name:</source>
+        <translation>名称：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="340"/>
+        <source>Valid from:</source>
+        <translation>生效日期：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="347"/>
+        <source>Permanent</source>
+        <translation>永久有效</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="352"/>
+        <source>Valid until:</source>
+        <translation>截止日期：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="369"/>
+        <source>Add Certificate File...</source>
+        <translation>添加证书文件...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="374"/>
+        <source>Make a TPM Key on This Computer...</source>
+        <translation>在本机生成 TPM 密钥...</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="381"/>
+        <source>Authorised people:</source>
+        <translation>授权使用人：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="390"/>
+        <source>Administrator:</source>
+        <translation>管理员：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="405"/>
+        <source>6 digits</source>
+        <translation>6 位</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="406"/>
+        <source>8 digits</source>
+        <translation>8 位</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="407"/>
+        <source>Code length:</source>
+        <translation>验证码位数：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="411"/>
+        <source>every use</source>
+        <translation>每次都验</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="412"/>
+        <source> min</source>
+        <translation> 分钟</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="413"/>
+        <source>One code covers continuous use for:</source>
+        <translation>同一次连续用印几分钟内只验一次：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="414"/>
+        <source>Each use needs the key of an authorised person (with its PIN) and a code from the custodian&apos;s phone, and is stamped, signed and logged. The administrator signs the seal file; nobody can change it unnoticed.</source>
+        <translation>每次用印都需要被授权人的密钥（及其 PIN）和保管人手机上的验证码，并会盖章、数字签名和记入日志。印章文件由管理员签名，任何改动都会被发现。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="431"/>
+        <source>Certificates (*.cer *.crt *.der *.pem *.pfx *.p12);;All files (*)</source>
+        <translation>证书 (*.cer *.crt *.der *.pem *.pfx *.p12);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="437"/>
+        <source>Password of %1:</source>
+        <translation>%1 的密码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="446"/>
+        <source>This is not a certificate file: %1</source>
+        <translation>这不是证书文件：%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="455"/>
+        <source>Make a Key</source>
+        <translation>生成密钥</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="455"/>
+        <source>Name on the certificate:</source>
+        <translation>证书上的名字：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="461"/>
+        <source>The key was not made: %1</source>
+        <translation>没有生成密钥：%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="466"/>
+        <source>The key “%1” was made in this computer&apos;s TPM: it cannot be copied off this computer.</source>
+        <translation>密钥“%1”已在本机 TPM 中生成，无法复制到其他电脑。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="468"/>
+        <source>This computer has no TPM; the key “%1” was made in the Windows certificate store instead.</source>
+        <translation>这台电脑没有 TPM，密钥“%1”改为在 Windows 证书存储中生成。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="471"/>
+        <source>Next</source>
+        <translation>下一步</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="481"/>
+        <source>Choose a name for the seal.</source>
+        <translation>请为印章取一个名称。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="482"/>
+        <source>Tick at least one person who may use the seal.</source>
+        <translation>请至少勾选一位可以使用印章的人。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="483"/>
+        <source>The seal would end before it starts.</source>
+        <translation>截止日期早于生效日期。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="485"/>
+        <source>Choose the administrator&apos;s certificate file (.pfx or .p12).</source>
+        <translation>请选择管理员的证书文件（.pfx 或 .p12）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="487"/>
+        <location filename="../src/app/sealdialogs.cpp" line="617"/>
+        <source>Replace the template “%1”?</source>
+        <translation>替换模板“%1”吗？</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="499"/>
+        <source>Cannot read the certificate of %1: %2</source>
+        <translation>无法读取 %1 的证书：%2</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="528"/>
+        <source>&lt;b&gt;Scan this code with the authenticator app on the custodian&apos;s phone&lt;/b&gt; (Google Authenticator, Microsoft Authenticator, Authy, ...).</source>
+        <translation>&lt;b&gt;请用印章保管人手机上的验证器 App 扫描此二维码&lt;/b&gt;（Google Authenticator、Microsoft Authenticator、Authy 等）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="546"/>
+        <source>Or type this key:</source>
+        <translation>或手动输入密钥：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="552"/>
+        <source>Recovery codes:</source>
+        <translation>恢复码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="553"/>
+        <source>Shown only this once. Write the recovery codes down and keep them apart from the phone: each one works once instead of a code, e.g. when the phone is lost.</source>
+        <translation>仅显示这一次。请抄下恢复码并与手机分开保管：手机丢失等情况下，每个恢复码可代替验证码使用一次。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="557"/>
+        <source>I have scanned the code with the phone</source>
+        <translation>我已用手机扫码</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="560"/>
+        <source>Code on the phone:</source>
+        <translation>手机上的验证码：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="563"/>
+        <source>Create Seal</source>
+        <translation>创建印章</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="581"/>
+        <source>Wrong code. Check that the phone shows the code for “%1” and that its clock is right.</source>
+        <translation>验证码错误。请确认手机上显示的是“%1”的验证码，且手机时间准确。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="590"/>
+        <source>The seal was not created. %1</source>
+        <translation>印章没有创建。%1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="603"/>
+        <source>Import Protected Seal</source>
+        <translation>导入受保护印章</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="605"/>
+        <source>Protected seals (*.stamp)</source>
+        <translation>受保护印章 (*.stamp)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="621"/>
+        <source>The seal “%1” was made by the administrator %2. Trust this administrator on this computer?</source>
+        <translation>印章“%1”由管理员 %2 创建。要在这台电脑上信任这位管理员吗？</translation>
+    </message>
+    <message>
+        <location filename="../src/app/sealdialogs.cpp" line="625"/>
+        <source>Compare this fingerprint with the administrator (e.g. by phone) first:
+%1</source>
+        <translation>请先与管理员（例如通过电话）核对证书指纹：
+%1</translation>
     </message>
 </context>
 <context>
@@ -3146,506 +3645,511 @@ To add it, unpack %2 into the program folder %3 (it adds the folder %4), then tr
 <context>
     <name>SignDialogs</name>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="42"/>
+        <location filename="../src/app/signdialogs.cpp" line="44"/>
         <source>The digital signature plugin is not installed.</source>
         <translation>未安装数字签名插件。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="48"/>
+        <location filename="../src/app/signdialogs.cpp" line="50"/>
         <source>Wrong password.</source>
         <translation>密码错误。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="49"/>
+        <location filename="../src/app/signdialogs.cpp" line="51"/>
         <source>Wrong PIN.</source>
         <translation>PIN 码错误。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="50"/>
+        <location filename="../src/app/signdialogs.cpp" line="52"/>
         <source>Signing was cancelled.</source>
         <translation>签名已取消。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="51"/>
+        <location filename="../src/app/signdialogs.cpp" line="53"/>
         <source>The certificate file cannot be read.</source>
         <translation>无法读取证书文件。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="52"/>
+        <location filename="../src/app/signdialogs.cpp" line="54"/>
         <source>This is not a .pfx / .p12 certificate file.</source>
         <translation>这不是 .pfx / .p12 证书文件。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="53"/>
+        <location filename="../src/app/signdialogs.cpp" line="55"/>
         <source>The certificate was not found (was the card removed?).</source>
         <translation>找不到该证书（智能卡是否已拔出？）。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="55"/>
-        <location filename="../src/app/signdialogs.cpp" line="205"/>
+        <location filename="../src/app/signdialogs.cpp" line="57"/>
+        <location filename="../src/app/signdialogs.cpp" line="208"/>
         <source>Password-protected documents cannot be signed. Remove the password first, then sign.</source>
         <translation>无法对加密文档签名。请先移除密码，再签名。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="82"/>
+        <location filename="../src/app/signdialogs.cpp" line="84"/>
         <source>Valid</source>
         <translation>有效</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="83"/>
+        <location filename="../src/app/signdialogs.cpp" line="85"/>
         <source>Invalid: the signed content does not match</source>
         <translation>无效：签名内容不一致</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="84"/>
+        <location filename="../src/app/signdialogs.cpp" line="86"/>
         <source>Intact, but the signer is not trusted</source>
         <translation>内容完整，但签名人不受信任</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="85"/>
+        <location filename="../src/app/signdialogs.cpp" line="87"/>
         <source>Signed, but the document was changed afterwards</source>
         <translation>已签名，但签名后文档被修改过</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="86"/>
+        <location filename="../src/app/signdialogs.cpp" line="88"/>
         <source>Cannot be checked</source>
         <translation>无法验证</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="89"/>
+        <location filename="../src/app/signdialogs.cpp" line="91"/>
         <source>Not checked</source>
         <translation>未验证</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="115"/>
+        <location filename="../src/app/signdialogs.cpp" line="117"/>
         <source>Status:</source>
         <translation>状态：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="116"/>
+        <location filename="../src/app/signdialogs.cpp" line="118"/>
         <source>Signer:</source>
         <translation>签名人：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="117"/>
+        <location filename="../src/app/signdialogs.cpp" line="119"/>
         <source>Signed on:</source>
         <translation>签名时间：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="118"/>
-        <location filename="../src/app/signdialogs.cpp" line="237"/>
+        <location filename="../src/app/signdialogs.cpp" line="120"/>
+        <location filename="../src/app/signdialogs.cpp" line="240"/>
         <source>Reason:</source>
         <translation>原因：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="119"/>
-        <location filename="../src/app/signdialogs.cpp" line="239"/>
+        <location filename="../src/app/signdialogs.cpp" line="121"/>
+        <location filename="../src/app/signdialogs.cpp" line="242"/>
         <source>Location:</source>
         <translation>地点：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="120"/>
+        <location filename="../src/app/signdialogs.cpp" line="122"/>
         <source>Contact:</source>
         <translation>联系方式：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="124"/>
+        <location filename="../src/app/signdialogs.cpp" line="126"/>
         <source> (template %1)</source>
         <translation>（模板 %1）</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="125"/>
+        <location filename="../src/app/signdialogs.cpp" line="127"/>
         <source>Seal:</source>
         <translation>印章：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="125"/>
+        <location filename="../src/app/signdialogs.cpp" line="127"/>
         <source>yes</source>
         <translation>是</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="127"/>
+        <location filename="../src/app/signdialogs.cpp" line="129"/>
         <source>%1 on %2</source>
         <translation>%1（计算机 %2）</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="128"/>
+        <location filename="../src/app/signdialogs.cpp" line="130"/>
         <source>Used by:</source>
         <translation>用印人：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="131"/>
+        <location filename="../src/app/signdialogs.cpp" line="133"/>
         <source>Field:</source>
         <translation>签名域：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="131"/>
+        <location filename="../src/app/signdialogs.cpp" line="133"/>
         <source>%1, visible on page %2</source>
         <translation>%1，显示在第 %2 页</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="131"/>
+        <location filename="../src/app/signdialogs.cpp" line="133"/>
         <source>%1, not visible (page %2)</source>
         <translation>%1，不可见（第 %2 页）</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="135"/>
+        <location filename="../src/app/signdialogs.cpp" line="137"/>
         <source>Covers:</source>
         <translation>覆盖范围：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="135"/>
+        <location filename="../src/app/signdialogs.cpp" line="137"/>
         <source>the whole document</source>
         <translation>整个文档</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="136"/>
+        <location filename="../src/app/signdialogs.cpp" line="138"/>
         <source>revision %1 of %2</source>
         <translation>第 %1 版（共 %2 版）</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="137"/>
-        <location filename="../src/app/signdialogs.cpp" line="138"/>
+        <location filename="../src/app/signdialogs.cpp" line="139"/>
+        <location filename="../src/app/signdialogs.cpp" line="140"/>
         <source>Later:</source>
         <translation>之后：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="137"/>
+        <location filename="../src/app/signdialogs.cpp" line="139"/>
         <source>only signatures were added</source>
         <translation>只添加了签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="139"/>
-        <location filename="../src/app/signdialogs.cpp" line="231"/>
+        <location filename="../src/app/signdialogs.cpp" line="141"/>
+        <location filename="../src/app/signdialogs.cpp" line="234"/>
         <source>Certificate:</source>
         <translation>证书：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="139"/>
+        <location filename="../src/app/signdialogs.cpp" line="141"/>
         <source>expired</source>
         <translation>已过期</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="140"/>
+        <location filename="../src/app/signdialogs.cpp" line="142"/>
         <source>Format:</source>
         <translation>格式：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="141"/>
+        <location filename="../src/app/signdialogs.cpp" line="143"/>
         <source>Details:</source>
         <translation>详情：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="153"/>
+        <location filename="../src/app/signdialogs.cpp" line="155"/>
         <source>Choose...</source>
         <translation>选择...</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="183"/>
-        <location filename="../src/app/signdialogs.cpp" line="448"/>
+        <location filename="../src/app/signdialogs.cpp" line="186"/>
+        <location filename="../src/app/signdialogs.cpp" line="470"/>
         <source>Seal Usage Log</source>
         <translation>用印记录</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="184"/>
+        <location filename="../src/app/signdialogs.cpp" line="187"/>
         <source>The use of the seal could not be added to the usage log %1: %2</source>
         <translation>已用印，但无法写入用印记录 %1：%2</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="197"/>
+        <location filename="../src/app/signdialogs.cpp" line="200"/>
         <source>Sign Document</source>
         <translation>数字签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="197"/>
+        <location filename="../src/app/signdialogs.cpp" line="200"/>
         <source>Stamp and Sign</source>
         <translation>盖章并签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="222"/>
+        <location filename="../src/app/signdialogs.cpp" line="225"/>
         <source> (issued by %1)</source>
         <translation>（颁发者 %1）</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="223"/>
+        <location filename="../src/app/signdialogs.cpp" line="226"/>
         <source>, until %1</source>
         <translation>，有效期至 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="224"/>
+        <location filename="../src/app/signdialogs.cpp" line="227"/>
         <source>, smart card</source>
         <translation>，智能卡</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="227"/>
+        <location filename="../src/app/signdialogs.cpp" line="230"/>
         <source>Certificate file (.pfx, .p12)</source>
         <translation>证书文件 (.pfx, .p12)</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="233"/>
+        <location filename="../src/app/signdialogs.cpp" line="236"/>
         <source>File:</source>
         <translation>文件：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="233"/>
+        <location filename="../src/app/signdialogs.cpp" line="236"/>
         <source>Certificate File</source>
         <translation>证书文件</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="234"/>
+        <location filename="../src/app/signdialogs.cpp" line="237"/>
         <source>Certificate files (*.pfx *.p12);;All files (*)</source>
         <translation>证书文件 (*.pfx *.p12);;所有文件 (*)</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="235"/>
-        <location filename="../src/app/signdialogs.cpp" line="277"/>
+        <location filename="../src/app/signdialogs.cpp" line="238"/>
+        <location filename="../src/app/signdialogs.cpp" line="287"/>
         <source>Password:</source>
         <translation>密码：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="237"/>
+        <location filename="../src/app/signdialogs.cpp" line="240"/>
         <source>Seal: %1</source>
         <translation>用印：%1</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="241"/>
+        <location filename="../src/app/signdialogs.cpp" line="244"/>
         <source>Show the signature on the page</source>
         <translation>在页面上显示签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="242"/>
+        <location filename="../src/app/signdialogs.cpp" line="245"/>
         <source>Page:</source>
         <translation>页码：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="246"/>
+        <location filename="../src/app/signdialogs.cpp" line="249"/>
         <source>Bottom right</source>
         <translation>底部右侧</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="246"/>
+        <location filename="../src/app/signdialogs.cpp" line="249"/>
         <source>Bottom left</source>
         <translation>左下角</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="246"/>
+        <location filename="../src/app/signdialogs.cpp" line="249"/>
         <source>Top right</source>
         <translation>顶部右侧</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="246"/>
+        <location filename="../src/app/signdialogs.cpp" line="249"/>
         <source>Top left</source>
         <translation>左上角</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="247"/>
+        <location filename="../src/app/signdialogs.cpp" line="250"/>
         <source>Position:</source>
         <translation>位置：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="250"/>
+        <location filename="../src/app/signdialogs.cpp" line="253"/>
         <source>Picture:</source>
         <translation>图片：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="250"/>
+        <location filename="../src/app/signdialogs.cpp" line="253"/>
         <source>Signature Picture</source>
         <translation>签名图片</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="251"/>
+        <location filename="../src/app/signdialogs.cpp" line="254"/>
         <source>Images (*.png *.jpg *.jpeg)</source>
         <translation>图片 (*.png *.jpg *.jpeg)</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="252"/>
+        <location filename="../src/app/signdialogs.cpp" line="255"/>
         <source>optional, e.g. a handwritten signature</source>
         <translation>可选，例如手写签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="257"/>
+        <location filename="../src/app/signdialogs.cpp" line="260"/>
         <source>Also record this computer&apos;s name (%1)</source>
         <translation>同时记录本机名称（%1）</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="259"/>
+        <location filename="../src/app/signdialogs.cpp" line="262"/>
         <source>The stamp becomes a digital signature that looks the same. Any PDF reader can check that the seal is genuine and the document unchanged; a copy of its picture shows as unsigned.</source>
         <translation>图章会变成外观相同的数字签名。任何 PDF 阅读器都能验证印章是否真实、文档是否被改动；仅复制印章图片会显示为未签名。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="261"/>
+        <location filename="../src/app/signdialogs.cpp" line="264"/>
         <source>The signature records the stamp, the time and your user name (%1); each use is also added to the seal usage log on this computer.</source>
         <translation>签名中会记录所用图章、时间和你的用户名（%1）；每次用印还会写入本机的用印记录。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="268"/>
+        <location filename="../src/app/signdialogs.cpp" line="271"/>
         <source>Unsaved changes are added to the signed copy; the existing signatures then show that the document changed after they were made.</source>
         <translation>未保存的修改会一并写入签名副本；已有的签名会显示文档在签名后被修改过。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="270"/>
+        <location filename="../src/app/signdialogs.cpp" line="273"/>
         <source>Unsaved changes are saved into the signed copy.</source>
         <translation>未保存的修改会一并写入签名副本。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="271"/>
+        <location filename="../src/app/signdialogs.cpp" line="274"/>
         <source>The signed copy keeps the original bytes and adds the signature at the end, so earlier signatures stay valid.</source>
         <translation>签名副本保留原文件内容，只在末尾追加签名，因此原有签名仍然有效。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="277"/>
+        <location filename="../src/app/signdialogs.cpp" line="279"/>
+        <source>Signed with the key that opened the protected seal (%1).</source>
+        <translation>使用打开受保护印章的密钥签名（%1）。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/signdialogs.cpp" line="287"/>
         <source>PIN:</source>
         <translation>PIN 码：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="278"/>
+        <location filename="../src/app/signdialogs.cpp" line="288"/>
         <source>leave empty to be asked by the card</source>
         <translation>留空则由智能卡弹窗询问</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="297"/>
+        <location filename="../src/app/signdialogs.cpp" line="308"/>
         <source>Choose a certificate file (.pfx or .p12).</source>
         <translation>请选择证书文件（.pfx 或 .p12）。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="303"/>
+        <location filename="../src/app/signdialogs.cpp" line="314"/>
         <source>The picture file was not found.</source>
         <translation>找不到图片文件。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="320"/>
+        <location filename="../src/app/signdialogs.cpp" line="340"/>
         <source>Date: </source>
         <translation>日期：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="320"/>
+        <location filename="../src/app/signdialogs.cpp" line="340"/>
         <source>Reason: </source>
         <translation>原因：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="320"/>
+        <location filename="../src/app/signdialogs.cpp" line="340"/>
         <source>Location: </source>
         <translation>地点：</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="327"/>
+        <location filename="../src/app/signdialogs.cpp" line="347"/>
         <source>Choose a font for Chinese text first (Tools &gt; Text Font for CJK).</source>
         <translation>请先在“工具 &gt; 中文字体”中选择中文字体。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="357"/>
+        <location filename="../src/app/signdialogs.cpp" line="377"/>
         <source>Untitled</source>
         <translation>未命名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="359"/>
+        <location filename="../src/app/signdialogs.cpp" line="379"/>
         <source>-signed</source>
         <translation>-已签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="359"/>
+        <location filename="../src/app/signdialogs.cpp" line="379"/>
         <source>-sealed</source>
         <translation>-已盖章</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="360"/>
+        <location filename="../src/app/signdialogs.cpp" line="380"/>
         <source>Save Signed Copy</source>
         <translation>保存签名副本</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="361"/>
+        <location filename="../src/app/signdialogs.cpp" line="381"/>
         <source>PDF files (*.pdf)</source>
         <translation>PDF 文件 (*.pdf)</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="373"/>
+        <location filename="../src/app/signdialogs.cpp" line="395"/>
         <source>The document was not signed: %1</source>
         <translation>未能签名：%1</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="381"/>
+        <location filename="../src/app/signdialogs.cpp" line="403"/>
         <source>Cannot write %1.</source>
         <translation>无法写入 %1。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="390"/>
+        <location filename="../src/app/signdialogs.cpp" line="412"/>
         <source>Signatures</source>
         <translation>签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="402"/>
+        <location filename="../src/app/signdialogs.cpp" line="424"/>
         <source>This document has no digital signatures.</source>
         <translation>此文档没有数字签名。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="432"/>
+        <location filename="../src/app/signdialogs.cpp" line="454"/>
         <source>Shows the saved file; unsaved changes are not included.</source>
         <translation>显示的是已保存的文件，不包含未保存的修改。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="464"/>
+        <location filename="../src/app/signdialogs.cpp" line="486"/>
         <source>No seal has been used on this computer yet.</source>
         <translation>本机还没有用印记录。</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/signdialogs.cpp" line="466"/>
+        <location filename="../src/app/signdialogs.cpp" line="488"/>
         <source>%n use(s) recorded. The log is complete: no entry was changed or removed.</source>
         <translation>
             <numerusform>共 %n 条用印记录。记录完整：没有条目被修改或删除。</numerusform>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="470"/>
+        <location filename="../src/app/signdialogs.cpp" line="492"/>
         <source>Entry %1 was changed, or an entry before it was removed or moved. Entries from there on cannot be trusted.</source>
         <translation>第 %1 条记录被修改过，或它前面的记录被删除、移动过。从这一条起的记录不可信。</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="481"/>
+        <location filename="../src/app/signdialogs.cpp" line="503"/>
         <source>Time</source>
         <translation>时间</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="481"/>
+        <location filename="../src/app/signdialogs.cpp" line="503"/>
         <source>File</source>
         <translation>文件</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="482"/>
+        <location filename="../src/app/signdialogs.cpp" line="504"/>
         <source>Page</source>
         <translation>页</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="482"/>
+        <location filename="../src/app/signdialogs.cpp" line="504"/>
         <source>Stamp</source>
         <translation>图章</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="483"/>
+        <location filename="../src/app/signdialogs.cpp" line="505"/>
         <source>Certificate</source>
         <translation>证书</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="483"/>
+        <location filename="../src/app/signdialogs.cpp" line="505"/>
         <source>User</source>
         <translation>用户</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="484"/>
+        <location filename="../src/app/signdialogs.cpp" line="506"/>
         <source>Result</source>
         <translation>结果</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="493"/>
+        <location filename="../src/app/signdialogs.cpp" line="515"/>
         <source>Signed</source>
         <translation>已签名</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="494"/>
+        <location filename="../src/app/signdialogs.cpp" line="516"/>
         <source>Failed: %1</source>
         <translation>失败：%1</translation>
     </message>
     <message>
-        <location filename="../src/app/signdialogs.cpp" line="507"/>
+        <location filename="../src/app/signdialogs.cpp" line="529"/>
         <source>Kept on this computer in %1. EasyPdf only adds entries; the signed record in each PDF is the proof.</source>
         <translation>保存在本机 %1。EasyPdf 只会追加记录；每个 PDF 里经过签名的记录才是凭据。</translation>
     </message>
