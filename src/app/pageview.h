@@ -272,8 +272,10 @@ class PageView : public QAbstractScrollArea {
   int annotDrag_ = -1;     // handle being dragged (see annotHandleAt)
   SelFrame frame_;         // of the selected annotation or image
   Qt::KeyboardModifiers dragMods_;
-  bool selImage_ = false;  // selObj* is an image picked with the Select tool
+  bool selImage_ = false;  // selObj* is an image or added text picked with the Select tool
   int pendingAnnot_ = -1;  // annotation under a press that also hit text: a click selects it
+  int pendingObj_ = -1;    // added text under a press: a click picks it, a drag selects text
+  void pickObject(int page, int index);
   // page object selection (Edit Object tool)
   int selObjPage_ = -1, selObjIndex_ = -1;
   easypdf::RectF selObjBounds_;

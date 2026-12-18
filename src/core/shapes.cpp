@@ -1561,6 +1561,8 @@ bool Document::setAnnotProps(int index, int annotIndex, const AnnotProps& in, st
   bool ok = false;
   if (!sh) {
     if (error) *error = "this annotation cannot be edited";
+  } else if (FPDFAnnot_GetFlags(a) & FPDF_ANNOT_FLAG_LOCKED) {
+    if (error) *error = "the annotation is locked";
   } else if (in.type != cur.type || in.isTextBox != cur.isTextBox) {
     if (error) *error = "the annotation is of another kind";
   } else {

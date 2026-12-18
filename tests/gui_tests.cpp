@@ -4642,9 +4642,9 @@ TEST(gui_select_link) {
   CHECK(f.doc->annotations(0).empty());
 }
 
-// Tool::Text writes a text object into the page content (not an annotation). Found 0.7.1: the
-// Select tool picks only image objects; over text it starts a text selection (the Edit Object
-// tool is needed for text objects).
+// Tool::Text writes a text object into the page content (not an annotation), marked as added:
+// a click with the Select tool picks it, a drag on it then moves it, Delete removes it. A drag
+// started on it before it is picked still selects its text, so it can be marked up.
 TEST(gui_select_added_text_object) {
   Fixture f(makeTextDoc(1));
   const int objs = f.doc->pageObjectCount(0);
@@ -4655,6 +4655,9 @@ TEST(gui_select_added_text_object) {
   for (const PageObjectInfo& o : f.doc->pageObjects(0))
     if (o.index == objs) b0 = o.bounds.normalized();
   CHECK(b0.width() > 20);
+  deselect(f);
+  f.drag(0, {b0.left + 1, mid(b0).y}, {b0.right - 1, mid(b0).y});
+  CHECK(!f.view.hasSelectedObject() && f.view.selectedText().contains("Added"));
   deselect(f);
   f.click(0, mid(b0).x, mid(b0).y);
   CHECK(f.view.hasSelectedObject() && !f.view.hasSelection());  // (1)

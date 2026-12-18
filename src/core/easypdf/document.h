@@ -256,6 +256,7 @@ class Document {
                 std::string* error = nullptr);
   bool removeAnnotation(int page, int index);
   bool setAnnotationLocked(int page, int index, bool locked);  // /F Locked (0.7.1)
+  bool setLinkRect(int page, int index, RectF r);  // moves / resizes a link (0.7.1)
   // Editable properties (0.5, see annotprops.h). annotProps returns false for annotations
   // EasyPdf can't edit; setAnnotProps rebuilds the appearance and keeps the index.
   bool annotProps(int page, int index, AnnotProps* out);
@@ -266,7 +267,7 @@ class Document {
   // fontFile empty: standard Helvetica (Latin only). Otherwise a .ttf/.otf font is embedded.
   bool addText(int page, PointF baseline, const std::string& utf8, float fontSize, Color c,
                const std::string& fontFile = {}, float rotationDeg = 0.f,
-               std::string* error = nullptr);
+               std::string* error = nullptr, bool markAdded = true);
   bool addImage(int page, RectF r, const Image& img, float opacity = 1.f);
   bool addJpeg(int page, RectF r, const std::string& jpegPath);
   bool addRect(int page, RectF r, Color fill, Color stroke = {0, 0, 0, 0}, float strokeWidth = 0);
@@ -284,7 +285,10 @@ class Document {
   // `rotationDeg` counter-clockwise about its centre. False for other objects, or a skewed or
   // mirrored image.
   bool imageFrame(int page, int index, RectF* box, float* rotationDeg);
-  // Bounds of the page's image objects, except ones covering most of the page (scans).
+  // A text object added with addText (marked in the content; 0.7.1).
+  bool isAddedText(int page, int index);
+  // Bounds of the page's colour / grey image objects, except bitonal ones and ones covering
+  // most of the page (scans).
   std::vector<RectF> imageBounds(int page);
   bool setImageFrame(int page, int index, RectF box, float rotationDeg);
   // Replace the text of a text object. Keeps the original font when it can show every new

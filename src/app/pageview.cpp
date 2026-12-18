@@ -863,9 +863,12 @@ void PageView::refreshSelectedObject() {
     if (o.index == selObjIndex_) {
       selObjBounds_ = o.bounds.normalized();
       selObjIsText_ = o.type == PageObjectInfo::Text;
+      if (selImage_ && o.type != PageObjectInfo::ImageObj && !doc_->isAddedText(selObjPage_, o.index))
+        break;  // another object now
       return;
     }
   selObjPage_ = selObjIndex_ = -1;  // gone
+  selImage_ = false;
 }
 
 bool PageView::selectObjectAt(int page, PointF pt) {
@@ -1011,22 +1014,34 @@ void PageView::mousePressEvent(QMouseEvent* e) {
         return;
       }
       int ai = doc_->annotationAt(pressPage_, pt);
+      if (ai < 0) ai = doc_->linkAt(pressPage_, pt);  // links too (0.7.1)
       int ci = doc_->charIndexAt(pressPage_, pt, 4.f / zoom_ + 1);
+      // A shape, stamp, note, line or link over text is picked on the press (and can be dragged
+      // at once); a markup lies on its text, so a press there still starts a text selection.
+      if (ai >= 0 && ci >= 0)
+        for (const AnnotInfo& a : doc_->annotations(pressPage_))
+          if (a.index == ai && a.type != AnnotType::Highlight && a.type != AnnotType::Underline &&
+              a.type != AnnotType::StrikeOut && a.type != AnnotType::Squiggly)
+            ci = -1;
+      // An image (unless the press is right on a glyph over or under it), or text added with
+      // the Add Text tool; the page's own text keeps text selection (0.7.1).
       int ot = 0;
-      const int oi = ai < 0 ? doc_->pageObjectAt(pressPage_, pt, &ot) : -1;
+      int oi = ai < 0 ? doc_->pageObjectAt(pressPage_, pt, &ot) : -1;
+      if (oi >= 0 && !(ot == PageObjectInfo::Text ? doc_->isAddedText(pressPage_, oi)
+                       : ot == PageObjectInfo::ImageObj && doc_->charIndexAt(pressPage_, pt, 0) < 0))
+        oi = -1;
       clearSelection();
       setAnnotSelection(-1, -1);
       selObjPage_ = selObjIndex_ = -1;
       selImage_ = false;
-      if (oi >= 0 && ot == PageObjectInfo::ImageObj) {  // an image (also over text) (0.7.1)
-        selObjPage_ = pressPage_;
-        selObjIndex_ = oi;
-        selImage_ = true;
-        refreshSelectedObject();
-        loadImageFrame();
+      pendingObj_ = -1;
+      if (oi >= 0 && ot == PageObjectInfo::Text && ci >= 0) {
+        pendingObj_ = oi;  // added text: a drag across it still selects its text
+        oi = -1;
+      }
+      if (oi >= 0) {
+        pickObject(pressPage_, oi);
         annotDrag_ = 4;
-        emit statusMessage(tr("Image selected - drag to move, drag a corner to resize (Shift: "
-                              "freely), the round handle to rotate, Delete to remove"));
       } else if (ci >= 0) {
         selPage_ = pressPage_;
         selAnchor_ = ci;
@@ -1184,9 +1199,10 @@ void PageView::mouseReleaseEvent(QMouseEvent* e) {
       }
       if (click && selCount_ <= 1) {
         clearSelection();
-        if (pendingAnnot_ >= 0) setAnnotSelection(page, pendingAnnot_);
+        if (pendingObj_ >= 0) pickObject(page, pendingObj_);
+        else if (pendingAnnot_ >= 0) setAnnotSelection(page, pendingAnnot_);
       }
-      pendingAnnot_ = -1;
+      pendingAnnot_ = pendingObj_ = -1;
       emit selectionChanged();
       return;
     case Tool::Highlight:
@@ -1348,7 +1364,7 @@ void PageView::editSelectedObjectText() {
 
 void PageView::mouseDoubleClickEvent(QMouseEvent* e) {
   if (e->button() != Qt::LeftButton) return;
-  if (doc_ && tool_ == Tool::EditObject && selObjPage_ >= 0 && selObjIsText_)
+  if (doc_ && (tool_ == Tool::EditObject || selImage_) && selObjPage_ >= 0 && selObjIsText_)
     return editSelectedObjectText();
   if (!doc_ || tool_ != Tool::Select) return;
   QPoint pos = e->position().toPoint();
@@ -1491,10 +1507,12 @@ bool PageView::refreshAnnotRect() {
             frame_.kind = SelFrame::Line;
             frame_.a = p.strokes[0][0];
             frame_.b = p.strokes[0][1];
-          } else if (p.fields & kFieldRotation && p.rect.width() != 0 && p.rect.height() != 0) {
-            frame_.kind = SelFrame::Rotatable;  // the box before rotation, not /Rect
-            frame_.box = p.rect.normalized();
-            frame_.rot = p.rotation;
+          } else if (p.rect.width() != 0 && p.rect.height() != 0) {
+            frame_.box = p.rect.normalized();  // the stored box, not /Rect (padded, turned)
+            if (p.fields & kFieldRotation) {
+              frame_.kind = SelFrame::Rotatable;
+              frame_.rot = p.rotation;
+            }
           }
         }
         return true;
@@ -1629,8 +1647,8 @@ SelFrame PageView::draggedFrame(const QPoint& pos) const {
       const PointF F = k[(annotDrag_ + 2) % 4], C = k[annotDrag_];
       PointF loc = turn({C.x + d.x - F.x, C.y + d.y - F.y}, -f.rot);
       // Images keep their proportions (Shift: free); other boxes the other way round.
-      if (selImage_ != shift) {
-        const float w0 = frame_.box.width(), h0 = std::abs(frame_.box.height());
+      const float w0 = frame_.box.width(), h0 = std::abs(frame_.box.height());
+      if (selImage_ != shift && w0 > 1e-3f && h0 > 1e-3f) {
         const float sc = std::max(std::abs(loc.x) / w0, std::abs(loc.y) / h0);
         loc = {std::copysign(w0 * sc, loc.x), std::copysign(h0 * sc, loc.y)};
       }
@@ -1663,6 +1681,15 @@ bool PageView::applyFrame(const SelFrame& f) {
   const int page = selAnnotPage_, index = selAnnotIndex_;
   AnnotProps p;
   if (!doc_->annotProps(page, index, &p)) {
+    bool link = false;
+    for (const AnnotInfo& a : doc_->annotations(page))
+      if (a.index == index) link = a.type == AnnotType::Link;
+    if (link) {  // a link is only its rect
+      beginEdit();
+      const bool ok = doc_->setLinkRect(page, index, f.box);
+      endEdit(page);
+      return ok;
+    }
     emit statusMessage(tr("This annotation was not made with EasyPdf Editor tools and cannot be "
                           "moved here"));
     return false;
@@ -1678,6 +1705,7 @@ bool PageView::applyFrame(const SelFrame& f) {
   const bool ok = doc_->setAnnotProps(page, index, p, &err);
   endEdit(page);
   if (!ok) emit statusMessage(QString::fromStdString(err));
+  else if (selAnnotPage_ == page) emit annotationSelected(page, index, false);  // the panel reads it again
   return ok;
 }
 
@@ -1685,8 +1713,10 @@ bool PageView::setSelectedAnnotationLocked(bool locked) {
   if (!doc_ || selAnnotPage_ < 0) return false;
   const int page = selAnnotPage_;
   beginEdit();
-  const bool ok = doc_->setAnnotationLocked(page, selAnnotIndex_, locked);
+  const int index = selAnnotIndex_;
+  const bool ok = doc_->setAnnotationLocked(page, index, locked);
   endEdit(page);
+  if (ok && selAnnotPage_ == page) emit annotationSelected(page, index, false);
   return ok;
 }
 
@@ -1774,4 +1804,19 @@ int PageView::placeAnnot(int page, AnnotProps p, PointF center, const QString& t
   }
   setAnnotSelection(page, idx, true);
   return idx;
+}
+
+// An image or added text picked with the Select tool (0.7.1).
+void PageView::pickObject(int page, int index) {
+  selObjPage_ = page;
+  selObjIndex_ = index;
+  selImage_ = true;
+  refreshSelectedObject();
+  loadImageFrame();
+  emit statusMessage(selObjIsText_
+                         ? tr("Text selected - drag to move, double-click to edit, Delete to "
+                              "remove")
+                         : tr("Image selected - drag to move, drag a corner to resize (Shift: "
+                              "freely), the round handle to rotate, Delete to remove"));
+  viewport()->update();
 }

@@ -31,6 +31,10 @@ std::string stampTemplateText(const AnnotProps& p);
 bool stampTemplateFromText(const std::string& text, AnnotProps* out);
 // True when every character fits Latin-1 (drawable with the standard Helvetica).
 bool isLatin1Text(const std::u16string& s);
+// Content mark on page objects EasyPdf added (text from addText), so the Select tool can
+// tell them from the page's own text (0.7.1).
+inline constexpr char kAddedMark[] = "EasyPdfAdded";
+bool hasAddedMark(FPDF_PAGEOBJECT o);
 // Calls a PDFium "get UTF-16 string" function twice (size, then data) and returns the text
 // without its terminator. `get(buffer, bytes)` returns the byte length incl. terminator.
 std::u16string readUtf16(const std::function<unsigned long(unsigned short*, unsigned long)>& get);

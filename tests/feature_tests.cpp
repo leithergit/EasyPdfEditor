@@ -3108,6 +3108,38 @@ TEST(box_rotation_image_frame_and_lock) {
   CHECK(!d->imageFrame(0, n + 1, &b, &r));  // no such object
 }
 
+TEST(added_text_mark_link_rect_and_locked_props) {
+  auto d = Document::createNew();
+  d->insertBlankPage(0, 612, 792);
+  CHECK(d->addText(0, {72, 700}, "added", 14, {0, 0, 0, 255}));
+  CHECK(d->addText(0, {72, 650}, "fixture", 14, {0, 0, 0, 255}, {}, 0.f, nullptr, false));
+  CHECK(d->isAddedText(0, 0) && !d->isAddedText(0, 1));
+  // The mark survives save and reload, and a text edit keeps it.
+  auto r = Document::openMemory(d->saveToMemory());
+  CHECK(r && r->isAddedText(0, 0) && !r->isAddedText(0, 1));
+  CHECK(r->setTextObjectText(0, 0, "edited"));
+  int marked = 0;
+  for (int i = 0, n = r->pageObjectCount(0); i < n; ++i) marked += r->isAddedText(0, i);
+  CHECK(marked == 1);
+  // A link moves by its rectangle; a locked one does not, and locked props are refused.
+  CHECK(r->addLink(0, {100, 500, 200, 480}, "https://example.com"));
+  int li = -1;
+  for (const AnnotInfo& a : r->annotations(0))
+    if (a.type == AnnotType::Link) li = a.index;
+  CHECK(li >= 0 && r->setLinkRect(0, li, {150, 400, 250, 380}));
+  for (const AnnotInfo& a : r->annotations(0))
+    if (a.index == li) CHECK(sameRect(a.rect.normalized(), RectF{150, 400, 250, 380}.normalized(), 0.5f));
+  CHECK(r->setAnnotationLocked(0, li, true) && !r->setLinkRect(0, li, {0, 100, 50, 80}));
+  AnnotProps p = propsOf(AnnotType::Square);
+  p.rect = {100, 300, 200, 200};
+  const int si = r->addAnnot(0, p);
+  CHECK(si >= 0 && r->setAnnotationLocked(0, si, true));
+  std::string err;
+  AnnotProps q = readProps(*r, 0, si);
+  q.rotation = 30;
+  CHECK(!r->setAnnotProps(0, si, q, &err) && !err.empty());
+}
+
 int main() {
   initLibrary();
   return runAllTests();
