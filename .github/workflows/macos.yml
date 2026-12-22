@@ -30,13 +30,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Qt
-          key: qt-${{ env.QT_VERSION }}-mac-arm64
+          key: qt-${{ env.QT_VERSION }}-mac-arm64-base-decl-tools-tr
 
       - name: Qt ${{ env.QT_VERSION }}
         if: steps.qt-cache.outputs.cache-hit != 'true'
         run: |
+          # lrelease (Qt Linguist) needs QtQml, so qtdeclarative comes too; it is not shipped.
           python3 -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -O ~/Qt \
-            --archives qtbase qttools qttranslations
+            --archives qtbase qtdeclarative qttools qttranslations
 
       - name: Cache libraries
         uses: actions/cache@v4
