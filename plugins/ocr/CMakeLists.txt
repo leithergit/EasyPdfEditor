@@ -18,7 +18,11 @@ if(WIN32)
 endif()
 if(NOT MSVC)
   target_compile_options(easypdf-ocr PRIVATE -O2 -ffunction-sections -fdata-sections)
-  target_link_options(easypdf-ocr PRIVATE -Wl,--gc-sections -s)
+  if(APPLE)
+    target_link_options(easypdf-ocr PRIVATE -Wl,-dead_strip)
+  else()
+    target_link_options(easypdf-ocr PRIVATE -Wl,--gc-sections -s)
+  endif()
   if(WIN32)
     # Self-contained DLL: no dependency on the app's GCC runtime DLLs, so it
     # also loads into an MSVC build of the app.

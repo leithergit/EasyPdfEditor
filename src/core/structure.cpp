@@ -135,10 +135,18 @@ std::u16string trim16(const std::u16string& s) {
 float roundHalf(float v) { return std::round(v * 2.f) / 2.f; }
 }  // namespace
 
-std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float ratio) {
+std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float ratio,
+                                        const std::function<bool(int, int)>& progress) {
   std::vector<Line> lines;
   std::vector<float> allSizes;
-  for (int p = 0; p < doc.pageCount(); ++p) {
+  const int pages = [&] {
+    std::lock_guard<std::recursive_mutex> lock(engineMutex());
+    return doc.pageCount();
+  }();
+  for (int p = 0; p < pages; ++p) {
+    if (progress && p && !progress(p, pages)) return {};
+    std::lock_guard<std::recursive_mutex> lock(engineMutex());  // one page at a time
+    const bool had = doc.isPageLoaded(p);  // the view's pages stay loaded
     FPDF_TEXTPAGE tp = doc.textPage(p);
     if (!tp) continue;
     int n = FPDFText_CountChars(tp);
@@ -175,8 +183,9 @@ std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float rati
       }
     }
     flush();
-    doc.releasePage(p);  // a bulk scan keeps no page cached (DEV_RULES rule 4)
+    if (!had) doc.releasePage(p);  // a bulk scan keeps no page cached (DEV_RULES rule 4)
   }
+  if (progress && !progress(pages, pages)) return {};
   if (allSizes.empty()) return {};
   std::nth_element(allSizes.begin(), allSizes.begin() + allSizes.size() / 2, allSizes.end());
   const float body = allSizes[allSizes.size() / 2];

@@ -68,7 +68,10 @@ struct OutlineEdit {
 bool editOutline(const Bytes& in, const std::string& password, const OutlineEdit& edit, Bytes* out,
                  std::string* error = nullptr);
 // Find heading lines (larger font than the body text) and nest them by size.
-std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels = 3, float ratio = 1.2f);
+// progress(done, total) is called after each page; returning false stops the scan (empty
+// result). Safe to run on a worker thread: each page is read under engineMutex().
+std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels = 3, float ratio = 1.2f,
+                                        const std::function<bool(int, int)>& progress = {});
 
 // ---- Metadata -----------------------------------------------------------------------------
 // Keys: Title, Author, Subject, Keywords, Creator, Producer. An empty value removes the key.

@@ -54,6 +54,15 @@
 
 namespace easypdf {
 
+std::recursive_mutex& engineMutex() {
+  static std::recursive_mutex m;
+  return m;
+}
+std::atomic<int>& engineJobs() {
+  static std::atomic<int> n{0};
+  return n;
+}
+
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------

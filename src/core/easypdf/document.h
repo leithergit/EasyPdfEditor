@@ -2,10 +2,12 @@
 // Thin, safe C++ wrapper over PDFium (and qpdf for encryption / optimisation).
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -452,6 +454,12 @@ std::string utf16ToUtf8(const unsigned short* s, size_t len);
 // Hands freed heap memory back to the system (glibc malloc_trim, Windows HeapCompact, macOS
 // pressure relief). After freeing a lot at once: allocators keep freed small blocks otherwise.
 void releaseFreeMemory();
+
+// PDFium is one library with global state, safe on one thread at a time. A worker thread that
+// reads a document holds this lock while it calls PDFium; while engineJobs() > 0 the GUI holds
+// it for each event it handles (EasyApplication::notify), so the two never overlap.
+std::recursive_mutex& engineMutex();
+std::atomic<int>& engineJobs();
 
 // Parse "1-3,5,8-" (1-based, inclusive) into 0-based indices. Returns false on syntax error.
 bool parsePageRange(const std::string& spec, int pageCount, std::vector<int>* out);

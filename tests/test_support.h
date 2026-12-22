@@ -89,6 +89,34 @@ static std::unique_ptr<Document> makeFormDoc() {
 
 
 // EASYPDF_TEST_FILTER=substr runs only the tests whose name contains substr.
+struct Ln {
+  float y, size;
+  std::string text;
+};
+// One entry per page, each a list of lines at x = 72 (Helvetica, black).
+static std::unique_ptr<Document> docFromLines(const std::vector<std::vector<Ln>>& pages) {
+  auto d = Document::createNew();
+  for (size_t p = 0; p < pages.size(); ++p) {
+    d->insertBlankPage(int(p), 612, 792);
+    for (const Ln& l : pages[p]) d->addText(int(p), {72, l.y}, l.text, l.size, {0, 0, 0, 255});
+  }
+  return Document::openMemory(d->saveToMemory());
+}
+
+// Big heading, smaller sub-heading, three lines of 12 pt body text per page.
+static std::unique_ptr<Document> makeHeadingDoc(int pages) {
+  std::vector<std::vector<Ln>> v;
+  for (int i = 1; i <= pages; ++i) {
+    std::string n = std::to_string(i);
+    v.push_back({{720, 24, "Chapter " + n},
+                 {690, 18, "Section " + n + ".1"},
+                 {660, 12, "Alice 123 writes the first line of body text here " + n},
+                 {644, 12, "Hello World is the second line of the body text"},
+                 {628, 12, "and a third line ends the paragraph of this page"}});
+  }
+  return docFromLines(v);
+}
+
 static int runAllTests() {
   const char* filter = std::getenv("EASYPDF_TEST_FILTER");
   size_t ran = 0;

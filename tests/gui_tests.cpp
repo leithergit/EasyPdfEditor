@@ -52,6 +52,7 @@
 #include "../src/app/convertdialogs.h"
 #include "../src/app/dialogs.h"
 #include "../src/app/doctabs.h"
+#include "../src/app/engineguard.h"
 #include "../src/app/toolspanel.h"
 #include "easypdf/convert.h"
 #include "easypdf/ocr.h"
@@ -205,6 +206,34 @@ QString tabsDir() {
 }
 
 }  // namespace
+
+TEST(gui_zoom_keeps_view_centre_on_the_page) {
+  Fixture f(makeTextDoc(3));
+  PageView& v = f.view;
+  const QPointF c(v.viewport()->width() / 2.0, v.viewport()->height() / 2.0);
+  v.setZoom(2.0f);  // wider than the view
+  v.horizontalScrollBar()->setValue(v.horizontalScrollBar()->maximum() / 3);
+  v.verticalScrollBar()->setValue(v.pageRectInViewport(1).top() + v.verticalScrollBar()->value() + 300);
+  const int page = v.pageAt(c.toPoint());
+  CHECK(page == 1);
+  const PointF p0 = v.toPage(page, c);
+  auto same = [&](bool x) {
+    const PointF p = v.toPage(page, c);
+    return std::abs(p.y - p0.y) < 2 && (!x || std::abs(p.x - p0.x) < 2);
+  };
+  v.zoomIn();
+  CHECK(same(true));
+  v.zoomIn();
+  CHECK(same(true));
+  v.zoomOut();
+  CHECK(same(true));
+  QWheelEvent wheel(c, v.viewport()->mapToGlobal(c), {}, {0, -120}, Qt::NoButton, Qt::ControlModifier,
+                    Qt::NoScrollPhase, false);
+  QCoreApplication::sendEvent(v.viewport(), &wheel);
+  CHECK(v.zoom() < 2.4f && same(true));
+  v.setZoom(0.5f);  // narrower than the view: centred across, same line down
+  CHECK(same(false));
+}
 
 TEST(gui_highlight_text_drag) {
   Fixture f(makeTextDoc(1));
@@ -838,6 +867,38 @@ TEST(gui_sidebar_thumbnails_near_view) {
 }
 
 // ---------------------------------------------------------------- tabs (MainWindow)
+// Auto bookmarks run on a worker thread behind a progress dialog; the view keeps painting.
+TEST(gui_auto_bookmarks_in_background) {
+  QDir dir(tabsDir());
+  const QString path = dir.filePath("headings.pdf");
+  {
+    auto d = makeHeadingDoc(40);
+    QFile f(path);
+    const auto bytes = d->saveToMemory();
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(bytes.data()), qint64(bytes.size())) > 0);
+  }
+  MainWindow w;
+  w.resize(1000, 800);
+  w.show();
+  w.openFiles({path});
+  QTest::qWait(50);
+  CHECK(w.currentDoc() && w.currentDoc()->outlineChildren().empty());
+  int painted = 0;
+  QTimer repaint;  // paint and render pages all through the scan
+  QObject::connect(&repaint, &QTimer::timeout, [&] {
+    w.currentTab()->view->viewport()->repaint();
+    ++painted;
+  });
+  repaint.start(1);
+  QAction* a = findAction(w, "Auto &Bookmarks from Headings");
+  CHECK(a);
+  if (a) a->trigger();
+  repaint.stop();
+  CHECK(engineJobs() == 0);
+  CHECK(w.currentDoc() && w.currentDoc()->outlineChildren().size() == 40);
+  std::printf("  auto bookmarks: %d repaints during the scan\n", painted);
+}
+
 // Three documents, one tab each; switching shows each one's own view, sidebar and title.
 TEST(gui_tabs_open_three_and_switch) {
   QDir dir(tabsDir());
@@ -2069,7 +2130,9 @@ TEST(gui_rulers_toggle_marker_zoom_and_units) {
     return at.size() == 2 ? at[1] - at[0] : -1.0;
   };
   CHECK(std::abs(spacing(top) - 72) < 0.01);
-  v->setZoom(2.0f);
+  v->setZoom(2.0f);  // zooms about the view centre: bring the page's top-left corner back
+  v->horizontalScrollBar()->setValue(0);
+  v->goToPage(1);
   QApplication::processEvents();
   CHECK(std::abs(spacing(top) - 144) < 0.01 && std::abs(spacing(left) - 144) < 0.01);
   v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum() / 2);
@@ -4674,7 +4737,7 @@ TEST(gui_select_added_text_object) {
 int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);  // the window's QSettings stay out of the user's
   QSettings::setDefaultFormat(QSettings::IniFormat);
-  QApplication app(argc, argv);
+  EasyApplication app(argc, argv);
   QCoreApplication::setOrganizationName("EasyPdfTests");
   g_app = &app;
   initLibrary();

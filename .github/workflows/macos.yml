@@ -1,0 +1,83 @@
+# macOS build (Apple chips) on GitHub's Mac machines: builds, runs all tests, and makes the
+# .dmg and one zip per plugin (Actions page of the run -> Artifacts). See docs/BUILD.md.
+name: macOS
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      QT_VERSION: 6.12.1
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          brew install ninja || true
+          python3 -m pip install --user --break-system-packages aqtinstall==3.3.0
+
+      - name: Cache Qt
+        id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Qt
+          key: qt-${{ env.QT_VERSION }}-mac-arm64-base-decl-tools-tr
+
+      - name: Qt ${{ env.QT_VERSION }}
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          # lrelease (Qt Linguist) needs QtQml, so qtdeclarative comes too; it is not shipped.
+          python3 -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -O ~/Qt \
+            --archives qtbase qtdeclarative qttools qttranslations
+
+      - name: Cache libraries
+        uses: actions/cache@v4
+        with:
+          path: deps-mac
+          key: deps-${{ hashFiles('scripts/build-macos-deps.sh', 'plugins/ocr/build-ncnn.sh') }}
+
+      - name: Libraries (libjpeg-turbo, HarfBuzz, qpdf, ncnn, Mbed TLS)
+        run: scripts/build-macos-deps.sh deps-mac
+
+      - name: PDFium
+        run: scripts/fetch-pdfium.sh mac-arm64
+
+      - name: Configure
+        run: |
+          QT=~/Qt/$QT_VERSION/macos
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET \
+            -DCMAKE_PREFIX_PATH="$QT;$PWD/deps-mac" -Dqpdf_DIR=$PWD/deps-mac/lib/cmake/qpdf \
+            -DNCNN_DIR=$PWD/deps-mac/ncnn -DPKG_CONFIG_EXECUTABLE=/usr/bin/false
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package
+        run: |
+          PATH=~/Qt/$QT_VERSION/macos/bin:$PATH
+          scripts/package-macos.sh build ~/Qt/$QT_VERSION/macos/translations/qtbase_zh_CN.qm
+          dist/mac/EasyPdfEditor.app/Contents/MacOS/easypdf-cli help | head -3
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyPdfEditor-macos-arm64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error

@@ -45,12 +45,12 @@ set_target_properties(easypdf-sign PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "${EP_SIGN_DIR}"
   RUNTIME_OUTPUT_DIRECTORY "${EP_SIGN_DIR}")
 # Plugins are found in <exe dir>/plugins (Windows), <exe dir>/../lib/easypdf/plugins (Linux) or
-# <exe dir>/../PlugIns (macOS app bundle).
+# <exe dir>/../PlugIns or the plugins folder next to EasyPdfEditor.app (macOS).
 if(WIN32)
   install(TARGETS easypdf-sign LIBRARY DESTINATION bin/plugins/sign RUNTIME DESTINATION bin/plugins/sign)
 elseif(APPLE)
-  # inside the app bundle: Contents/MacOS/../PlugIns/sign (macdeployqt keeps Qt's in PlugIns too)
-  install(TARGETS easypdf-sign LIBRARY DESTINATION EasyPdfEditor.app/Contents/PlugIns/sign)
+  # next to the app, so adding or removing it leaves the app bundle (and its signature) alone
+  install(TARGETS easypdf-sign LIBRARY DESTINATION plugins/sign)
 else()
   install(TARGETS easypdf-sign LIBRARY DESTINATION lib/easypdf/plugins/sign)
 endif()

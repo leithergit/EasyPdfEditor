@@ -1,6 +1,7 @@
 // Feature tests: structure features (autotag, outline, metadata, page labels, sanitise, form
 // fields) and the editing features in features.cpp (attachments, links, lines, text boxes,
 // stamps, boxes, header/footer, object editing, redaction, comparison).
+#include <thread>
 #include <fpdf_formfill.h>
 
 #include "easypdf/annotprops.h"
@@ -39,34 +40,6 @@
 #include "mock_sign.h"
 
 // --------------------------------------------------------------- helpers
-struct Ln {
-  float y, size;
-  std::string text;
-};
-// One entry per page, each a list of lines at x = 72 (Helvetica, black).
-static std::unique_ptr<Document> docFromLines(const std::vector<std::vector<Ln>>& pages) {
-  auto d = Document::createNew();
-  for (size_t p = 0; p < pages.size(); ++p) {
-    d->insertBlankPage(int(p), 612, 792);
-    for (const Ln& l : pages[p]) d->addText(int(p), {72, l.y}, l.text, l.size, {0, 0, 0, 255});
-  }
-  return Document::openMemory(d->saveToMemory());
-}
-
-// Big heading, smaller sub-heading, three lines of 12 pt body text per page.
-static std::unique_ptr<Document> makeHeadingDoc(int pages) {
-  std::vector<std::vector<Ln>> v;
-  for (int i = 1; i <= pages; ++i) {
-    std::string n = std::to_string(i);
-    v.push_back({{720, 24, "Chapter " + n},
-                 {690, 18, "Section " + n + ".1"},
-                 {660, 12, "Alice 123 writes the first line of body text here " + n},
-                 {644, 12, "Hello World is the second line of the body text"},
-                 {628, 12, "and a third line ends the paragraph of this page"}});
-  }
-  return docFromLines(v);
-}
-
 static std::unique_ptr<Document> roundTrip(Document& d) { return Document::openMemory(d.saveToMemory()); }
 
 // applyTransform with the error printed on failure.
@@ -295,6 +268,24 @@ TEST(detect_headings_levels) {
   CHECK(flat.size() == 4);
   // Uniform text has no headings.
   CHECK(detectHeadings(*makeTextDoc(1), 3, 2.0f).empty());
+}
+
+TEST(detect_headings_progress_cancel_and_worker_thread) {
+  auto d = makeHeadingDoc(3);
+  std::vector<std::pair<int, int>> calls;
+  auto h = detectHeadings(*d, 3, 1.2f, [&](int done, int total) {
+    calls.push_back({done, total});
+    return true;
+  });
+  CHECK(h.size() == 3);
+  CHECK(calls.size() == 3 && calls.front() == std::make_pair(1, 3) && calls.back() == std::make_pair(3, 3));
+  // Cancel after the first page: nothing.
+  CHECK(detectHeadings(*d, 3, 1.2f, [](int done, int) { return done < 1; }).empty());
+  // On a worker thread, with the page the viewer holds left loaded.
+  d->page(1);
+  std::vector<OutlineItem> w;
+  std::thread([&] { w = detectHeadings(*d); }).join();
+  CHECK(w.size() == 3 && d->isPageLoaded(1) && !d->isPageLoaded(0));
 }
 
 TEST(write_outline_round_trip) {

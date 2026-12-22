@@ -12,6 +12,7 @@
 #include "icons.h"
 #include "theme.h"
 #include "instance.h"
+#include "engineguard.h"
 #include "mainwindow.h"
 #include "starttrace.h"
 
@@ -21,7 +22,7 @@ int main(int argc, char** argv) {
   // build its default platform style (Windows: the modern-windows style
   // plugin, which also looks up icon fonts) only to discard it.
   theme::installStyle();
-  QApplication app(argc, argv);
+  EasyApplication app(argc, argv);  // PDFium lock for background jobs (engineguard.h)
   starttrace::mark("QApplication constructed");
   QApplication::setApplicationName("EasyPdf Editor");
   QApplication::setOrganizationName("EasyPdf");
@@ -44,7 +45,8 @@ int main(int argc, char** argv) {
   QTranslator appTr, qtTr;
   if (appTr.load(locale, "easypdf", "_", ":/i18n")) app.installTranslator(&appTr);
   if (qtTr.load(locale, "qtbase", "_", QLibraryInfo::path(QLibraryInfo::TranslationsPath)) ||
-      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/translations"))
+      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/translations") ||
+      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/../Resources/translations"))
     app.installTranslator(&qtTr);
   starttrace::mark("translators loaded");
 

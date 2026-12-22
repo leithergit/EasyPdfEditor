@@ -7,3 +7,4 @@ third_party/pdfium-win/
 __pycache__/
 third_party/mbedtls
 f_enc.pdf
+deps-mac/

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.7.1 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.7.2 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
 include(cmake/DelayLoad.cmake)
 
@@ -259,6 +259,8 @@ install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/doc/easypdf OPTIO
 option(EASYPDF_BUILD_PLUGINS "Build the optional plugins" ON)
 if(WIN32)
   set(EASYPDF_PLUGIN_INSTALL_DIR bin/plugins)
+elseif(APPLE)
+  set(EASYPDF_PLUGIN_INSTALL_DIR plugins)  # a plugins folder next to EasyPdfEditor.app
 else()
   set(EASYPDF_PLUGIN_INSTALL_DIR lib/easypdf/plugins)
 endif()

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds a lean static Tencent ncnn (BSD-3) for the OCR plugin: only the layers
 # the PP-OCR models use, no Vulkan, no OpenMP, no pixel helpers, no int8/bf16.
-#   plugins/ocr/build-ncnn.sh <ncnn source dir> <install dir> [linux|win]
+win]|win]
 # x86 keeps the SSE2 base plus AVX and FMA kernels picked at run time (AVX is ~1.9x
 # faster than SSE2 alone for +1.4 MB); F16C, AVX-512 and VNNI paths are left out.
 # win cross-compiles with the mingw toolchain (/opt/ew/mingw-toolchain.cmake).
