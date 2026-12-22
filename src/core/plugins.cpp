@@ -147,6 +147,7 @@ std::vector<std::string> pluginSearchDirs() {
   dirs.push_back(exe + "/plugins");
 #if defined(__APPLE__)
   dirs.push_back(exe + "/../PlugIns");
+  dirs.push_back(exe + "/../../../plugins");  // a plugins folder next to EasyPdfEditor.app
 #elif !defined(_WIN32)
   dirs.push_back(exe + "/../lib/easypdf/plugins");
 #endif

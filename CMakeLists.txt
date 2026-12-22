@@ -259,6 +259,8 @@ install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/doc/easypdf OPTIO
 option(EASYPDF_BUILD_PLUGINS "Build the optional plugins" ON)
 if(WIN32)
   set(EASYPDF_PLUGIN_INSTALL_DIR bin/plugins)
+elseif(APPLE)
+  set(EASYPDF_PLUGIN_INSTALL_DIR plugins)  # a plugins folder next to EasyPdfEditor.app
 else()
   set(EASYPDF_PLUGIN_INSTALL_DIR lib/easypdf/plugins)
 endif()
