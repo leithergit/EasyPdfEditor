@@ -44,7 +44,8 @@ int main(int argc, char** argv) {
   QTranslator appTr, qtTr;
   if (appTr.load(locale, "easypdf", "_", ":/i18n")) app.installTranslator(&appTr);
   if (qtTr.load(locale, "qtbase", "_", QLibraryInfo::path(QLibraryInfo::TranslationsPath)) ||
-      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/translations"))
+      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/translations") ||
+      qtTr.load(locale, "qtbase", "_", QApplication::applicationDirPath() + "/../Resources/translations"))
     app.installTranslator(&qtTr);
   starttrace::mark("translators loaded");
 
