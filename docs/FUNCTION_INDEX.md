@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
-| `src/core/easypdf/document.h` | 19 | 152 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/document.h` | 19 | 154 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
 | `src/core/easypdf/sealauth.h` | 7 | 31 | EasyPdf Editor - protected seals (use authorisation, 0.7). |
@@ -33,6 +33,7 @@
 | `src/app/convertdialogs.h` | 0 | 6 | EasyPdf Editor - dialogs for the "office" (Office <-> PDF) and "xfa" plugins. |
 | `src/app/dialogs.h` | 1 | 9 |  |
 | `src/app/doctabs.h` | 1 | 12 | Document tabs drawn like a browser's tab strip: tabs with rounded top corners o… |
+| `src/app/engineguard.h` | 1 | 1 | EasyPdf Editor - the GUI side of the PDFium lock (easypdf::engineMutex). |
 | `src/app/icons.h` | 0 | 6 |  |
 | `src/app/instance.h` | 0 | 2 |  |
 | `src/app/mainwindow.h` | 2 | 17 |  |
@@ -49,7 +50,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：85 个类型，545 个函数，78 个命令行命令。
+合计：86 个类型，548 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -141,6 +142,8 @@
 | `utf16ToUtf8` | easypdf | `std::string utf16ToUtf8(const std::u16string& s)` | （同上） |
 | `utf16ToUtf8` | easypdf | `std::string utf16ToUtf8(const unsigned short* s, size_t len)` | （同上） |
 | `releaseFreeMemory` | easypdf | `void releaseFreeMemory()` | Hands freed heap memory back to the system (glibc malloc_trim, Windows HeapCompact, macOS pressure relief). After freeing a lot at once: allocators keep freed small blocks otherwise. |
+| `engineMutex` | easypdf | `std::recursive_mutex& engineMutex()` | PDFium is one library with global state, safe on one thread at a time. A worker thread that reads a document holds this lock while it calls PDFium; while engineJobs() > 0 the GUI holds it for each event it handles (EasyApplication::notify), so the two never overlap. |
+| `engineJobs` | easypdf | `std::atomic<int>& engineJobs()` | （同上） |
 | `parsePageRange` | easypdf | `bool parsePageRange(const std::string& spec, int pageCount, std::vector<int>* out)` | Parse "1-3,5,8-" (1-based, inclusive) into 0-based indices. Returns false on syntax error. |
 
 ### Opening
@@ -483,7 +486,7 @@
 | `OutlineEdit` | easypdf | `struct OutlineEdit { op, path, title, page, top }` | Edit one bookmark in place; every other item keeps its action and attributes. path = child indices from the root: {2} is the third top-level item, {2,0} its first child. Insert puts a new item AT path (index == child count appends), going to `page` at `top` (< 0: fit page). Rename sets the title; Remove deletes the item with its children. |
 | `Op` | OutlineEdit | `enum class Op { Rename, Remove, Insert }` |  |
 | `editOutline` | easypdf | `bool editOutline(const Bytes& in, const std::string& password, const OutlineEdit& edit, Bytes* out, std::string* error = nullptr)` | （同上） |
-| `detectHeadings` | easypdf | `std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels = 3, float ratio = 1.2f)` | Find heading lines (larger font than the body text) and nest them by size. |
+| `detectHeadings` | easypdf | `std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels = 3, float ratio = 1.2f, const std::function<bool(int, int)>& progress = {})` | Find heading lines (larger font than the body text) and nest them by size. progress(done, total) is called after each page; returning false stops the scan (empty result). Safe to run on a worker thread: each page is read under engineMutex(). |
 
 ### Metadata
 
@@ -615,6 +618,15 @@
 | `event` | DocTabBar | `bool event(QEvent* e) override` | [受保护] |
 | `paintEvent` | DocTabBar | `void paintEvent(QPaintEvent* e) override` | [受保护] |
 | `mouseReleaseEvent` | DocTabBar | `void mouseReleaseEvent(QMouseEvent* e) override` | [受保护] a middle click closes a tab |
+
+## src/app/engineguard.h
+
+> EasyPdf Editor - the GUI side of the PDFium lock (easypdf::engineMutex). While a worker thread reads a document (engineJobs() > 0), every event the GUI handles runs under the lock, so painting, timers and clicks never call PDFium at the same time as the worker.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `EasyApplication` | (全局) | `class EasyApplication : public QApplication` |  |
+| `notify` | EasyApplication | `bool notify(QObject* o, QEvent* e) override` |  |
 
 ## src/app/icons.h
 
@@ -1533,7 +1545,7 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（225）
+### 其他（229）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1585,10 +1597,13 @@
 | `Document` | easypdf | `core/easypdf/document.h` |  |
 | `document` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
 | `DocumentTab` | (全局) | `app/mainwindow.h` | One open PDF: everything that differs between tabs. |
+| `EasyApplication` | (全局) | `app/engineguard.h` |  |
 | `easypdfAppIcon` | (全局) | `app/appicon.h` |  |
 | `enabled` | ruler | `app/ruler.h` | Rulers shown ("rulers" in the settings, off by default). setEnabled o… |
 | `enabled` | starttrace | `app/starttrace.h` |  |
 | `endBurst` | PropertyPanel | `app/propertypanel.h` | the next edit starts a new undo step |
+| `engineJobs` | easypdf | `core/easypdf/document.h` | PDFium is one library with global state, safe on one thread at a time. |
+| `engineMutex` | easypdf | `core/easypdf/document.h` | PDFium is one library with global state, safe on one thread at a time. |
 | `executableDir` | easypdf | `core/easypdf/plugins.h` | Path of the running executable's folder (UTF-8). |
 | `fileExtension` | easypdf | `core/easypdf/convert.h` | Lower-case extension without the dot ("" when none). |
 | `fileOpened` | starttrace | `app/starttrace.h` |  |
@@ -1645,6 +1660,7 @@
 | `newSealSecrets` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ cr… |
 | `nightMode` | PageView | `app/pageview.h` | Display. |
 | `normalized` | RectF | `core/easypdf/document.h` |  |
+| `notify` | EasyApplication | `app/engineguard.h` |  |
 | `of` | ruler | `app/ruler.h` | The rulers of `v` (nullptr when it has none). |
 | `open` | Document | `core/easypdf/document.h` | Linux / macOS stream every file; Windows reads files under 32 MB into… |
 | `openFile` | MainWindow | `app/mainwindow.h` | Opens `path` in a new tab, or shows its tab when it is already open. |

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.7.1 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.7.2 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
 include(cmake/DelayLoad.cmake)
 

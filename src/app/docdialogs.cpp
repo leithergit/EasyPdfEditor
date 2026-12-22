@@ -8,6 +8,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -19,12 +20,17 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStatusBar>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <atomic>
+#include <thread>
 
 #include "dialogs.h"
 #include "easypdf/annotprops.h"
@@ -260,8 +266,51 @@ void MainWindow::autotagDoc() {
                                .arg(rep.pages).arg(rep.headings).arg(rep.paragraphs).arg(rep.figures));
 }
 
+bool MainWindow::runInBackground(const QString& title, const QString& label,
+                                 const std::function<void(const std::function<bool(int, int)>&)>& work) {
+  std::atomic<int> done{0}, total{0};
+  std::atomic<bool> cancel{false}, finished{false};
+  QProgressDialog pd(label.arg(0), tr("Cancel"), 0, 100, this);
+  pd.setWindowTitle(title);
+  pd.setWindowModality(Qt::ApplicationModal);  // nothing else can touch the document meanwhile
+  pd.setMinimumDuration(300);
+  pd.setAutoClose(false);
+  pd.setAutoReset(false);
+  QEventLoop loop;
+  QTimer tick;
+  QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
+    const int t = total.load(), pct = t > 0 ? int(int64_t(done.load()) * 100 / t) : 0;
+    pd.setValue(pct);
+    pd.setLabelText(label.arg(pct));
+    if (finished.load()) loop.quit();
+  });
+  QObject::connect(&pd, &QProgressDialog::canceled, &loop, [&] { cancel = true; });
+  ++engineJobs();  // from here every GUI event runs under the PDFium lock (engineguard.h)
+  std::thread worker([&] {
+    work([&](int d, int t) {
+      done = d;
+      total = t;
+      return !cancel.load();
+    });
+    finished = true;
+  });
+  tick.start(50);
+  QApplication::setOverrideCursor(Qt::BusyCursor);
+  loop.exec();
+  worker.join();
+  --engineJobs();
+  QApplication::restoreOverrideCursor();
+  return !cancel.load();
+}
+
 void MainWindow::autoBookmarks() {
-  auto items = detectHeadings(*cur_->doc);
+  std::vector<OutlineItem> items;
+  Document* doc = cur_->doc.get();
+  if (!runInBackground(tr("Auto Bookmarks"), tr("Looking for headings: %1%"),
+                       [&](const std::function<bool(int, int)>& progress) {
+                         items = detectHeadings(*doc, 3, 1.2f, progress);
+                       }))
+    return;
   if (items.empty()) {
     QMessageBox::information(this, tr("Auto Bookmarks"), tr("No headings were found (all text has the same size)."));
     return;

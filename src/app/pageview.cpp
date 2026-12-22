@@ -114,17 +114,24 @@ void PageView::setTool(Tool t) {
 }
 
 void PageView::setZoom(float z, FitMode fit) {
-  int page = currentPage();
-  QRect r = page >= 0 ? pageRectInViewport(page) : QRect();
-  float relY = (page >= 0 && r.height() > 0) ? float(-r.top()) / r.height() : 0.f;
+  // Zoom about the centre of the view: the page point there stays there (both axes), so the
+  // page neither drifts sideways when it grows past the view nor jumps when it shrinks.
+  const QPoint c(viewport()->width() / 2, viewport()->height() / 2);
+  int page = pageAt(c);
+  if (page < 0) page = currentPage();
+  const QRect r = page >= 0 ? layout_[page] : QRect();
+  const QPoint at(horizontalScrollBar()->value() + c.x(), verticalScrollBar()->value() + c.y());
+  const float rx = r.width() > 0 ? float(at.x() - r.left()) / r.width() : 0.f;
+  const float ry = r.height() > 0 ? float(at.y() - r.top()) / r.height() : 0.f;
   fit_ = fit;
   zoom_ = qBound(0.1f, z, 8.0f);
   cache_.clear();
   cacheOrder_.clear();
   relayout();
   if (page >= 0) {
-    QRect nr = layout_[page];
-    verticalScrollBar()->setValue(nr.top() + int(relY * nr.height()));
+    const QRect nr = layout_[page];
+    horizontalScrollBar()->setValue(nr.left() + int(std::lround(rx * nr.width())) - c.x());
+    verticalScrollBar()->setValue(nr.top() + int(std::lround(ry * nr.height())) - c.y());
   }
   viewport()->update();
   emit zoomChanged(zoom_);

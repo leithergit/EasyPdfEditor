@@ -83,6 +83,10 @@ class MainWindow : public QMainWindow {
   // Run a bytes -> bytes structure transform (qpdf) on the document, with undo and an error
   // message. Returns false (and leaves the document alone) on failure.
   bool runTransform(const QString& title, const easypdf::Transform& fn);
+  // Runs work(progress) on a worker thread behind a modal dialog that shows the percentage;
+  // progress(done, total) returns false once Cancel is pressed. False when cancelled.
+  bool runInBackground(const QString& title, const QString& label,
+                       const std::function<void(const std::function<bool(int, int)>&)>& work);
   // Ask for another PDF (with password prompt); nullptr when cancelled or unreadable.
   std::unique_ptr<easypdf::Document> openOther(const QString& title);
   // Replaces the current tab's document (undo, transforms).
