@@ -1126,6 +1126,14 @@ TEST(gui_instance_forwards_files) {
   CHECK(sendFromAnotherThread({a}));
   CHECK(w.tabCount() == 1 && w.currentTab() && w.currentTab()->path == QFileInfo(a).absoluteFilePath());
   instance::setReceiver(nullptr);
+  // Once the event loop has ended nothing is handed over any more: a new launch opens its
+  // files itself, at once, even if the old process is slow to exit.
+  instance::stopListening();
+  QElapsedTimer t;
+  t.start();
+  CHECK(!instance::forwardOrListen({a}, key));
+  CHECK(t.elapsed() < 1000);
+  instance::stopListening();
 }
 
 #ifdef Q_OS_LINUX
