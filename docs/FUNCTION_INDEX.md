@@ -35,7 +35,7 @@
 | `src/app/doctabs.h` | 1 | 12 | Document tabs drawn like a browser's tab strip: tabs with rounded top corners o… |
 | `src/app/engineguard.h` | 1 | 1 | EasyPdf Editor - the GUI side of the PDFium lock (easypdf::engineMutex). |
 | `src/app/icons.h` | 0 | 6 |  |
-| `src/app/instance.h` | 0 | 2 |  |
+| `src/app/instance.h` | 0 | 3 |  |
 | `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
 | `src/app/pageview.h` | 6 | 105 |  |
@@ -50,7 +50,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：86 个类型，548 个函数，78 个命令行命令。
+合计：86 个类型，549 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -644,6 +644,7 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `forwardOrListen` | instance | `bool forwardOrListen(const QStringList& files, const QString& key = QStringLiteral("EasyPdfEditor"))` | Call once, after QApplication exists. With `files` (absolute paths): true when a running instance took them, so this process should quit. Otherwise this process listens for later launches (unless another instance already does) and the result is false. A few system calls: nothing measurable at start-up. `key` names the channel (tests use their own). |
+| `stopListening` | instance | `void stopListening()` | Stops taking files from later launches (the event loop has ended): from now on a new launch opens its files itself, even if this process still takes a while to exit. |
 | `setReceiver` | instance | `void setReceiver(std::function<void(const QStringList&)> open)` | Receives the files handed over by later launches (queued, on the GUI thread). Files that arrived before this call are delivered now. |
 
 ## src/app/mainwindow.h
@@ -1545,7 +1546,7 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（229）
+### 其他（230）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1740,6 +1741,7 @@
 | `sourceBytes` | Document | `core/easypdf/document.h` | The bytes the document was opened from (unchanged by later edits). |
 | `sourcePath` | Document | `core/easypdf/document.h` | The file open() was given ("" for openMemory / createNew). |
 | `statusMessage` | PageView | `app/pageview.h` | [信号] |
+| `stopListening` | instance | `app/instance.h` | Stops taking files from later launches (the event loop has ended): fr… |
 | `streamsFrom` | Document | `core/easypdf/document.h` | same file (by identity, not name) |
 | `systemPrefersDark` | theme | `app/theme.h` | True when the OS asks for dark mode (QStyleHints::colorScheme, Qt >=… |
 | `tabAt` | MainWindow | `app/mainwindow.h` |  |

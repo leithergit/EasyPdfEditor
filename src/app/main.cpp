@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QDir>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QLibraryInfo>
@@ -12,6 +13,42 @@
 #include "icons.h"
 #include "theme.h"
 #include "instance.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#if defined(Q_OS_WIN)
+#include <windows.h>
+#endif
+
+namespace {
+// Once the window is closed the process must end, whatever a system component loaded into
+// it (a printer driver, a shell extension from the file dialog) does at exit. A watchdog
+// ends it 10 s after the close and notes in <temp>/easypdf-exit.log where it was stuck.
+std::atomic<const char*> g_exitStage{"running"};
+std::string g_exitLog;
+
+void startExitWatchdog() {
+  static std::atomic<bool> started{false};
+  if (started.exchange(true)) return;
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    if (FILE* f = std::fopen(g_exitLog.c_str(), "a")) {
+      std::fprintf(f, "EasyPdf Editor " EASYPDF_VERSION ": still running 10 s after the window closed, at: %s\n",
+                   g_exitStage.load());
+      std::fclose(f);
+    }
+    std::fflush(nullptr);
+#if defined(Q_OS_WIN)
+    TerminateProcess(GetCurrentProcess(), 0);  // skips the DLL detach code that hangs
+#endif
+    std::_Exit(0);
+  }).detach();
+}
+}  // namespace
 #include "engineguard.h"
 #include "mainwindow.h"
 #include "starttrace.h"
@@ -92,9 +129,19 @@ int main(int argc, char** argv) {
         QApplication::exit(0);
       });
     }
+    g_exitLog = QDir::toNativeSeparators(QDir::temp().filePath("easypdf-exit.log")).toLocal8Bit().toStdString();
+    QObject::connect(&app, &QGuiApplication::lastWindowClosed, [] {
+      g_exitStage = "event loop after the window closed";
+      startExitWatchdog();
+    });
     rc = app.exec();
+    startExitWatchdog();  // also when the loop ended another way
+    instance::stopListening();  // a new launch opens its files itself from now on
+    g_exitStage = "closing the documents";
   }
+  g_exitStage = "PDFium shutdown";
   easypdf::shutdownLibrary();
   starttrace::finish();
+  g_exitStage = "static destructors and DLL unloading";
   return rc;
 }

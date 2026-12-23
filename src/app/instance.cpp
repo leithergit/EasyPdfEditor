@@ -26,6 +26,13 @@ constexpr int kMaxBytes = 256 * 1024;  // far more than 64 paths need
 constexpr int kMaxFiles = 64;
 std::function<void(const QStringList&)> g_receiver;
 QStringList g_pending;
+#if defined(Q_OS_WIN)
+HANDLE g_mutex = nullptr;
+HWND g_window = nullptr;
+#elif defined(Q_OS_LINUX)
+int g_listener = -1;
+QSocketNotifier* g_notifier = nullptr;
+#endif
 
 // Paths, one per line. Only absolute paths of existing regular files pass.
 QStringList acceptPaths(const QString& text) {
@@ -115,6 +122,8 @@ bool listenOn(const sockaddr_un& a, socklen_t len) {
   }
   auto* n = new QSocketNotifier(qintptr(fd), QSocketNotifier::Read, qApp);
   QObject::connect(n, &QSocketNotifier::activated, qApp, [fd] { acceptOne(fd); });
+  g_listener = fd;
+  g_notifier = n;
   return true;
 }
 
@@ -172,7 +181,11 @@ bool forwardOrListen(const QStringList& files, const QString& key) {
     GetWindowThreadProcessId(target, &pid);
     AllowSetForegroundWindow(pid);  // so it may come to the front
     DWORD_PTR res = 0;  // a starting instance answers once its event loop runs
-    return SendMessageTimeoutW(target, WM_COPYDATA, 0, LPARAM(&cd), SMTO_NORMAL, 15000, &res) && res;
+    // ABORTIFHUNG: an instance that stopped answering (stuck while exiting) gets nothing, and
+    // this launch opens the files itself at once instead of after the timeout.
+    return SendMessageTimeoutW(target, WM_COPYDATA, 0, LPARAM(&cd), SMTO_NORMAL | SMTO_ABORTIFHUNG, 15000,
+                               &res) &&
+           res;
   }
   if (!mutex) return false;
   WNDCLASSW wc{};
@@ -180,8 +193,9 @@ bool forwardOrListen(const QStringList& files, const QString& key) {
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = name.c_str();
   if (RegisterClassW(&wc))
-    CreateWindowExW(0, name.c_str(), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
-  return false;  // the mutex stays held for the life of the process
+    g_window = CreateWindowExW(0, name.c_str(), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+  g_mutex = mutex;  // held until stopListening()
+  return false;
 #elif defined(Q_OS_LINUX)
   sockaddr_un a;
   const socklen_t len = address(key, &a);
@@ -210,6 +224,21 @@ bool forwardOrListen(const QStringList& files, const QString& key) {
   Q_UNUSED(key);
   return false;
 #endif
+}
+
+void stopListening() {
+#if defined(Q_OS_WIN)
+  if (g_window) DestroyWindow(g_window);
+  if (g_mutex) CloseHandle(g_mutex);
+  g_window = nullptr;
+  g_mutex = nullptr;
+#elif defined(Q_OS_LINUX)
+  delete g_notifier;
+  if (g_listener >= 0) close(g_listener);
+  g_notifier = nullptr;
+  g_listener = -1;
+#endif
+  g_receiver = nullptr;
 }
 
 void setReceiver(std::function<void(const QStringList&)> open) {

@@ -18,6 +18,10 @@ namespace instance {
 // calls: nothing measurable at start-up. `key` names the channel (tests use their own).
 bool forwardOrListen(const QStringList& files, const QString& key = QStringLiteral("EasyPdfEditor"));
 
+// Stops taking files from later launches (the event loop has ended): from now on a new launch
+// opens its files itself, even if this process still takes a while to exit.
+void stopListening();
+
 // Receives the files handed over by later launches (queued, on the GUI thread). Files that
 // arrived before this call are delivered now.
 void setReceiver(std::function<void(const QStringList&)> open);
