@@ -24,7 +24,8 @@
 | `src/core/easypdf/document.h` | 19 | 156 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/perflog.h` | 1 | 8 | Opt-in performance log: how long each step of opening, laying out and showing a… |
-| `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
+| `src/core/easypdf/plugins.h` | 2 | 9 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
+| `src/core/easypdf/pluginstore.h` | 2 | 14 | EasyPdf Editor - getting optional plugins from the project's GitHub release: th… |
 | `src/core/easypdf/sealauth.h` | 7 | 31 | EasyPdf Editor - protected seals (use authorisation, 0.7). |
 | `src/core/easypdf/seallog.h` | 1 | 4 | EasyPdf Editor - local seal usage log (who used which stamp, when, on which fil… |
 | `src/core/easypdf/signature.h` | 6 | 15 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
@@ -40,6 +41,7 @@
 | `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
 | `src/app/pageview.h` | 6 | 107 |  |
+| `src/app/pluginmanager.h` | 0 | 2 | EasyPdf Editor - the Plugins window: lists the optional plugins, downloads them… |
 | `src/app/propertypanel.h` | 3 | 26 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
 | `src/app/sealdialogs.h` | 1 | 8 | Protected seals (0.7, easypdf/sealauth.h): creating one, importing one from ano… |
@@ -51,7 +53,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：87 个类型，561 个函数，78 个命令行命令。
+合计：89 个类型，579 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -382,7 +384,9 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `PluginInfo` | easypdf | `struct PluginInfo { id, name, version, licenses, path, kind }` |  |
-| `pluginSearchDirs` | easypdf | `std::vector<std::string> pluginSearchDirs()` | Folders searched, in order: $EASYPDF_PLUGIN_PATH (';' or ':' separated; relative entries are taken from the current folder), <exe dir>/plugins, <exe dir>/../lib/easypdf/plugins (Linux install layout). |
+| `pluginSearchDirs` | easypdf | `std::vector<std::string> pluginSearchDirs()` | Folders searched, in order: $EASYPDF_PLUGIN_PATH (';' or ':' separated; relative entries are taken from the current folder), <exe dir>/plugins, <exe dir>/../lib/easypdf/plugins (Linux install layout). Last comes userPluginDir(), where downloaded plugins go when the program folder is read-only. |
+| `userPluginDir` | easypdf | `std::string userPluginDir()` | %LOCALAPPDATA%/EasyPdfEditor/plugins, ~/Library/Application Support/EasyPdfEditor/plugins or $XDG_DATA_HOME (~/.local/share)/EasyPdfEditor/plugins; "" when there is no such folder. |
+| `pluginLoaded` | easypdf | `bool pluginLoaded(const std::string& id)` | loadPlugin() succeeded in this process |
 | `availablePluginIds` | easypdf | `std::vector<std::string> availablePluginIds()` | Lists the plugins that are present without loading them (file names only), so start-up never pays for plugins. |
 | `pluginAvailable` | easypdf | `bool pluginAvailable(const std::string& id)` | （同上） |
 | `PluginPackage` | easypdf | `struct PluginPackage { archive, into, adds }` | How to add a missing plugin: unpack `archive` (its download's file name) into `into` (the program folder); that adds the folder `adds`, e.g. "plugins/ocr". |
@@ -390,6 +394,29 @@
 | `loadPlugin` | easypdf | `const EpPlugin* loadPlugin(const std::string& id, std::string* error = nullptr)` | Loads plugin `id` once and returns its descriptor, or nullptr (error set; for a missing plugin it says how to add it). The library stays loaded until process exit; a library that turns out not to be a usable plugin is unloaded again. |
 | `pluginHost` | easypdf | `EpHost* pluginHost(const std::string& id)` | Host block handed to the plugin (log/progress may be set by the caller before use; they are read on every call). |
 | `executableDir` | easypdf | `std::string executableDir()` | Path of the running executable's folder (UTF-8). |
+
+## src/core/easypdf/pluginstore.h
+
+> EasyPdf Editor - getting optional plugins from the project's GitHub release: the list of packages, download, SHA-256 check, and adding / replacing / removing a plugin folder. Nothing here runs at start-up except applyPendingPluginChanges(), which is one folder check. Unpacking an archive is the app's job (zip or tar.xz); it unpacks into stagingDir(id).
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `Archive` | easypdf::store | `struct Archive { plugin, file, size, sha256 }` | One downloadable archive of a plugin (the XFA plugin has two: the plugin and its engine). |
+| `url` | easypdf::store | `std::string url(const std::string& file)` | "<base>/<file>" where base is $EASYPDF_PLUGIN_URL or this version's GitHub release. |
+| `version` | easypdf::store | `const char* version()` | this build's version, e.g. "0.7.4" |
+| `manifestName` | easypdf::store | `std::string manifestName()` | Name of the list in the release: EasyPdfEditor-<version>-plugins-<platform>.txt |
+| `parseManifest` | easypdf::store | `bool parseManifest(const std::string& text, std::vector<Archive>* out, std::string* error)` | Lines "plugin file size sha256" (blank lines and # comments skipped); false on a bad line. |
+| `Progress` | easypdf::store | `using Progress = std::function<bool(uint64_t done, uint64_t total)>` | Downloads `url` to `path` (https, or http only to 127.0.0.1 for tests). progress(done, total) returns false to cancel; total is 0 when the server does not say. Windows: WinHTTP (loaded on first use); elsewhere the system curl. |
+| `download` | easypdf::store | `bool download(const std::string& url, const std::string& path, const Progress& progress, std::string* error)` |  |
+| `fileSha256` | easypdf::store | `bool fileSha256(const std::string& path, std::string* hex)` |  |
+| `installDir` | easypdf::store | `std::string installDir()` | The plugins folder new plugins go to: the first EASYPDF_PLUGIN_PATH folder when set, else program>/plugins when it can be written, otherwise userPluginDir(). "" when none can be made. |
+| `stagingDir` | easypdf::store | `std::string stagingDir(const std::string& id)` | Where the app unpacks a plugin before commit(): <installDir>/.easypdf-pending/<id> (made empty). |
+| `commit` | easypdf::store | `bool commit(const std::string& id, const std::string& record, bool* later, std::string* error)` | Puts the unpacked plugin in place (writes `record`, the archives' hashes, beside it). When the plugin is loaded on Windows its files cannot be replaced: the change then waits for the next start and *later is set. |
+| `remove` | easypdf::store | `bool remove(const std::string& id, bool* later, std::string* error)` | Removes the plugin's folder from installDir() (or, when loaded on Windows, at the next start). |
+| `applyPendingPluginChanges` | easypdf::store | `void applyPendingPluginChanges()` | Finishes changes that waited for a restart. Called before anything loads a plugin. |
+| `installedRecord` | easypdf::store | `std::string installedRecord(const std::string& id)` | What commit() recorded ("" for a plugin unpacked by hand), and the folder's size in bytes. |
+| `installedSize` | easypdf::store | `uint64_t installedSize(const std::string& id)` | （同上） |
+| `pendingRestart` | easypdf::store | `bool pendingRestart(const std::string& id)` |  |
 
 ## src/core/easypdf/sealauth.h
 
@@ -818,6 +845,15 @@
 | `inputMethodEvent` | PageView | `void inputMethodEvent(QInputMethodEvent*) override` | [受保护] |
 | `inputMethodQuery` | PageView | `QVariant inputMethodQuery(Qt::InputMethodQuery q) const override` | [受保护] |
 
+## src/app/pluginmanager.h
+
+> EasyPdf Editor - the Plugins window: lists the optional plugins, downloads them from the project's GitHub release (SHA-256 checked), updates and removes them.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `pluginManagerDialog` | (全局) | `bool pluginManagerDialog(QWidget* parent, const char* install = nullptr)` | Shows the window. With `install` set (a plugin id), starts getting that plugin at once and returns true when it can be used now (no restart needed). |
+| `offerPlugin` | (全局) | `bool offerPlugin(QWidget* parent, const QString& title, const QString& what, const char* id)` | A feature needs plugin `id` and it is missing: says `what`, offers to download it (or how to add it by hand). True when the plugin is there afterwards, so the caller can go on. |
+
 ## src/app/propertypanel.h
 
 > The right-side "Properties" panel (0.5): edits the selected annotation live, or the defaults of the active creation tool. Built on first use (MainWindow::ensurePanel) so an empty window starts no slower. The panel talks to the document only through Hooks, so its logic is tested with plain AnnotProps values.
@@ -1097,7 +1133,7 @@
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（114）
+### 页面操作（115）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1145,6 +1181,7 @@
 | `insert` | easypdf-cli | `cli/main.cpp` | insert pages of OTHER before AT |
 | `insert-blank` | easypdf-cli | `cli/main.cpp` | insert an A4 page before AT (0 = end) |
 | `insertBlankPage` | Document | `core/easypdf/document.h` |  |
+| `installedSize` | easypdf::store | `core/easypdf/pluginstore.h` | What commit() recorded ("" for a plugin unpacked by hand), and the fo… |
 | `isPageLoaded` | Document | `core/easypdf/document.h` |  |
 | `loadedPageCount` | Document | `core/easypdf/document.h` |  |
 | `loadedPageIndex` | Document | `core/easypdf/document.h` | index of a cached page, -1 = none |
@@ -1571,7 +1608,7 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（237）
+### 其他（256）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1581,6 +1618,8 @@
 | `appendSealLog` | easypdf | `core/easypdf/seallog.h` | Appends one line. |
 | `apply` | ruler | `app/ruler.h` |  |
 | `apply` | theme | `app/theme.h` | Apply (or re-apply at runtime) the light or dark look. |
+| `applyPendingPluginChanges` | easypdf::store | `core/easypdf/pluginstore.h` | Finishes changes that waited for a restart. |
+| `Archive` | easypdf::store | `core/easypdf/pluginstore.h` | One downloadable archive of a plugin (the XFA plugin has two: the plu… |
 | `attach` | easypdf-cli | `cli/main.cpp` | embed a file |
 | `attach` | ruler | `app/ruler.h` | Adds rulers to `v` (once), removes them; apply() attaches when enable… |
 | `attachTo` | DocTabBar | `app/doctabs.h` | Puts the bar into `strip` (a toolbar row above the main toolbar, obje… |
@@ -1605,6 +1644,7 @@
 | `closeTab` | MainWindow | `app/mainwindow.h` | asks to save a modified document; false = cancelled |
 | `collapseRequested` | ToolsPanel | `app/toolspanel.h` | [信号] |
 | `Color` | easypdf | `core/easypdf/document.h` |  |
+| `commit` | easypdf::store | `core/easypdf/pluginstore.h` | Puts the unpacked plugin in place (writes `record`, the archives' has… |
 | `commonName` | easypdf | `core/easypdf/signature.h` | Common name of a subject string ("CN=Alice 123, O=Example" -> "Alice… |
 | `confirmed` | SealSession | `core/easypdf/sealauth.h` |  |
 | `confirmSealUse` | easypdf | `core/easypdf/sealauth.h` | Accepts a TOTP code (±1 step, newer than any accepted before) or an u… |
@@ -1624,6 +1664,7 @@
 | `Document` | easypdf | `core/easypdf/document.h` |  |
 | `document` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
 | `DocumentTab` | (全局) | `app/mainwindow.h` | One open PDF: everything that differs between tabs. |
+| `download` | easypdf::store | `core/easypdf/pluginstore.h` |  |
 | `EasyApplication` | (全局) | `app/engineguard.h` |  |
 | `easypdfAppIcon` | (全局) | `app/appicon.h` |  |
 | `enabled` | easypdf::perf | `core/easypdf/perflog.h` |  |
@@ -1636,6 +1677,7 @@
 | `fileExtension` | easypdf | `core/easypdf/convert.h` | Lower-case extension without the dot ("" when none). |
 | `fileOpened` | starttrace | `app/starttrace.h` |  |
 | `fileReads` | Document | `core/easypdf/document.h` | How many reads PDFium asked of the file so far (streamed documents; 0… |
+| `fileSha256` | easypdf::store | `core/easypdf/pluginstore.h` |  |
 | `fileVersion` | Document | `core/easypdf/document.h` |  |
 | `finish` | starttrace | `app/starttrace.h` | writes the log file if not written yet |
 | `formats` | easypdf-cli | `cli/main.cpp` | conversions available on this machine |
@@ -1655,6 +1697,8 @@
 | `info` | SealSession | `core/easypdf/sealauth.h` |  |
 | `info` | easypdf-cli | `cli/main.cpp` | document information, outline, labels, annotations |
 | `initLibrary` | easypdf | `core/easypdf/document.h` | Initialises PDFium once for the process. |
+| `installDir` | easypdf::store | `core/easypdf/pluginstore.h` | The plugins folder new plugins go to: the first EASYPDF_PLUGIN_PATH f… |
+| `installedRecord` | easypdf::store | `core/easypdf/pluginstore.h` | What commit() recorded ("" for a plugin unpacked by hand), and the fo… |
 | `installStyle` | theme | `app/theme.h` | Installs the application style. |
 | `invertBrightness` | PageView | `app/pageview.h` | Night mode, in place; the rects in `keep` (pixels: photos, pictures)… |
 | `isDark` | theme | `app/theme.h` | The scheme last passed to apply(). |
@@ -1676,6 +1720,7 @@
 | `makeIcon` | (全局) | `app/icons.h` | Follows the global scheme set with setIconDarkMode() at paint time, s… |
 | `makeIcon` | (全局) | `app/icons.h` | One colour for the whole glyph (the tools pane's coloured line icons)… |
 | `makeIcon` | (全局) | `app/icons.h` | Always paints for the given scheme (dark = light strokes for dark bac… |
+| `manifestName` | easypdf::store | `core/easypdf/pluginstore.h` | Name of the list in the release: EasyPdfEditor-<version>-plugins-<pla… |
 | `mark` | starttrace | `app/starttrace.h` |  |
 | `markEdited` | Document | `core/easypdf/document.h` | Something may have changed the document that this class does not see… |
 | `marker` | Ruler | `app/ruler.h` | cursor position along the ruler, -1 = none |
@@ -1693,6 +1738,7 @@
 | `notify` | EasyApplication | `app/engineguard.h` |  |
 | `nowUs` | easypdf::perf | `core/easypdf/perflog.h` | monotonic microseconds |
 | `of` | ruler | `app/ruler.h` | The rulers of `v` (nullptr when it has none). |
+| `offerPlugin` | (全局) | `app/pluginmanager.h` | A feature needs plugin `id` and it is missing: says `what`, offers to… |
 | `open` | Document | `core/easypdf/document.h` | Linux / macOS stream every file; Windows reads files under 32 MB into… |
 | `openFile` | MainWindow | `app/mainwindow.h` | Opens `path` in a new tab, or shows its tab when it is already open. |
 | `openFiles` | MainWindow | `app/mainwindow.h` | one tab each; waits while a dialog is open |
@@ -1703,13 +1749,18 @@
 | `OtpHash` | easypdf | `core/easypdf/sealauth.h` | ------------------------------------------------------------------ on… |
 | `overParseBudget` | Document | `core/easypdf/document.h` | parsedBytes() above the budget and canReload() |
 | `parseBudget` | Document | `core/easypdf/document.h` | Process-wide budget for parsedBytes() (0 = never reload, the default;… |
+| `parseManifest` | easypdf::store | `core/easypdf/pluginstore.h` | Lines "plugin file size sha256" (blank lines and # comments skipped);… |
+| `pendingRestart` | easypdf::store | `core/easypdf/pluginstore.h` |  |
 | `pluginAvailable` | easypdf | `core/easypdf/plugins.h` | Lists the plugins that are present without loading them (file names o… |
 | `pluginHost` | easypdf | `core/easypdf/plugins.h` | Host block handed to the plugin (log/progress may be set by the calle… |
 | `PluginInfo` | easypdf | `core/easypdf/plugins.h` |  |
+| `pluginLoaded` | easypdf | `core/easypdf/plugins.h` | loadPlugin() succeeded in this process |
+| `pluginManagerDialog` | (全局) | `app/pluginmanager.h` | Shows the window. |
 | `PluginPackage` | easypdf | `core/easypdf/plugins.h` | How to add a missing plugin: unpack `archive` (its download's file na… |
 | `pluginPackage` | easypdf | `core/easypdf/plugins.h` | How to add a missing plugin: unpack `archive` (its download's file na… |
 | `PointF` | easypdf | `core/easypdf/document.h` |  |
 | `pointsPerUnit` | ruler | `app/ruler.h` |  |
+| `Progress` | easypdf::store | `core/easypdf/pluginstore.h` | Downloads `url` to `path` (https, or http only to 127.0.0.1 for tests… |
 | `PropertyPanel` | (全局) | `app/propertypanel.h` |  |
 | `props` | PropertyPanel | `app/propertypanel.h` | Fills the widgets; only the fields in p.fields are shown. |
 | `push` | History | `core/easypdf/document.h` | state *before* an edit |
@@ -1719,6 +1770,7 @@
 | `redo` | History | `core/easypdf/document.h` |  |
 | `reload` | Document | `core/easypdf/document.h` | false (nothing changed) when !canReload() |
 | `reloadCount` | Document | `core/easypdf/document.h` |  |
+| `remove` | easypdf::store | `core/easypdf/pluginstore.h` | Removes the plugin's folder from installDir() (or, when loaded on Win… |
 | `rowCount` | ToolsPanel | `app/toolspanel.h` | The rows shown now: the tools, or the actions of the open tool. |
 | `Ruler` | ruler | `app/ruler.h` | One strip. Paints from its view's layout (never the document), so it… |
 | `savePng` | Image | `core/easypdf/document.h` |  |
@@ -1772,6 +1824,7 @@
 | `SizeF` | easypdf | `core/easypdf/document.h` |  |
 | `sourceBytes` | Document | `core/easypdf/document.h` | The bytes the document was opened from (unchanged by later edits). |
 | `sourcePath` | Document | `core/easypdf/document.h` | The file open() was given ("" for openMemory / createNew). |
+| `stagingDir` | easypdf::store | `core/easypdf/pluginstore.h` | Where the app unpacks a plugin before commit(): <installDir>/.easypdf… |
 | `statusMessage` | PageView | `app/pageview.h` | [信号] |
 | `stopListening` | instance | `app/instance.h` | Stops taking files from later launches (the event loop has ended): fr… |
 | `streamsFrom` | Document | `core/easypdf/document.h` | same file (by identity, not name) |
@@ -1800,9 +1853,12 @@
 | `united` | RectF | `core/easypdf/document.h` |  |
 | `unitName` | ruler | `app/ruler.h` | translated: "Points", "Millimetres", ... |
 | `unitSymbol` | ruler | `app/ruler.h` | "pt", "mm", "cm", "in" |
+| `url` | easypdf::store | `core/easypdf/pluginstore.h` | "<base>/<file>" where base is $EASYPDF_PLUGIN_URL or this version's G… |
 | `useProtectedSealDialog` | (全局) | `app/sealdialogs.h` | Picks the key (by itself when the plugin lists only one authorised ke… |
+| `userPluginDir` | easypdf | `core/easypdf/plugins.h` | %LOCALAPPDATA%/EasyPdfEditor/plugins, ~/Library/Application Support/E… |
 | `verify` | easypdf-cli | `cli/main.cpp` | check every signature; exit 0 when all are valid |
 | `verifySignatures` | easypdf | `core/easypdf/signature.h` | readSignatures + cryptographic check through the plugin; fills status… |
+| `version` | easypdf::store | `core/easypdf/pluginstore.h` | this build's version, e.g. "0.7.4" |
 | `width` | RectF | `core/easypdf/document.h` |  |
 | `xfa-drop` | easypdf-cli | `cli/main.cpp` | remove XFA, keep the AcroForm (static forms) |
 | `xfa-sync` | easypdf-cli | `cli/main.cpp` | copy AcroForm values into the XFA data (static forms) |

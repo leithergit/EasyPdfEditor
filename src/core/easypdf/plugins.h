@@ -18,7 +18,12 @@ struct PluginInfo {
 // Folders searched, in order: $EASYPDF_PLUGIN_PATH (';' or ':' separated; relative entries
 // are taken from the current folder), <exe dir>/plugins, <exe dir>/../lib/easypdf/plugins
 // (Linux install layout).
+// Last comes userPluginDir(), where downloaded plugins go when the program folder is read-only.
 std::vector<std::string> pluginSearchDirs();
+// %LOCALAPPDATA%/EasyPdfEditor/plugins, ~/Library/Application Support/EasyPdfEditor/plugins
+// or $XDG_DATA_HOME (~/.local/share)/EasyPdfEditor/plugins; "" when there is no such folder.
+std::string userPluginDir();
+bool pluginLoaded(const std::string& id);  // loadPlugin() succeeded in this process
 
 // Lists the plugins that are present without loading them (file names only),
 // so start-up never pays for plugins.

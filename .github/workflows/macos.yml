@@ -77,6 +77,7 @@ jobs:
           PATH=~/Qt/$QT_VERSION/macos/bin:$PATH
           scripts/package-macos.sh build ~/Qt/$QT_VERSION/macos/translations/qtbase_zh_CN.qm
           dist/mac/EasyPdfEditor.app/Contents/MacOS/easypdf-cli help | head -3
+          scripts/plugin-manifest.sh "$(sed -n 's/^project(EasyPdfEditor VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" macos-arm64
           ls -l dist
 
       - uses: actions/upload-artifact@v4
@@ -85,4 +86,5 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.zip
+            dist/*.txt
           if-no-files-found: error

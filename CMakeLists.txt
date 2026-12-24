@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.7.4 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.7.5 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
 include(cmake/DelayLoad.cmake)
 
@@ -70,13 +70,13 @@ else()
   set(_core_kind STATIC)
 endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
-  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp src/core/perflog.cpp
+  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp src/core/perflog.cpp src/core/pluginstore.cpp
   src/core/signature.cpp src/core/ocr.cpp
   src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp src/core/stampvault.cpp src/core/seallog.cpp src/core/sealauth.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 if(NOT MSVC)
   # Rarely used, never on a hot path: optimise these for size.
-  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp src/core/perflog.cpp src/core/seallog.cpp
+  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp src/core/perflog.cpp src/core/pluginstore.cpp src/core/seallog.cpp
     src/core/sealauth.cpp PROPERTIES COMPILE_OPTIONS -Os)
 endif()
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
@@ -136,7 +136,7 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # paths, so build them for size; rendering, the page view and the core keep
 # the release optimisation level.
 if(NOT MSVC)
-  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/pluginactions.cpp
+  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/app/instance.cpp src/app/splitview.cpp src/app/ruler.cpp src/app/propertypanel.cpp
     src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
@@ -164,7 +164,7 @@ endif()
 
 # ---------------------------------------------------------------- GUI
 if(EASYPDF_BUILD_GUI)
-  find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets PrintSupport)
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets PrintSupport CorePrivate)  # CorePrivate: QZipReader (headers only)
   qt_standard_project_setup()
   # QR codes of protected seals (Nayuki, MIT): one small C file, built for size.
   set(EASYPDF_QR_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.c)
@@ -174,7 +174,7 @@ if(EASYPDF_BUILD_GUI)
   endif()
   qt_add_executable(easypdf
     src/app/main.cpp
-    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
+    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/dialogs.h
     src/app/signdialogs.cpp src/app/signdialogs.h
     src/app/convertdialogs.cpp src/app/convertdialogs.h
     src/app/pageview.cpp src/app/pageview.h
@@ -195,7 +195,7 @@ if(EASYPDF_BUILD_GUI)
   if(NOT MSVC)
     set_source_files_properties(src/app/convertdialogs.cpp PROPERTIES COMPILE_OPTIONS -Os)
   endif()
-  target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
+  target_link_libraries(easypdf PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport Qt6::CorePrivate)
   target_compile_definitions(easypdf PRIVATE EASYPDF_VERSION="${PROJECT_VERSION}")
   # Simplified Chinese UI, embedded as a resource (:/i18n/easypdf_zh_CN.qm).
   find_package(Qt6 QUIET COMPONENTS LinguistTools)
@@ -373,30 +373,30 @@ if(EASYPDF_BUILD_TESTS)
     add_test(NAME cli_tests COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.sh ${CMAKE_CURRENT_BINARY_DIR})
   endif()
   if(EASYPDF_BUILD_GUI)
-    find_package(Qt6 REQUIRED COMPONENTS Test)
+    find_package(Qt6 REQUIRED COMPONENTS Test Network)  # Network: a local server in a test
     qt_add_executable(gui_tests tests/gui_tests.cpp src/app/convertdialogs.cpp src/app/convertdialogs.h
       src/app/pageview.cpp src/app/pageview.h src/app/sidebar.cpp src/app/sidebar.h
       src/app/splitview.cpp src/app/splitview.h src/app/ruler.cpp src/app/ruler.h
       src/app/propertypanel.cpp src/app/propertypanel.h
-      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/dialogs.h
+      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/dialogs.h
       src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp src/app/instance.h
       src/app/sealdialogs.cpp src/app/sealdialogs.h ${EASYPDF_QR_SOURCES}
       src/app/icons.cpp src/app/icons.h
       src/app/doctabs.cpp src/app/doctabs.h src/app/toolspanel.cpp src/app/toolspanel.h src/app/toolsactions.cpp
       src/app/theme.cpp src/app/theme.h)
     set_target_properties(gui_tests PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF)
-    target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport Qt6::Test)
+    target_link_libraries(gui_tests PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport Qt6::CorePrivate Qt6::Test Qt6::Network)
     target_compile_definitions(gui_tests PRIVATE EASYPDF_SIGN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/sign")
     add_test(NAME gui_tests COMMAND gui_tests)
     # easypdf-bench big.pdf: open-time measurements for large files (not installed, not a test).
     qt_add_executable(easypdf-bench tests/bench_open.cpp src/app/convertdialogs.cpp
       src/app/pageview.cpp src/app/propertypanel.cpp src/app/sidebar.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
-      src/app/splitview.cpp src/app/ruler.cpp src/app/pluginactions.cpp src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp
+      src/app/splitview.cpp src/app/ruler.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp
       src/app/sealdialogs.cpp ${EASYPDF_QR_SOURCES}
       src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
       src/app/icons.cpp src/app/theme.cpp)
     set_target_properties(easypdf-bench PROPERTIES WIN32_EXECUTABLE OFF MACOSX_BUNDLE OFF EXCLUDE_FROM_ALL ON)
-    target_link_libraries(easypdf-bench PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport)
+    target_link_libraries(easypdf-bench PRIVATE easypdf_core Qt6::Widgets Qt6::PrintSupport Qt6::CorePrivate)
     set_tests_properties(gui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
 endif()

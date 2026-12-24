@@ -1,4 +1,5 @@
 // Digital signature dialogs: sign a document, list and check its signatures.
+#include "pluginmanager.h"
 #include "signdialogs.h"
 
 #include <QApplication>
@@ -199,10 +200,9 @@ bool signDocumentDialog(QWidget* parent, Document& doc, const QString& path, QSt
                         const RectF* rect, const QString& cjkFont, const SealRequest* seal) {
   const QString title = seal ? SignDialogs::tr("Stamp and Sign") : SignDialogs::tr("Sign Document");
   if (seal) rect = nullptr;
-  if (!signPluginAvailable()) {
-    QMessageBox::information(parent, title, pluginMissing());
+  if (!signPluginAvailable() &&
+      !offerPlugin(parent, title, SignDialogs::tr("The digital signature plugin is not installed."), "sign"))
     return false;
-  }
   if (doc.isEncrypted()) {
     QMessageBox::information(parent, title,
                              SignDialogs::tr("Password-protected documents cannot be signed. Remove the password first, then sign."));

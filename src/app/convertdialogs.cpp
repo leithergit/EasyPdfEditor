@@ -1,3 +1,4 @@
+#include "pluginmanager.h"
 #include "convertdialogs.h"
 
 #include <QApplication>
@@ -89,11 +90,9 @@ void showDone(QWidget* parent, const QString& title, const QString& path) {
 
 QString convertToPdfDialog(QWidget* parent) {
   const QString title = Convert::tr("Convert to PDF");
-  if (!easypdf::officePluginAvailable()) {
-    QMessageBox::warning(parent, title,
-                         pluginMissingText(Convert::tr("The Office conversion plugin is not installed."), "office"));
+  if (!easypdf::officePluginAvailable() &&
+      !offerPlugin(parent, title, Convert::tr("The Office conversion plugin is not installed."), "office"))
     return {};
-  }
   const QString in = QFileDialog::getOpenFileName(
       parent, title, lastDir(),
       Convert::tr("Documents (*.doc *.docx *.docm *.dot *.dotx *.rtf *.odt *.wps *.wpt *.xls *.xlsx *.xlsm *.ods *.csv "
@@ -137,11 +136,9 @@ QString convertToPdfDialog(QWidget* parent) {
 
 void exportOfficeDialog(QWidget* parent, const QString& pdfPath) {
   const QString title = Convert::tr("Export to Office");
-  if (!easypdf::officePluginAvailable()) {
-    QMessageBox::warning(parent, title,
-                         pluginMissingText(Convert::tr("The Office conversion plugin is not installed."), "office"));
+  if (!easypdf::officePluginAvailable() &&
+      !offerPlugin(parent, title, Convert::tr("The Office conversion plugin is not installed."), "office"))
     return;
-  }
   if (pdfPath.isEmpty()) {
     QMessageBox::warning(parent, title, Convert::tr("Save the document first."));
     return;
@@ -235,17 +232,15 @@ QString xfaImportDataDialog(QWidget* parent, const QString& pdfPath, const QStri
 
 QString xfaLayoutDialog(QWidget* parent, const QString& pdfPath, const QString& password) {
   const QString title = Convert::tr("Lay Out XFA Form");
-  if (!easypdf::xfaEngineInstalled()) {
-    QMessageBox::information(
-        parent, title,
-        easypdf::xfaPluginAvailable()
-            ? Convert::tr("The XFA engine is missing. Run fetch-pdfium-xfa in the plugins/xfa folder to download "
-                          "it (about 30 MB, nothing is installed).")
-            : pluginMissingText(Convert::tr("Dynamic XFA forms need the XFA plugin and its engine. Without "
-                                            "them, the form data can still be exported and imported."),
-                                "xfa"));
+  if (!easypdf::xfaEngineInstalled() &&
+      !(offerPlugin(parent, title,
+                    easypdf::xfaPluginAvailable()
+                        ? Convert::tr("The XFA engine is missing.")
+                        : Convert::tr("Dynamic XFA forms need the XFA plugin and its engine. Without them, the "
+                                      "form data can still be exported and imported."),
+                    "xfa") &&
+        easypdf::xfaEngineInstalled()))
     return {};
-  }
   QFileInfo fi(pdfPath);
   const QString out = QFileDialog::getSaveFileName(
       parent, title, fi.absolutePath() + "/" + fi.completeBaseName() + "-static.pdf", Convert::tr("PDF files (*.pdf)"));

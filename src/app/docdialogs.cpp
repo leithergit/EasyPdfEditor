@@ -567,8 +567,8 @@ void MainWindow::rectDrawn(PageView::Tool tool, int page, RectF r) {
 
 QString pluginMissingText(const QString& what, const char* id) {
   const easypdf::PluginPackage p = easypdf::pluginPackage(id);
-  return QCoreApplication::translate("Plugins", "%1\n\nTo add it, unpack %2 into the program folder %3 (it adds "
-                                                "the folder %4), then try again.")
+  return QCoreApplication::translate("Plugins", "%1\n\nTo add it, choose Help > Plugins, or unpack %2 into the "
+                                                "program folder %3 (it adds the folder %4), then try again.")
       .arg(what, QString::fromStdString(p.archive), QDir::toNativeSeparators(QString::fromStdString(p.into)),
            QString::fromStdString(p.adds));
 }

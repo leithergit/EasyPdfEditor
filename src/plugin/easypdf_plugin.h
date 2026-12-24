@@ -36,7 +36,7 @@ enum EpKind { EP_KIND_OCR = 1, EP_KIND_SIGN = 2, EP_KIND_CONVERT = 3, EP_KIND_XF
 /* Services the app gives the plugin. Any member may be NULL. */
 typedef struct EpHost {
   int abi;                         /* EP_ABI_VERSION of the app */
-  const char* appVersion;          /* "0.7.4" */
+  const char* appVersion;          /* "0.7.5" */
   const char* pluginDir;           /* folder of this plugin, UTF-8, no trailing slash */
   void (*log)(void* ctx, const char* msg);
   /* Progress for long work; returns 0 when the user cancelled. */

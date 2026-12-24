@@ -143,6 +143,9 @@ std::vector<std::string> pluginSearchDirs() {
       start = end + 1;
     }
   }
+  // Only those folders (tests, a portable copy that must not see other copies' plugins).
+  if (const char* only = std::getenv("EASYPDF_PLUGIN_PATH_ONLY"))
+    if (*only == '1' && !dirs.empty()) return dirs;
   const std::string exe = executableDir();
   dirs.push_back(exe + "/plugins");
 #if defined(__APPLE__)
@@ -151,8 +154,36 @@ std::vector<std::string> pluginSearchDirs() {
 #elif !defined(_WIN32)
   dirs.push_back(exe + "/../lib/easypdf/plugins");
 #endif
+  const std::string user = userPluginDir();
+  if (!user.empty()) dirs.push_back(user);
   return dirs;
 }
+
+std::string userPluginDir() {
+#ifdef _WIN32
+  wchar_t buf[32768];
+  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 32768);
+  if (n == 0 || n >= 32768) return {};
+  std::string base = narrow(buf);
+  for (char& c : base)
+    if (c == '\\') c = '/';
+#else
+  const char* home = std::getenv("HOME");
+#if defined(__APPLE__)
+  if (!home || !*home) return {};
+  std::string base = std::string(home) + "/Library/Application Support";
+#else
+  const char* xdg = std::getenv("XDG_DATA_HOME");
+  std::string base;
+  if (xdg && *xdg == '/') base = xdg;
+  else if (home && *home) base = std::string(home) + "/.local/share";
+  else return {};
+#endif
+#endif
+  return base + "/EasyPdfEditor/plugins";
+}
+
+bool pluginLoaded(const std::string& id) { return registry().count(id) != 0; }
 
 std::vector<std::string> availablePluginIds() {
   std::vector<std::string> ids;

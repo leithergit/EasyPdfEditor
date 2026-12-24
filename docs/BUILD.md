@@ -94,7 +94,17 @@ scripts/package-macos.sh                # 生成 dist/mac/EasyPdfEditor.app 和 
 
 Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可以 `scripts/fetch-pdfium.sh mac-arm64`，包会更小。正式对外发布还需要用 Apple 开发者证书签名并做公证（notarization），脚本里只做了 macdeployqt 默认的临时签名。
 
-## 体积（2026-12-24 实测 0.7.4，Qt 6.12.1）
+## 体积（2026-12-24 实测 0.7.5，Qt 6.12.1）
+
+| 实测（字节） | 0.7.4 | 0.7.5 | 变化 |
+|---|---|---|---|
+| Windows zip | 15,661,149 | 15,687,147 | +25,998 |
+| Windows 解压后（不含插件） | 35,946,494 | 36,004,350 | +57,856 |
+| Linux tar.xz | 16,644,300 | 16,660,144 | +15,844 |
+
+0.7.5 的增长是插件管理窗口：EasyPdfEditor.exe 978,447 → 1,016,847 字节（窗口、解压），easypdf-core.dll 5,602,816 → 5,622,272（WinHTTP 下载、SHA-256 校验、换文件夹和重启后完成）。没有带 Qt6Network.dll（4.8 MB）：WinHTTP 是 Windows 自带的，第一次下载时才加载。插件包和 0.7.4 相同，另有每个平台一个清单 `EasyPdfEditor-0.7.5-plugins-<平台>.txt`（`scripts/plugin-manifest.sh <版本> <平台>` 生成），要和插件包一起放到 GitHub 发布页 `v0.7.5` 上，“帮助 → 插件”才能下载。
+
+### 0.7.4（2026-12-24）
 
 | 实测（字节） | 0.7.3 | 0.7.4 | 变化 |
 |---|---|---|---|
@@ -311,5 +321,5 @@ python3 tools/make-icons/pack_icons.py assets/icon
 fetched separately with `scripts/fetch-pdfium-xfa.sh <build>/plugins/xfa` or set
 `EASYPDF_XFA_PDFIUM`). The packaging scripts put each plugin in its own archive and leave them
 out of the app archive unless `BUNDLE_PLUGINS=1`. Tests find them through
-`EASYPDF_PLUGIN_PATH` (relative entries are taken from the current folder); `tests/cli_tests.sh` sets it itself, and uses `EASYPDF_TEST_PYTHON`
+`EASYPDF_PLUGIN_PATH` (relative entries are taken from the current folder); `EASYPDF_PLUGIN_PATH_ONLY=1` searches only those folders; `tests/cli_tests.sh` sets it itself, and uses `EASYPDF_TEST_PYTHON`
 (a Python with python-docx, openpyxl and python-pptx) and LibreOffice when they are there.

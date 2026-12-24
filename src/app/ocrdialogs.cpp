@@ -1,4 +1,5 @@
 // OCR dialogs: options, progress with cancel, result text window. See ocrdialogs.h.
+#include "pluginmanager.h"
 #include "ocrdialogs.h"
 
 #include <QApplication>
@@ -100,10 +101,7 @@ bool withProgress(QWidget* parent, const QString& title, OcrOptions* o, const st
 
 bool ocrPluginCheck(QWidget* parent) {
   if (ocrAvailable()) return true;
-  if (parent)
-    QMessageBox::information(parent, Ocr::tr("OCR"),
-                             pluginMissingText(Ocr::tr("The OCR plugin is not installed."), "ocr"));
-  return false;
+  return parent && offerPlugin(parent, Ocr::tr("OCR"), Ocr::tr("The OCR plugin is not installed."), "ocr");
 }
 
 std::unique_ptr<Document> ocrDialog(QWidget* parent, Document& doc, int currentPage, std::vector<uint8_t>* before,

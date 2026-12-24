@@ -25,6 +25,12 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFile>
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QtCore/private/qzipwriter_p.h>
 #include <QImage>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -49,6 +55,8 @@
 #include <QTranslator>
 #include <map>
 
+#include "easypdf/pluginstore.h"
+#include "../src/app/pluginmanager.h"
 #include "../src/app/convertdialogs.h"
 #include "../src/app/dialogs.h"
 #include "../src/app/doctabs.h"
@@ -56,6 +64,7 @@
 #include "../src/app/toolspanel.h"
 #include "easypdf/convert.h"
 #include "easypdf/ocr.h"
+#include "easypdf/plugins.h"
 #include "easypdf/xfa.h"
 #include "../src/app/instance.h"
 #include "../src/app/mainwindow.h"
@@ -1237,6 +1246,156 @@ TEST(gui_plugin_missing_text) {
         t.contains("plugins"));
 }
 
+namespace {
+void saveShot(const QImage& img, const char* name);
+}
+
+// The Plugins window gets a plugin from a release (a local server stands in for GitHub): the
+// list, the download, the SHA-256 check and unpacking into the plugins folder; a damaged
+// download is refused and leaves the plugin as it was.
+TEST(gui_plugin_download) {
+  QTemporaryDir tmp;
+  const QByteArray oldPath = qgetenv("EASYPDF_PLUGIN_PATH"), oldUrl = qgetenv("EASYPDF_PLUGIN_URL");
+  qputenv("EASYPDF_PLUGIN_PATH", QDir::toNativeSeparators(tmp.path() + "/plugins").toLocal8Bit());
+  QDir().mkpath(tmp.path() + "/plugins");
+  qputenv("EASYPDF_PLUGIN_PATH_ONLY", "1");  // never the build's own plugins folder
+  QTranslator tr;  // EASYPDF_SHOT_QM=<easypdf_zh_CN.qm>: the shots in Chinese
+  const QString qm = qEnvironmentVariable("EASYPDF_SHOT_QM");
+  if (!qm.isEmpty() && tr.load(qm)) QCoreApplication::installTranslator(&tr);
+  const QString damaged = QCoreApplication::translate(
+      "Plugins", "The download is damaged (its checksum does not match). Please try again.").left(8);
+#if defined(Q_OS_WIN)
+  const QString lib = "easypdf-office.dll";
+#elif defined(Q_OS_MACOS)
+  const QString lib = "libeasypdf-office.dylib";
+#else
+  const QString lib = "libeasypdf-office.so";
+#endif
+  QByteArray zipData;
+  {
+    const QString z = tmp.path() + "/p.zip";
+    QZipWriter w(z);
+    w.addDirectory("plugins/office");
+    w.addFile("plugins/office/" + lib, QByteArray("not a real library"));
+    w.addFile("plugins/office/note.txt", QByteArray("note"));
+    w.close();
+    QFile f(z);
+    CHECK(f.open(QIODevice::ReadOnly));
+    zipData = f.readAll();
+  }
+  const QByteArray sha = QCryptographicHash::hash(zipData, QCryptographicHash::Sha256).toHex();
+  QHash<QByteArray, QByteArray> files;
+  files["/" + QByteArray::fromStdString(easypdf::store::manifestName())] =
+      "# test\noffice p.zip " + QByteArray::number(zipData.size()) + " " + sha + "\n";
+  files["/p.zip"] = zipData;
+  QTcpServer server;
+  CHECK(server.listen(QHostAddress::LocalHost));
+  QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+    QTcpSocket* c = server.nextPendingConnection();
+    QObject::connect(c, &QTcpSocket::readyRead, c, [c, &files] {
+      const QByteArray req = c->peek(8192);
+      if (!req.contains("\r\n\r\n")) return;
+      const QByteArray path = req.split(' ').value(1);
+      const auto it = files.constFind(path);
+      const QByteArray body = it == files.constEnd() ? QByteArray() : *it;
+      c->write((it == files.constEnd() ? "HTTP/1.1 404 Not Found\r\n" : "HTTP/1.1 200 OK\r\n") +
+               QByteArray("Content-Length: ") + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" +
+               body);
+      c->disconnectFromHost();
+    });
+    QObject::connect(c, &QTcpSocket::disconnected, c, &QObject::deleteLater);
+  });
+  qputenv("EASYPDF_PLUGIN_URL", "http://127.0.0.1:" + QByteArray::number(server.serverPort()) + "/");
+  // Closes the window when it shows `text` (or after 30 s).
+  auto runWindow = [](const QString& text, bool* seen) {
+    QElapsedTimer clock;
+    clock.start();
+    QTimer t;
+    QObject::connect(&t, &QTimer::timeout, [&] {
+      QWidget* m = QApplication::activeModalWidget();
+      if (!m) return;
+      for (QLabel* l : m->findChildren<QLabel*>())
+        if (!text.isEmpty() && l->text().contains(text)) *seen = true;
+      if (*seen || clock.elapsed() > 30000) {
+        saveShot(m->grab().toImage(), text.isEmpty() ? "plugins-installed" : "plugins-damaged");
+        m->close();
+      }
+    });
+    t.start(100);
+    return pluginManagerDialog(nullptr, "office");
+  };
+  bool seen = false;
+  CHECK(runWindow({}, &seen));
+  const QString dir = tmp.path() + "/plugins/office";
+  CHECK(QFile::exists(dir + "/" + lib) && QFile::exists(dir + "/note.txt"));
+  {
+    QFile rec(dir + "/.package");  // closed again: Windows cannot delete an open file
+    CHECK(rec.open(QIODevice::ReadOnly) && rec.readAll().contains(sha));
+  }
+  // The release now has a damaged copy: not used, the installed one stays.
+  files["/p.zip"] = zipData + "x";
+  seen = false;
+  CHECK(!runWindow(damaged, &seen) && seen);
+  CHECK(QFile::exists(dir + "/note.txt"));
+#ifndef Q_OS_WIN
+  // Linux and macOS packages are .tar.xz with the plugin under bin/plugins/<id>/: an update.
+  {
+    const QString src = tmp.path() + "/tarsrc/bin/plugins/office";
+    QDir().mkpath(src);
+    QFile n(src + "/note2.txt");
+    CHECK(n.open(QIODevice::WriteOnly) && n.write("two") == 3);
+    n.close();
+    QFile::copy(dir + "/" + lib, src + "/" + lib);
+    CHECK(QProcess::execute("tar", {"-cJf", tmp.path() + "/p.tar.xz", "-C", tmp.path() + "/tarsrc", "bin"}) == 0);
+    QFile f(tmp.path() + "/p.tar.xz");
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray tarData = f.readAll();
+    files["/" + QByteArray::fromStdString(easypdf::store::manifestName())] =
+        "office p.tar.xz " + QByteArray::number(tarData.size()) + " " +
+        QCryptographicHash::hash(tarData, QCryptographicHash::Sha256).toHex() + "\n";
+    files["/p.tar.xz"] = tarData;
+    seen = false;
+    CHECK(runWindow({}, &seen));
+    CHECK(QFile::exists(dir + "/note2.txt") && !QFile::exists(dir + "/note.txt"));
+  }
+#endif
+  bool later = true;
+  std::string err;
+  CHECK(easypdf::store::remove("office", &later, &err) && !later && !QFile::exists(dir + "/note.txt"));
+  qputenv("EASYPDF_PLUGIN_PATH", oldPath);
+  if (oldPath.isEmpty()) qunsetenv("EASYPDF_PLUGIN_PATH");
+  qputenv("EASYPDF_PLUGIN_URL", oldUrl);
+  if (oldUrl.isEmpty()) qunsetenv("EASYPDF_PLUGIN_URL");
+  qunsetenv("EASYPDF_PLUGIN_PATH_ONLY");
+  QCoreApplication::removeTranslator(&tr);
+}
+
+// Release check with the real packages: EASYPDF_TEST_PLUGIN_URL=<folder served over http with the
+// packages and the plugin list>. Downloads every plugin into a scratch folder; skipped otherwise.
+TEST(gui_plugin_real_packages) {
+  const QByteArray url = qgetenv("EASYPDF_TEST_PLUGIN_URL");
+  if (url.isEmpty()) return;
+  QTemporaryDir tmp;
+  qputenv("EASYPDF_PLUGIN_PATH", QDir::toNativeSeparators(tmp.path()).toLocal8Bit());
+  qputenv("EASYPDF_PLUGIN_PATH_ONLY", "1");
+  qputenv("EASYPDF_PLUGIN_URL", url);
+  for (const char* id : {"ocr", "sign", "office", "xfa"}) {
+    QTimer t;
+    QElapsedTimer clock;
+    clock.start();
+    QObject::connect(&t, &QTimer::timeout, [&] {
+      if (QWidget* m = QApplication::activeModalWidget(); m && clock.elapsed() > 120000) m->close();
+    });
+    t.start(500);
+    CHECK(pluginManagerDialog(nullptr, id));
+    CHECK(easypdf::pluginAvailable(id));
+  }
+  CHECK(easypdf::xfaEngineInstalled());
+  qunsetenv("EASYPDF_PLUGIN_PATH");
+  qunsetenv("EASYPDF_PLUGIN_PATH_ONLY");
+  qunsetenv("EASYPDF_PLUGIN_URL");
+}
+
 TEST(gui_plugin_menu_actions) {
   QDir dir(tabsDir());
   const QString a = writeDoc(dir, "pl_a");
@@ -2367,14 +2526,13 @@ TEST(gui_tools_panel_rows) {
   ToolsPanel* p = toolsPanel(w);
   CHECK(p && p->isVisible() && p->openTool() == -1);
   if (!p) return;
-  const bool office = officePluginAvailable(), ocr = ocrAvailable(), sign = signPluginAvailable(),
-             xfa = xfaPluginAvailable();
-  // label -> number of actions it offers
+  // label -> number of actions it offers; tools that need a plugin are listed without it too
+  // (using one offers the download)
   const std::vector<std::pair<QString, size_t>> expect = {
-      {"Export PDF", office ? 2 : 1}, {"Fill & Sign", 4}, {"Edit PDF", 9}, {"Create PDF", office ? 2 : 1},
-      {"Combine Files", 1}, {"Organize Pages", 11}, {"Add Comments", 12}, {"Scan & OCR", ocr ? 2 : 0},
-      {"Protect PDF", 3}, {"Redact PDF", 3}, {"Compress PDF", 1}, {"Prepare Form", xfa ? 7 : 4},
-      {"Add Stamp", 1}, {"Use Certificate", sign ? 2 : 0}, {"Measure Objects", 1}, {"Compare Files", 1},
+      {"Export PDF", 2}, {"Fill & Sign", 4}, {"Edit PDF", 9}, {"Create PDF", 2},
+      {"Combine Files", 1}, {"Organize Pages", 11}, {"Add Comments", 12}, {"Scan & OCR", 2},
+      {"Protect PDF", 3}, {"Redact PDF", 3}, {"Compress PDF", 1}, {"Prepare Form", 7},
+      {"Add Stamp", 1}, {"Use Certificate", 2}, {"Measure Objects", 1}, {"Compare Files", 1},
       {"Prepare for Accessibility", 2}};
   size_t rows = 0;
   for (const auto& [label, n] : expect) {

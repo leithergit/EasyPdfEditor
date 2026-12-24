@@ -1,3 +1,4 @@
+#include "pluginmanager.h"
 #include "mainwindow.h"
 
 #include <QDesktopServices>
@@ -463,6 +464,9 @@ void MainWindow::buildUi() {
   help->addAction(tr("Show Performance &Log"), this, [] {
     const QString f = QString::fromStdString(perf::logPath());
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo::exists(f) ? f : QFileInfo(f).absolutePath()));
+  });
+  help->addAction(tr("P&lugins..."), this, [this] {
+    pluginManagerDialog(this);
   });
   help->addSeparator();
   act(help, tr("&About EasyPdf Editor"), &MainWindow::about, {}, {}, false);

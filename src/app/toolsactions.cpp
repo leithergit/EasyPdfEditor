@@ -1,6 +1,6 @@
 // EasyPdf Editor - the "All Tools" pane (toolspanel.h): which tools it lists and what they run.
-// Every row runs an action the menus already have; nothing here adds a feature. Rows whose
-// actions all need a missing plugin are left out.
+// Every row runs an action the menus already have; nothing here adds a feature. Tools
+// that need a missing plugin stay listed: using one offers to download it (pluginmanager.h).
 #include <QAction>
 #include <QCoreApplication>
 #include <QHash>
@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <string>
 
-#include "easypdf/plugins.h"
 #include "icons.h"
 #include "mainwindow.h"
 #include "toolspanel.h"
@@ -64,18 +63,6 @@ const ToolDef kTools[] = {
      {"Auto&tag (Tagged PDF)...", "Auto &Bookmarks from Headings"}},
 };
 
-// Actions that only work with an optional plugin.
-const std::pair<const char*, const char*> kNeedsPlugin[] = {
-    {"Export to O&ffice (Word, Excel, PowerPoint)...", "office"},
-    {"Con&vert Office File to PDF...", "office"},
-    {"Recognise Te&xt (OCR)...", "ocr"},
-    {"Show Recognised Text (OC&R)...", "ocr"},
-    {"Sign &Digitally...", "sign"},
-    {"Show Si&gnatures...", "sign"},
-    {"Export XFA &Data...", "xfa"},
-    {"Import XFA D&ata...", "xfa"},
-    {"&Lay Out XFA Form...", "xfa"},
-};
 
 }  // namespace
 
@@ -83,12 +70,6 @@ void MainWindow::buildToolsPanel(QSplitter* split, QMenu* viewMenu, QToolBar* ba
   // The window's actions by their menu text (the same translation as in the menus).
   QHash<QString, QAction*> byText;
   for (QAction* a : findChildren<QAction*>(Qt::FindDirectChildrenOnly)) byText.insert(a->text(), a);
-  const std::vector<std::string> plugins = easypdf::availablePluginIds();  // one folder listing
-  auto missingPlugin = [&](const char* src) {
-    for (const auto& [text, id] : kNeedsPlugin)
-      if (qstrcmp(text, src) == 0) return std::find(plugins.begin(), plugins.end(), id) == plugins.end();
-    return false;
-  };
 
   std::vector<ToolsPanel::Tool> tools;
   tools.reserve(std::size(kTools));
@@ -96,7 +77,6 @@ void MainWindow::buildToolsPanel(QSplitter* split, QMenu* viewMenu, QToolBar* ba
     ToolsPanel::Tool t;
     for (const char* src : d.actions) {
       if (!src) break;
-      if (missingPlugin(src)) continue;
       if (QAction* a = byText.value(tr(src))) t.actions.push_back(a);
     }
     if (t.actions.empty()) continue;

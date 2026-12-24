@@ -8,6 +8,7 @@
 #include <QSettings>
 #include <QTimer>
 
+#include "easypdf/pluginstore.h"
 #include "easypdf/document.h"
 #include "appicon.h"
 #include "icons.h"
@@ -101,6 +102,8 @@ int main(int argc, char** argv) {
   for (const QString& f : parser.positionalArguments()) files << QFileInfo(f).absoluteFilePath();
   // A PDF opened from Explorer / the file manager while a window runs: open it there as a tab.
   if (!parser.isSet(shot) && instance::forwardOrListen(files)) return 0;
+  // Plugin updates / removals that waited for a restart (one folder check when there are none).
+  if (!parser.isSet(shot)) easypdf::store::applyPendingPluginChanges();
 
   // PDFium is initialised by the first Document::open(), not here: starting
   // without a file does not touch pdfium.dll (delay-loaded on Windows).
