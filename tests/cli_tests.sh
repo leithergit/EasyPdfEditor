@@ -16,13 +16,17 @@ pass=0
 fails=0
 bad() { echo "FAIL: $1"; [ -s out.log ] && sed 's/^/    /' out.log | head -20; fails=$((fails + 1)); }
 
+# A crash (exit >= 128) with EASYPDF_CRASH_BT=1 and lldb present: print where it happened.
+bt() { [ "$1" -ge 128 ] && [ -n "${EASYPDF_CRASH_BT:-}" ] && command -v lldb >/dev/null &&
+  { shift; lldb --batch -o run -o "bt 30" -- "$B" "$@" 2>&1 | tail -45; } || true; }
 # ok DESC ARGS...         easypdf-cli ARGS must exit 0
-ok() { local d=$1; shift; if "$B" "$@" >out.log 2>&1; then pass=$((pass + 1)); else bad "$d"; fi; }
+ok() { local d=$1 got=0; shift; "$B" "$@" >out.log 2>&1 || got=$?
+  if [ "$got" = 0 ]; then pass=$((pass + 1)); else bad "$d (exit $got)"; bt "$got" "$@"; fi; }
 # rc DESC CODE ARGS...    easypdf-cli ARGS must exit with CODE
 rc() {
   local d=$1 want=$2 got=0; shift 2
   "$B" "$@" >out.log 2>&1 || got=$?
-  if [ "$got" = "$want" ]; then pass=$((pass + 1)); else bad "$d (exit $got, want $want)"; fi
+  if [ "$got" = "$want" ]; then pass=$((pass + 1)); else bad "$d (exit $got, want $want)"; bt "$got" "$@"; fi
 }
 # has DESC TEXT ARGS...   output of easypdf-cli ARGS must contain TEXT
 has() {
@@ -199,7 +203,10 @@ ok "edit-text" edit-text d.pdf 1 1 "Changed line text" o.pdf
 has "edit-text result" "Changed line text" text o.pdf 1
 hasnt "edit-text replaced" "secretword" text o.pdf 1
 ok "move-object" move-object d.pdf 1 0 10 -20 o2.pdf
-has "move-object bounds" "[83.056,735.056" objects o2.pdf 1
+# moved by (10,-20) from where it was (the exact bounds depend on the platform's fonts)
+"$B" objects d.pdf 1 >out.log 2>&1
+want=$(sed -n 's/^ *#0 text \[\([0-9.]*\),\([0-9.]*\),.*/\1 \2/p' out.log | awk '{ printf "[%g,%g", $1 + 10, $2 - 20 }')
+has "move-object bounds" "${want:-none}" objects o2.pdf 1
 ok "delete-object" delete-object d.pdf 1 0 o3.pdf
 hasnt "delete-object result" "Chapter One" text o3.pdf 1
 rc "delete-object bad index" 1 delete-object d.pdf 1 99 bad.pdf

@@ -1096,6 +1096,9 @@ TEST(gui_tabs_close_window_asks_once) {
 
 // Another launch hands its files over; only absolute paths of existing files get through.
 TEST(gui_instance_forwards_files) {
+#if defined(Q_OS_MACOS)
+  return;  // macOS itself keeps one instance and hands it files as FileOpen events
+#endif
   QDir dir(tabsDir());
   const QString a = writeDoc(dir, "in_a");
   const QString key = QString("EasyPdfTest%1").arg(QCoreApplication::applicationPid());

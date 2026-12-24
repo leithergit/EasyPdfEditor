@@ -65,7 +65,12 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
+          EASYPDF_CRASH_BT: 1
         run: ctest --test-dir build --output-on-failure
+
+      - name: Where a test crashed
+        if: failure()
+        run: lldb --batch -o run -o "bt 30" -- build/sign_tests 2>&1 | tail -60 || true
 
       - name: Package
         run: |
