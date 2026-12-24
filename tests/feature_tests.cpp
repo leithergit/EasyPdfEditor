@@ -34,6 +34,7 @@
 #include "../src/plugin/easypdf_plugin.h"
 #include "easypdf/ocr.h"
 #include "easypdf/perflog.h"
+#include "easypdf/pluginstore.h"
 #include "easypdf/plugins.h"
 #include "easypdf/structure.h"
 #include "easypdf/xfa.h"
@@ -1401,6 +1402,83 @@ static void setPluginPath(const char* v) {
   if (v) setenv("EASYPDF_PLUGIN_PATH", v, 1);
   else unsetenv("EASYPDF_PLUGIN_PATH");
 #endif
+}
+
+// The plugin store: its list, the hash, putting a plugin in place, replacing and removing it,
+// and changes that wait for a restart (all in a scratch folder set by EASYPDF_PLUGIN_PATH).
+TEST(plugin_store_folder_changes) {
+  namespace st = easypdf::store;
+  std::vector<st::Archive> list;
+  std::string err;
+  const std::string h(64, 'a');
+  CHECK(st::parseManifest("# list\n\nocr  EasyPdfEditor-plugin-ocr.zip 12 " + h + "\r\nxfa x.zip 3 " + h + "\n", &list,
+                          &err) &&
+        list.size() == 2 && list[0].plugin == "ocr" && list[0].size == 12 && list[1].file == "x.zip");
+  CHECK(!st::parseManifest("ocr ../evil.zip 12 " + h + "\n", &list, &err) && list.empty() &&
+        err.find("line 1") != std::string::npos);
+  CHECK(!st::parseManifest("ocr a.zip 12 ABC\n", &list, &err));
+  CHECK(!st::parseManifest("../x a.zip 12 " + h + "\n", &list, &err));
+  for (const char* bad : {"ocr a.exe", "ocr a:b.zip", "ocr .zip", "ocr x.remove", "o.c a.zip"})
+    CHECK(!st::parseManifest(std::string(bad) + " 12 " + h + "\n", &list, &err));
+  CHECK(st::url("a.zip").find("/releases/download/v") != std::string::npos || std::getenv("EASYPDF_PLUGIN_URL"));
+  CHECK(!st::download("http://example.com/a.zip", "nothing.zip", nullptr, &err) &&
+        err == "only https downloads are allowed");
+
+  const char* old = std::getenv("EASYPDF_PLUGIN_PATH");
+  const std::string saved = old ? old : "";
+  setPluginPath("test-store");
+  const std::string dir = st::installDir();
+  CHECK(dir.size() > 11 && dir.compare(dir.size() - 11, 11, "/test-store") == 0);
+  auto put = [](const std::string& p, const std::string& text) {
+    fileio::writeAll(p, std::vector<uint8_t>(text.begin(), text.end()));
+  };
+  auto exists = [](const std::string& p) {
+    FILE* f = fileio::open(p, "rb");
+    if (f) std::fclose(f);
+    return f != nullptr;
+  };
+  std::string hex;
+  put(dir + "/abc.txt", "abc");
+  CHECK(st::fileSha256(dir + "/abc.txt", &hex) &&
+        hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  fileio::remove(dir + "/abc.txt");
+
+  std::string stage = st::stagingDir("zz");
+  CHECK(!stage.empty());
+  put(stage + "/a.txt", "one");
+  bool later = true;
+  CHECK(st::commit("zz", "rec1\n", &later, &err) && !later);
+  CHECK(exists(dir + "/zz/a.txt") && st::installedRecord("zz") == "rec1\n" && st::installedSize("zz") >= 3 &&
+        !st::pendingRestart("zz"));
+  put(dir + "/abc2.txt", "kept");
+  stage = st::stagingDir("zz");  // an update replaces the whole folder
+  put(stage + "/b.txt", "two");
+  CHECK(st::commit("zz", "rec2\n", &later, &err) && !later);
+  CHECK(!exists(dir + "/zz/a.txt") && exists(dir + "/zz/b.txt") && st::installedRecord("zz") == "rec2\n");
+
+  // Waiting for a restart: a finished staging is swapped in, an unfinished one thrown away.
+  fileio::makeDir(dir + "/.easypdf-pending");
+  fileio::makeDir(dir + "/.easypdf-pending/zz");
+  put(dir + "/.easypdf-pending/zz/c.txt", "three");
+  put(dir + "/.easypdf-pending/zz/.package", "rec3\n");
+  fileio::makeDir(dir + "/.easypdf-pending/yy");
+  put(dir + "/.easypdf-pending/yy/half.txt", "x");
+  CHECK(st::pendingRestart("zz") && !st::pendingRestart("yy"));
+  st::applyPendingPluginChanges();
+  CHECK(exists(dir + "/zz/c.txt") && !exists(dir + "/zz/b.txt") && !exists(dir + "/yy/half.txt") &&
+        !exists(dir + "/.easypdf-pending/yy/half.txt") && st::installedRecord("zz") == "rec3\n");
+  fileio::makeDir(dir + "/.easypdf-pending");
+  put(dir + "/.easypdf-pending/zz.remove", "1");
+  put(dir + "/.easypdf-pending/.remove", "1");  // no name: must not empty the plugins folder
+  st::applyPendingPluginChanges();
+  CHECK(!exists(dir + "/zz/c.txt") && !exists(dir + "/.easypdf-pending/zz.remove") && exists(dir + "/abc2.txt"));
+
+  stage = st::stagingDir("zz");
+  put(stage + "/d.txt", "four");
+  CHECK(st::commit("zz", "rec4\n", &later, &err));
+  CHECK(st::remove("zz", &later, &err) && !later && !exists(dir + "/zz/d.txt") && st::installedSize("zz") == 0);
+  fileio::remove(dir + "/abc2.txt");
+  setPluginPath(old ? saved.c_str() : nullptr);
 }
 
 // Libraries that are not usable plugins are unloaded again; a relative EASYPDF_PLUGIN_PATH entry

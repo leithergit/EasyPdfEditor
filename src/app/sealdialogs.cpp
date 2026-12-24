@@ -1,4 +1,5 @@
 // Protected seals (0.7): the dialogs around easypdf/sealauth.h. See sealdialogs.h.
+#include "pluginmanager.h"
 #include "sealdialogs.h"
 
 #include <QCheckBox>
@@ -76,11 +77,9 @@ QLabel* label(const QString& text, const char* name = nullptr) {
 
 // The plugin with the key functions protected seals need; false after saying what is missing.
 bool keyPlugin(QWidget* parent, const QString& title, unsigned need) {
-  if (!signPluginAvailable()) {
-    QMessageBox::information(parent, title,
-                             pluginMissingText(SealDialogs::tr("The digital signature plugin is not installed."), "sign"));
+  if (!signPluginAvailable() &&
+      !offerPlugin(parent, title, SealDialogs::tr("The digital signature plugin is not installed."), "sign"))
     return false;
-  }
   if ((sealKeyFunctions() & need) != need) {
     QMessageBox::information(parent, title, SealDialogs::tr("The digital signature plugin is too old for protected seals. "
                                                   "Install the one that came with this version."));
