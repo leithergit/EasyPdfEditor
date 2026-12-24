@@ -21,8 +21,9 @@
 |---|---|---|---|
 | `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
-| `src/core/easypdf/document.h` | 19 | 154 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/document.h` | 19 | 156 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
+| `src/core/easypdf/perflog.h` | 1 | 8 | Opt-in performance log: how long each step of opening, laying out and showing a… |
 | `src/core/easypdf/plugins.h` | 2 | 7 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
 | `src/core/easypdf/sealauth.h` | 7 | 31 | EasyPdf Editor - protected seals (use authorisation, 0.7). |
 | `src/core/easypdf/seallog.h` | 1 | 4 | EasyPdf Editor - local seal usage log (who used which stamp, when, on which fil… |
@@ -38,7 +39,7 @@
 | `src/app/instance.h` | 0 | 3 |  |
 | `src/app/mainwindow.h` | 2 | 17 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
-| `src/app/pageview.h` | 6 | 105 |  |
+| `src/app/pageview.h` | 6 | 107 |  |
 | `src/app/propertypanel.h` | 3 | 26 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
 | `src/app/sealdialogs.h` | 1 | 8 | Protected seals (0.7, easypdf/sealauth.h): creating one, importing one from ano… |
@@ -50,7 +51,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：86 个类型，549 个函数，78 个命令行命令。
+合计：87 个类型，561 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -326,6 +327,8 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `parsedBytes` | Document | `uint64_t parsedBytes() const` | PDFium keeps every object it has parsed (page content, images, fonts) until the document closes, even after the pages are released: viewing or scanning thousands of pages of a big file would keep most of the file in memory. A document that no edit has touched is reopened instead (20-30 ms on a 500 MB file), which frees all of it. Page indices stay valid; page and text-page handles and bookmark handles (OutlineNode::handle) do not: holders of bookmark handles compare reloadCount(). Bytes PDFium has read from the file since the document was (re)opened: about what it keeps parsed (counted for opened files; 0 for openMemory / createNew documents). |
+| `fileReads` | Document | `uint64_t fileReads() const` | How many reads PDFium asked of the file so far (streamed documents; 0 in memory). |
+| `diskReads` | Document | `uint64_t diskReads() const` | of those, how many went to the file (the rest were cached) |
 | `canReload` | Document | `bool canReload() const` | Opened from a file or bytes and not touched since: no editing call, no form input, no markEdited(), not modified; and a streamed file not rewritten since by another program. |
 | `reload` | Document | `bool reload(std::string* error = nullptr)` | false (nothing changed) when !canReload() |
 | `reloadCount` | Document | `int reloadCount() const` |  |
@@ -355,6 +358,22 @@
 | `ocrResultText` | easypdf | `std::string ocrResultText(const std::vector<OcrPageResult>& pages)` | Plain text of the results: words joined by spaces, one line per text line, pages separated by a form feed. |
 | `ocrTextLayer` | easypdf | `std::vector<TextLayerPage> ocrTextLayer(const std::vector<OcrPageResult>& pages)` | Text-layer words (addTextLayer) for the results. |
 | `ocrPages` | easypdf | `std::unique_ptr<Document> ocrPages(Document& doc, const OcrOptions& opt, OcrReport* report = nullptr, Bytes* before = nullptr, std::string* error = nullptr)` | Recognise + add an invisible text layer. Returns the new document (nullptr with error on failure, cancel, or when no page needed OCR). `before` receives the serialised input (the undo step for the GUI). |
+
+## src/core/easypdf/perflog.h
+
+> Opt-in performance log: how long each step of opening, laying out and showing a document takes. On with EASYPDF_PERF_LOG=1 or setEnabled(true) (Help > Performance log in the app). Each line goes to <temp>/easypdf-perf.log: time, step, milliseconds and counts such as pages or bytes, never names or contents of documents. When off, a Scope costs one flag test.
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `enabled` | easypdf::perf | `bool enabled()` |  |
+| `setEnabled` | easypdf::perf | `void setEnabled(bool on)` |  |
+| `logPath` | easypdf::perf | `std::string logPath()` |  |
+| `nowUs` | easypdf::perf | `int64_t nowUs()` | monotonic microseconds |
+| `Scope` | easypdf::perf | `class Scope` | One timed step; nested steps are indented under the step that runs them. |
+| `Scope` | Scope | `explicit Scope(const char* what)` | [构造] |
+| `~Scope` | Scope | `~Scope()` | [析构] |
+| `detail` | Scope | `void detail(std::string d)` | e.g. "40000 pages" |
+| `note` | easypdf::perf | `void note(const char* what, int64_t startUs, const std::string& detail = {})` | A step measured by hand (start from nowUs()), e.g. from opening to the first paint. |
 
 ## src/core/easypdf/plugins.h
 
@@ -691,6 +710,7 @@
 | `SelFrame` | (全局) | `struct SelFrame { kind, box, rot, a, b, locked, moveOnly }` | What the selection handles act on (0.7.1), in page space: an annotation or an image. |
 | `Kind` | SelFrame | `enum Kind { Box, Rotatable, Line }` |  |
 | `PageView` | (全局) | `class PageView : public QAbstractScrollArea { kMaxLoadedPages }` |  |
+| `notePaintAfter` | PageView | `void notePaintAfter(long long startUs)` | Performance log: note how long after `startUs` (perf::nowUs()) the next paint ends. -1: off. |
 | `Tool` | PageView | `enum class Tool { Select, Hand, Highlight, Underline, StrikeOut, Squiggly, Ink, Rect, Ellipse, Line, Arrow, Note, Text, TextBox, Stamp, Link, Image, Eraser, Redact, Crop, Measure, EditObject, FormField }` |  |
 | `FitMode` | PageView | `enum class FitMode { None, Width, Page }` |  |
 | `PageView` | PageView | `explicit PageView(QWidget* parent = nullptr)` | [构造] |
@@ -784,6 +804,7 @@
 | `contextMenuRequested` | PageView | `void contextMenuRequested(const QPoint& viewportPos, const QPoint& globalPos)` | [信号] Right click, Menu key or Shift+F10 (then at the selection, or the view's centre). |
 | `annotationSelected` | PageView | `void annotationSelected(int page, int index, bool placed)` | [信号] The selected annotation changed (index -1: none). `placed`: it was just added by a click. |
 | `paintEvent` | PageView | `void paintEvent(QPaintEvent*) override` | [受保护] |
+| `paintPages` | PageView | `void paintPages(QPaintEvent*)` | [受保护] |
 | `resizeEvent` | PageView | `void resizeEvent(QResizeEvent*) override` | [受保护] |
 | `hideEvent` | PageView | `void hideEvent(QHideEvent*) override` | [受保护] |
 | `scrollContentsBy` | PageView | `void scrollContentsBy(int dx, int dy) override` | [受保护] |
@@ -1076,7 +1097,7 @@
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（113）
+### 页面操作（114）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1103,6 +1124,7 @@
 | `delete-object` | easypdf-cli | `cli/main.cpp` | delete a page object |
 | `deletePages` | Document | `core/easypdf/document.h` |  |
 | `deleteSelectedObject` | PageView | `app/pageview.h` | Edit Object tool: the selected page object. |
+| `detail` | Scope | `core/easypdf/perflog.h` | e.g. "40000 pages" |
 | `extract` | easypdf-cli | `cli/main.cpp` | copy pages (e.g. 1-3,7) into a new file |
 | `extractPages` | Document | `core/easypdf/document.h` |  |
 | `facingPages` | PageView | `app/pageview.h` |  |
@@ -1194,7 +1216,7 @@
 | `xfaImportDataDialog` | (全局) | `app/convertdialogs.h` | Loads XFA form data from an XML file into a copy of the PDF; returns… |
 | `XfaImportReport` | easypdf | `core/easypdf/xfa.h` |  |
 
-### 批注（75）
+### 批注（76）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1241,6 +1263,7 @@
 | `markupSelection` | PageView | `app/pageview.h` | Marks up the selected text (Highlight / Underline / StrikeOut / Squig… |
 | `newProps` | PageView | `app/pageview.h` | Properties of a new annotation made with tool `t`: the Properties pan… |
 | `note` | easypdf-cli | `cli/main.cpp` | sticky-note annotation |
+| `note` | easypdf::perf | `core/easypdf/perflog.h` | A step measured by hand (start from nowUs()), e.g. from opening to th… |
 | `rect` | easypdf-cli | `cli/main.cpp` |  |
 | `refreshComments` | Sidebar | `app/sidebar.h` | Comments of one page after an edit (-1 = all). |
 | `removeAnnotation` | Document | `core/easypdf/document.h` |  |
@@ -1491,7 +1514,7 @@
 | `total` | SanitizeReport | `core/easypdf/structure.h` |  |
 | `xfaInfo` | easypdf | `core/easypdf/xfa.h` | Full report (qpdf). |
 
-### 渲染（22）
+### 渲染（24）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1500,9 +1523,11 @@
 | `fitMode` | PageView | `app/pageview.h` |  |
 | `invalidateAll` | PageView | `app/pageview.h` |  |
 | `invalidatePage` | PageView | `app/pageview.h` |  |
+| `notePaintAfter` | PageView | `app/pageview.h` | Performance log: note how long after `startUs` (perf::nowUs()) the ne… |
 | `pageRectInViewport` | PageView | `app/pageview.h` |  |
 | `pageToDevice` | Document | `core/easypdf/document.h` | Device <-> page coordinates for a page rendered at `scale` with its t… |
 | `PageView` | (全局) | `app/pageview.h` |  |
+| `paintPages` | PageView | `app/pageview.h` | [受保护] |
 | `refreshThumbnail` | Sidebar | `app/sidebar.h` | -1 = all |
 | `render` | easypdf-cli | `cli/main.cpp` | render one page |
 | `renderedThumbnailCount` | Sidebar | `app/sidebar.h` | thumbnails not placeholders |
@@ -1546,7 +1571,7 @@
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（230）
+### 其他（237）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1594,12 +1619,14 @@
 | `detach` | easypdf-cli | `cli/main.cpp` | save an embedded file |
 | `detach` | ruler | `app/ruler.h` |  |
 | `detachFromFile` | Document | `core/easypdf/document.h` | Reads the rest of the file into memory and closes it; later reads com… |
+| `diskReads` | Document | `core/easypdf/document.h` | of those, how many went to the file (the rest were cached) |
 | `DocTabBar` | (全局) | `app/doctabs.h` |  |
 | `Document` | easypdf | `core/easypdf/document.h` |  |
 | `document` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
 | `DocumentTab` | (全局) | `app/mainwindow.h` | One open PDF: everything that differs between tabs. |
 | `EasyApplication` | (全局) | `app/engineguard.h` |  |
 | `easypdfAppIcon` | (全局) | `app/appicon.h` |  |
+| `enabled` | easypdf::perf | `core/easypdf/perflog.h` |  |
 | `enabled` | ruler | `app/ruler.h` | Rulers shown ("rulers" in the settings, off by default). setEnabled o… |
 | `enabled` | starttrace | `app/starttrace.h` |  |
 | `endBurst` | PropertyPanel | `app/propertypanel.h` | the next edit starts a new undo step |
@@ -1608,6 +1635,7 @@
 | `executableDir` | easypdf | `core/easypdf/plugins.h` | Path of the running executable's folder (UTF-8). |
 | `fileExtension` | easypdf | `core/easypdf/convert.h` | Lower-case extension without the dot ("" when none). |
 | `fileOpened` | starttrace | `app/starttrace.h` |  |
+| `fileReads` | Document | `core/easypdf/document.h` | How many reads PDFium asked of the file so far (streamed documents; 0… |
 | `fileVersion` | Document | `core/easypdf/document.h` |  |
 | `finish` | starttrace | `app/starttrace.h` | writes the log file if not written yet |
 | `formats` | easypdf-cli | `cli/main.cpp` | conversions available on this machine |
@@ -1641,6 +1669,7 @@
 | `listSigningCerts` | easypdf | `core/easypdf/signature.h` | Certificates the plugin can sign with (Windows certificate store "MY"… |
 | `loadPlugin` | easypdf | `core/easypdf/plugins.h` | Loads plugin `id` once and returns its descriptor, or nullptr (error… |
 | `lockedUntil` | SealSession | `core/easypdf/sealauth.h` | also set when open/confirm say LockedOut |
+| `logPath` | easypdf::perf | `core/easypdf/perflog.h` |  |
 | `look` | SealSession | `core/easypdf/sealauth.h` | templateId = the seal id |
 | `MainWindow` | (全局) | `app/mainwindow.h` |  |
 | `makeCloseButton` | DocTabBar | `app/doctabs.h` | A close button for a new tab (the caller connects clicked()). |
@@ -1662,6 +1691,7 @@
 | `nightMode` | PageView | `app/pageview.h` | Display. |
 | `normalized` | RectF | `core/easypdf/document.h` |  |
 | `notify` | EasyApplication | `app/engineguard.h` |  |
+| `nowUs` | easypdf::perf | `core/easypdf/perflog.h` | monotonic microseconds |
 | `of` | ruler | `app/ruler.h` | The rulers of `v` (nullptr when it has none). |
 | `open` | Document | `core/easypdf/document.h` | Linux / macOS stream every file; Windows reads files under 32 MB into… |
 | `openFile` | MainWindow | `app/mainwindow.h` | Opens `path` in a new tab, or shows its tab when it is already open. |
@@ -1692,6 +1722,7 @@
 | `rowCount` | ToolsPanel | `app/toolspanel.h` | The rows shown now: the tools, or the actions of the open tool. |
 | `Ruler` | ruler | `app/ruler.h` | One strip. Paints from its view's layout (never the document), so it… |
 | `savePng` | Image | `core/easypdf/document.h` |  |
+| `Scope` | easypdf::perf | `core/easypdf/perflog.h` | One timed step; nested steps are indented under the step that runs th… |
 | `seal-info` | easypdf-cli | `cli/main.cpp` | a protected seal: validity, administrator, authorised |
 | `seal-log` | easypdf-cli | `cli/main.cpp` | list a usage log and check its chain (exit 3: changed) |
 | `sealAdminsDir` | easypdf | `core/easypdf/sealauth.h` | dir>/admins |
@@ -1714,6 +1745,7 @@
 | `setCurrentIndex` | MainWindow | `app/mainwindow.h` |  |
 | `setDocument` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
 | `setDocument` | Sidebar | `app/sidebar.h` |  |
+| `setEnabled` | easypdf::perf | `core/easypdf/perflog.h` |  |
 | `setEnabled` | ruler | `app/ruler.h` | Rulers shown ("rulers" in the settings, off by default). setEnabled o… |
 | `setHooks` | PropertyPanel | `app/propertypanel.h` |  |
 | `setHover` | Ruler | `app/ruler.h` | The mouse over the viewport (viewport coordinates; outside = none): m… |

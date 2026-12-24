@@ -1,6 +1,7 @@
 // EasyPdf Editor - core library implementation.
 #include "easypdf/annotprops.h"
 #include "easypdf/document.h"
+#include "easypdf/perflog.h"
 #include "fileio.h"
 #include "internal.h"
 
@@ -416,14 +417,18 @@ struct Document::FileSource : FPDF_FILEACCESS {
   };
 #ifdef _WIN32
   HANDLE h = INVALID_HANDLE_VALUE;
+  HANDLE mapping = nullptr;
 #else
   int fd = -1;
 #endif
+  const uint8_t* view = nullptr;  // the whole file mapped into memory (Windows, local disks)
   uint64_t size = 0;
   const std::vector<uint8_t>* mem = nullptr;  // set by detachFromFile()
   mutable Block blocks[kBlocks];
   mutable unsigned clock = 0;
   uint64_t delivered = 0;  // bytes handed to PDFium since the document was (re)opened
+  uint64_t reads = 0;      // and in how many requests (for the performance log)
+  mutable uint64_t diskReads = 0;  // of which this many were read from the file
 #ifndef _WIN32
   int64_t mtimeNs = 0;  // at open: see unchanged()
 #endif
@@ -479,9 +484,29 @@ struct Document::FileSource : FPDF_FILEACCESS {
                    mtimeOf(st) == mtimeNs);
 #endif
   }
+#ifdef _WIN32
+  // 0.7.4: a streamed file on a local disk is mapped, so PDFium's reads are memory copies.
+  // Opening a 40 000-page file reads one small object per page: 20 000 ReadFile calls took
+  // 1.2 s under Wine (0.3 s for pread on Linux). Writers are shut out while the file is
+  // open (see openFile), so the mapped bytes cannot change. Not on network or removable
+  // drives, where a lost connection would turn a failed read into a crash.
+  void mapView(const std::string& path) {
+    wchar_t vol[MAX_PATH];
+    if (!GetVolumePathNameW(fileio::widen(path).c_str(), vol, MAX_PATH) ||
+        GetDriveTypeW(vol) != DRIVE_FIXED || size == 0)
+      return;
+    mapping = CreateFileMappingW(h, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (mapping) view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+    if (!view && mapping) CloseHandle(mapping), mapping = nullptr;
+  }
+#endif
   void closeFile() {
     for (Block& b : blocks) b = Block();
 #ifdef _WIN32
+    if (view) UnmapViewOfFile(view);
+    if (mapping) CloseHandle(mapping);
+    view = nullptr;
+    mapping = nullptr;
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     h = INVALID_HANDLE_VALUE;
 #else
@@ -493,6 +518,10 @@ struct Document::FileSource : FPDF_FILEACCESS {
     if (pos > size || n > size - pos) return false;
     if (mem) {
       if (n) std::memcpy(buf, mem->data() + pos, n);
+      return true;
+    }
+    if (view) {
+      if (n) std::memcpy(buf, view + pos, n);
       return true;
     }
     const uint64_t first = pos / kBlock * kBlock;
@@ -516,6 +545,7 @@ struct Document::FileSource : FPDF_FILEACCESS {
     return readFile(pos, buf, n);
   }
   bool readFile(uint64_t pos, void* buf, size_t n) const {
+    ++diskReads;
     auto* p = static_cast<uint8_t*>(buf);
     while (n > 0) {
       const size_t chunk = std::min<size_t>(n, size_t(1) << 30);
@@ -560,6 +590,7 @@ struct Document::FileSource : FPDF_FILEACCESS {
   static int getBlock(void* param, unsigned long pos, unsigned char* buf, unsigned long n) {
     auto* fs = static_cast<FileSource*>(param);
     fs->delivered += n;
+    ++fs->reads;
     return fs->readAt(pos, buf, n) ? 1 : 0;
   }
 };
@@ -647,6 +678,7 @@ std::vector<uint8_t> Document::sourceBytes() const {
 
 std::unique_ptr<Document> Document::open(const std::string& path, const std::string& password,
                                          std::string* error, bool* needsPassword) {
+  perf::Scope ps("Document::open");
   initLibrary();
   if (needsPassword) *needsPassword = false;
   auto src = std::make_unique<FileSource>();
@@ -667,19 +699,28 @@ std::unique_ptr<Document> Document::open(const std::string& path, const std::str
 #ifdef _WIN32
   if (stream) {  // keep it open, shutting out writers; while one has it open, read it all
     auto kept = std::make_unique<FileSource>();
-    if (kept->openFile(path, true) && kept->size == src->size) src = std::move(kept);
-    else stream = false;
+    if (kept->openFile(path, true) && kept->size == src->size) {
+      src = std::move(kept);
+      src->mapView(path);
+    } else {
+      stream = false;
+    }
   }
 #endif
   if (!stream) {
     std::vector<uint8_t> data;  // exact size: no growing, no copies
-    if (!allocBytes(src->size, &data) || !src->readAt(0, data.data(), data.size())) {
-      if (error) *error = "cannot read file: " + path;
-      return nullptr;
+    {
+      perf::Scope rs("read the whole file");
+      if (perf::enabled()) rs.detail(std::to_string(src->size) + " bytes");
+      if (!allocBytes(src->size, &data) || !src->readAt(0, data.data(), data.size())) {
+        if (error) *error = "cannot read file: " + path;
+        return nullptr;
+      }
     }
     src.reset();
     auto d = openMemory(std::move(data), password, error, needsPassword);
     if (d) d->sourcePath_ = path;
+    if (d && perf::enabled()) ps.detail(std::to_string(d->pageCount()) + " pages");
     return d;
   }
   std::unique_ptr<Document> d(new Document());
@@ -688,7 +729,15 @@ std::unique_ptr<Document> Document::open(const std::string& path, const std::str
   fs->m_FileLen = static_cast<unsigned long>(fs->size);
   fs->m_GetBlock = &FileSource::getBlock;
   fs->m_Param = fs;
-  d->doc_ = FPDF_LoadCustomDocument(fs, password.empty() ? nullptr : password.c_str());
+  {
+    perf::Scope ls("PDFium: load document (streamed from the file)");
+    d->doc_ = FPDF_LoadCustomDocument(fs, password.empty() ? nullptr : password.c_str());
+    if (perf::enabled())
+      ls.detail(std::to_string(fs->size) + " bytes; read " + std::to_string(fs->delivered >> 10) +
+                " KB in " + std::to_string(fs->reads) + " requests, " +
+                std::to_string(fs->diskReads) + " from the disk" +
+                (fs->view ? ", file mapped into memory" : ""));
+  }
   if (!d->doc_) {
     if (needsPassword) *needsPassword = FPDF_GetLastError() == FPDF_ERR_PASSWORD;
     if (error) *error = lastErrorString();
@@ -701,7 +750,11 @@ std::unique_ptr<Document> Document::open(const std::string& path, const std::str
     std::lock_guard<std::recursive_mutex> lock(g_streamedMutex);
     g_streamed.push_back(d.get());
   }
-  d->initForm();
+  {
+    perf::Scope fs2("PDFium: forms");
+    d->initForm();
+  }
+  if (perf::enabled()) ps.detail(std::to_string(d->pageCount()) + " pages");
   return d;
 }
 
@@ -711,8 +764,12 @@ std::unique_ptr<Document> Document::openMemory(std::vector<uint8_t> data,
   initLibrary();
   std::unique_ptr<Document> d(new Document());
   d->data_ = std::move(data);
-  d->doc_ = FPDF_LoadMemDocument64(d->data_.data(), d->data_.size(),
-                                   password.empty() ? nullptr : password.c_str());
+  {
+    perf::Scope ls("PDFium: load document (in memory)");
+    if (perf::enabled()) ls.detail(std::to_string(d->data_.size()) + " bytes");
+    d->doc_ = FPDF_LoadMemDocument64(d->data_.data(), d->data_.size(),
+                                     password.empty() ? nullptr : password.c_str());
+  }
   if (!d->doc_) {
     if (needsPassword) *needsPassword = FPDF_GetLastError() == FPDF_ERR_PASSWORD;
     if (error) *error = lastErrorString();
@@ -720,7 +777,10 @@ std::unique_ptr<Document> Document::openMemory(std::vector<uint8_t> data,
   }
   d->encrypted_ = FPDF_GetSecurityHandlerRevision(d->doc_) >= 0;
   d->password_ = password;
-  d->initForm();
+  {
+    perf::Scope fs2("PDFium: forms");
+    d->initForm();
+  }
   return d;
 }
 
@@ -804,6 +864,8 @@ void Document::setParseBudget(uint64_t bytes) { g_parseBudget = bytes; }
 uint64_t Document::parseBudget() { return g_parseBudget; }
 
 uint64_t Document::parsedBytes() const { return src_ ? src_->delivered : 0; }
+uint64_t Document::fileReads() const { return src_ ? src_->reads : 0; }
+uint64_t Document::diskReads() const { return src_ ? src_->diskReads : 0; }
 
 bool Document::canReload() const {
   return doc_ && (src_ ? src_->unchanged() : !data_.empty()) && !modified_ && !edited_ &&

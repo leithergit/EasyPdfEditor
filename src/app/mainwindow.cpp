@@ -1,5 +1,8 @@
 #include "mainwindow.h"
 
+#include <QDesktopServices>
+#include <QUrl>
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
@@ -35,6 +38,7 @@
 #include <QVBoxLayout>
 
 #include "convertdialogs.h"
+#include "easypdf/perflog.h"
 #include "dialogs.h"
 #include "doctabs.h"
 #include "easypdf/xfa.h"
@@ -447,6 +451,20 @@ void MainWindow::buildUi() {
 
   // ---- Help
   QMenu* help = menuBar()->addMenu(tr("&Help"));
+  // Performance log: timings of opening and showing files, to find what is slow on a machine.
+  QAction* perfAct = help->addAction(tr("Record &Performance Log"));
+  perfAct->setCheckable(true);
+  perfAct->setChecked(perf::enabled() || QSettings().value("perfLog").toBool());
+  perf::setEnabled(perfAct->isChecked());
+  connect(perfAct, &QAction::toggled, this, [](bool on) {
+    perf::setEnabled(on);
+    QSettings().setValue("perfLog", on);
+  });
+  help->addAction(tr("Show Performance &Log"), this, [] {
+    const QString f = QString::fromStdString(perf::logPath());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo::exists(f) ? f : QFileInfo(f).absolutePath()));
+  });
+  help->addSeparator();
   act(help, tr("&About EasyPdf Editor"), &MainWindow::about, {}, {}, false);
 
   // ---- toolbar: view controls | tools | colour ... search
@@ -628,7 +646,16 @@ DocumentTab* MainWindow::addTab(std::unique_ptr<Document> doc, const QString& pa
     wireView(t->view);
     ruler::apply(t->view);
   }
-  t->view->setDocument(t->doc.get());
+  {
+    perf::Scope s("page view: page sizes and layout");
+    const uint64_t b0 = t->doc->parsedBytes(), r0 = t->doc->fileReads(), d0 = t->doc->diskReads();
+    t->view->setDocument(t->doc.get());
+    if (perf::enabled())
+      s.detail(std::to_string(t->doc->pageCount()) + " pages, PDFium read " +
+               std::to_string((t->doc->parsedBytes() - b0) >> 10) + " KB in " +
+               std::to_string(t->doc->fileReads() - r0) + " requests, " +
+               std::to_string(t->doc->diskReads() - d0) + " from the disk");
+  }
   docs_.push_back(std::move(tab));
   int i;
   {
@@ -648,6 +675,7 @@ void MainWindow::tabChanged(int index) {
   DocumentTab* t = tabAt(index);  // nullptr: the last tab was closed
   if (t && t == cur_) return;
   if (cur_) cur_->findText = searchEdit_->text();
+  perf::Scope ts("switch to the tab");
   cur_ = t;
   if (t && t->view != view_) {
     PageView* old = view_;
@@ -658,7 +686,10 @@ void MainWindow::tabChanged(int index) {
     pages_->setCurrentWidget(split::host(t->view));
     view_ = t->view;
   }
-  sidebar_->setDocument(currentDoc());
+  {
+    perf::Scope s("sidebar: thumbnails list, bookmarks, comments, attachments");
+    sidebar_->setDocument(currentDoc());
+  }
   {
     QSignalBlocker b(searchEdit_);  // textChanged would reset the tab's search
     searchEdit_->setText(t ? t->findText : QString());
@@ -668,6 +699,7 @@ void MainWindow::tabChanged(int index) {
   else
     searchLabel_->clear();
   zoomCombo_->setEditText(QString("%1%").arg(qRound(view_->zoom() * 100)));
+  perf::Scope ps2("page number box, thumbnail of the page");
   const int p = t ? view_->currentPage() : -1;
   if (p >= 0) {
     QSignalBlocker b(pageSpin_);
@@ -675,10 +707,13 @@ void MainWindow::tabChanged(int index) {
     pageSpin_->setValue(p + 1);
     sidebar_->setCurrentPage(p);
   }
-  updateTitle();
-  updateActions();
-  if (panel_) panel_->endBurst();  // an edit in this tab is its own undo step
-  updatePanel();  // the new tab's selection (kept per view)
+  {
+    perf::Scope ps("title, menus, property panel");
+    updateTitle();
+    updateActions();
+    if (panel_) panel_->endBurst();  // an edit in this tab is its own undo step
+    updatePanel();  // the new tab's selection (kept per view)
+  }
   if (t) view_->setFocus();
 }
 
@@ -745,6 +780,9 @@ int MainWindow::tabOfFile(const QString& path) const {
 }
 
 bool MainWindow::openFile(const QString& path) {
+  perf::Scope ps("open a file (until the window is ready)");
+  const int64_t t0 = perf::enabled() ? perf::nowUs() : -1;
+  if (t0 >= 0) ps.detail(QString("%1 bytes").arg(QFileInfo(path).size()).toStdString());
   if (int i = tabOfFile(path); i >= 0) {
     setCurrentIndex(i);  // already open: show it
     return true;
@@ -764,8 +802,15 @@ bool MainWindow::openFile(const QString& path) {
     QMessageBox::critical(this, tr("Open"), tr("Cannot open %1:\n%2").arg(path, QString::fromStdString(err)));
     return false;
   }
-  addTab(std::move(d), path);
-  view_->setZoom(1, PageView::FitMode::Width);
+  {
+    perf::Scope s("new tab: page view, sidebar, toolbar");
+    addTab(std::move(d), path);
+  }
+  {
+    perf::Scope s("fit to width (page layout again)");
+    view_->setZoom(1, PageView::FitMode::Width);
+  }
+  view_->notePaintAfter(t0);  // logs when the first page is on screen
   QSettings().setValue("lastDir", QFileInfo(path).absolutePath());
   const QString xfa = xfaNotice(*cur_->doc);  // cheap: one PDFium call, no XFA parsing
   if (!xfa.isEmpty()) statusBar()->showMessage(xfa, 15000);

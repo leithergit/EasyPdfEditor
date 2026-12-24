@@ -365,6 +365,9 @@ class Document {
   // Bytes PDFium has read from the file since the document was (re)opened: about what it
   // keeps parsed (counted for opened files; 0 for openMemory / createNew documents).
   uint64_t parsedBytes() const;
+  // How many reads PDFium asked of the file so far (streamed documents; 0 in memory).
+  uint64_t fileReads() const;
+  uint64_t diskReads() const;  // of those, how many went to the file (the rest were cached)
   // Opened from a file or bytes and not touched since: no editing call, no form input, no
   // markEdited(), not modified; and a streamed file not rewritten since by another program.
   bool canReload() const;

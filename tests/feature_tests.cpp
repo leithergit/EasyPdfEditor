@@ -33,6 +33,7 @@
 
 #include "../src/plugin/easypdf_plugin.h"
 #include "easypdf/ocr.h"
+#include "easypdf/perflog.h"
 #include "easypdf/plugins.h"
 #include "easypdf/structure.h"
 #include "easypdf/xfa.h"
@@ -268,6 +269,37 @@ TEST(detect_headings_levels) {
   CHECK(flat.size() == 4);
   // Uniform text has no headings.
   CHECK(detectHeadings(*makeTextDoc(1), 3, 2.0f).empty());
+}
+
+// 0.7.4: the performance log is off by default, and when on writes one indented line per step
+// with its counts, appended to <temp>/easypdf-perf.log.
+TEST(perf_log_steps) {
+  CHECK(!perf::enabled() || std::getenv("EASYPDF_PERF_LOG"));
+  const std::string path = perf::logPath();
+  auto size = [&] {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return std::string();
+    std::string s;
+    char buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+    std::fclose(f);
+    return s;
+  };
+  const size_t before = size().size();
+  { perf::Scope off("perf test: not logged"); }
+  CHECK(size().size() == before);
+  perf::setEnabled(true);
+  {
+    perf::Scope outer("perf test: outer");
+    outer.detail("7 pages");
+    { perf::Scope inner("perf test: inner"); }
+  }
+  perf::setEnabled(false);
+  const std::string log = size().substr(before);
+  CHECK(log.find("ms    perf test: inner") != std::string::npos);
+  CHECK(log.find("ms  perf test: outer  (7 pages)") != std::string::npos);
+  CHECK(log.find("perf test: inner") < log.find("perf test: outer"));  // a step ends first
+  CHECK(log.find("not logged") == std::string::npos);
 }
 
 TEST(detect_headings_progress_cancel_and_worker_thread) {

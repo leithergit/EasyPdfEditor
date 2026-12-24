@@ -19,6 +19,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "easypdf/perflog.h"
 #include "easypdf/structure.h"
 #include "icons.h"
 #include "pageview.h"
@@ -161,9 +162,17 @@ void Sidebar::setDocument(Document* doc) {
   thumbState_.assign(doc_ ? size_t(doc_->pageCount()) : 0, 0);
   thumbsRendered_ = 0;
   if (doc_) {
+    perf::Scope ps("thumbnail list");
+    if (perf::enabled()) ps.detail(std::to_string(doc_->pageCount()) + " items");
     // One shared placeholder per page size: no pixmap per page on 5000-page files.
+    std::vector<QIcon> icons;  // placeholders first: their sizes decide the list's layout
+    icons.reserve(size_t(doc_->pageCount()));
+    for (int i = 0; i < doc_->pageCount(); ++i) icons.push_back(placeholderIcon(i));
+    // 0.7.4: pages of one size give rows of one size. Then the list measures one row instead
+    // of all of them (40 000 pages: 140 ms on every scroll to a page).
+    thumbs_->setUniformItemSizes(placeholders_.size() == 1);
     for (int i = 0; i < doc_->pageCount(); ++i) {
-      auto* it = new QListWidgetItem(placeholderIcon(i), QString::number(i + 1));
+      auto* it = new QListWidgetItem(icons[size_t(i)], QString::number(i + 1));
       it->setTextAlignment(Qt::AlignCenter);
       thumbs_->addItem(it);
     }
@@ -172,8 +181,14 @@ void Sidebar::setDocument(Document* doc) {
   outlineStale_ = true;
   if (currentWidget() == outline_) ensureOutline();
   scheduleThumbnails();
-  refreshComments();
-  refreshAttachments();
+  {
+    perf::Scope ps("comments list");
+    refreshComments();
+  }
+  {
+    perf::Scope ps("attachments list");
+    refreshAttachments();
+  }
   tagsStale_ = true;
   if (currentWidget() == tags_) refreshTags();
 }
@@ -348,6 +363,7 @@ void Sidebar::ensureOutline() {
   outlineStale_ = false;
   if (!doc_) return;
   outlineGen_ = doc_->reloadCount();
+  perf::Scope ps("bookmarks panel: first levels");
   addOutlineLevel(nullptr, nullptr);
   if (outline_->topLevelItemCount() <= kExpandTopLevel)
     for (int i = 0; i < outline_->topLevelItemCount(); ++i)
@@ -593,7 +609,8 @@ void Sidebar::renderSomeThumbnails() {
   }
   QElapsedTimer t;
   t.start();
-  bool rendered = false;
+  const int64_t t0 = perf::enabled() ? perf::nowUs() : -1;
+  int rendered = 0;
   // Visible rows top to bottom, then the margin, nearest first.
   auto want = [&](int r) { return r >= 0 && r < n && thumbState_[size_t(r)] != 2; };
   for (int k = 0; k <= last - first + 2 * kThumbMargin && t.elapsed() < kSliceMs; ++k) {
@@ -604,8 +621,9 @@ void Sidebar::renderSomeThumbnails() {
     }
     if (!want(r)) continue;
     renderThumbnail(r);
-    rendered = true;
+    ++rendered;
   }
+  if (rendered) perf::note("thumbnails rendered", t0, std::to_string(rendered));
   if (thumbsRendered_ > kMaxThumbs) dropFarThumbnails((first + last) / 2);
   PageView::reloadIfOverBudget(doc_);  // 0.5: between batches no page handle is in use
   if (!rendered) thumbTimer_.stop();  // everything near the view is current
