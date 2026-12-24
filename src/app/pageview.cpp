@@ -1,4 +1,6 @@
 #include "pageview.h"
+
+#include "easypdf/perflog.h"
 #include "ruler.h"
 
 #include <QApplication>
@@ -150,11 +152,13 @@ void PageView::relayout() {
   }
   const int n = doc_->pageCount();
   float maxW = 1, maxH = 1;
+  std::vector<SizeF> sizes(size_t(std::max(n, 0)));  // one PDFium call per page, not two
   for (int i = 0; i < n; ++i) {
-    SizeF s = doc_->pageSize(i);
+    const SizeF s = sizes[size_t(i)] = doc_->pageSize(i);
     maxW = std::max(maxW, s.width);
     maxH = std::max(maxH, s.height);
   }
+  layout_.reserve(size_t(std::max(n, 0)));
   const int vw = viewport()->width(), vh = viewport()->height();
   const int cols = facing_ && n > 1 ? 2 : 1;  // facing pages: two per row, meeting at the spine
   const float availW = float(vw - 2 * kMargin - (cols - 1) * kSpacing) / cols;
@@ -175,7 +179,7 @@ void PageView::relayout() {
   for (int i = 0; i < n; i += cols) {
     int rowH = 0;
     for (int c = 0; c < cols && i + c < n; ++c) {
-      SizeF s = doc_->pageSize(i + c);
+      const SizeF s = sizes[size_t(i + c)];
       int w = int(std::lround(s.width * zoom_)), h = int(std::lround(s.height * zoom_));
       int x = cols == 1 ? (contentW - w) / 2 : c == 0 ? x0 + colW - w : x0 + colW + kSpacing;
       layout_.push_back(QRect(x, y, w, h));
@@ -442,7 +446,20 @@ void PageView::invalidateAll() {
   viewport()->update();
 }
 
-void PageView::paintEvent(QPaintEvent*) {
+void PageView::paintEvent(QPaintEvent* e) {
+  if (paintNoteUs_ >= 0) {
+    const long long t0 = std::exchange(paintNoteUs_, -1);
+    {
+      perf::Scope ps("first paint of the pages");
+      paintPages(e);
+    }
+    perf::note("from opening to the first page on screen", t0);
+    return;
+  }
+  paintPages(e);
+}
+
+void PageView::paintPages(QPaintEvent*) {
   QPainter p(viewport());
   const QPalette& pal = palette();
   QColor bg = pal.color(QPalette::Window);

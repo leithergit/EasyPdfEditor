@@ -39,6 +39,9 @@ struct SelFrame {
 class PageView : public QAbstractScrollArea {
   Q_OBJECT
  public:
+  // Performance log: note how long after `startUs` (perf::nowUs()) the next paint ends. -1: off.
+  void notePaintAfter(long long startUs) { paintNoteUs_ = startUs; }
+
   enum class Tool {
     Select, Hand, Highlight, Underline, StrikeOut, Squiggly, Ink, Rect, Ellipse, Line, Arrow,
     Note, Text, TextBox, Stamp, Link, Image, Eraser, Redact, Crop, Measure, EditObject, FormField
@@ -196,6 +199,7 @@ class PageView : public QAbstractScrollArea {
 
  protected:
   void paintEvent(QPaintEvent*) override;
+  void paintPages(QPaintEvent*);
   void resizeEvent(QResizeEvent*) override;
   void hideEvent(QHideEvent*) override;
   void scrollContentsBy(int dx, int dy) override;
@@ -210,6 +214,7 @@ class PageView : public QAbstractScrollArea {
   QVariant inputMethodQuery(Qt::InputMethodQuery q) const override;
 
  private:
+  long long paintNoteUs_ = -1;
   void relayout();
   // Pages whose rects may meet content rows [top, bottom): [*first, *last), by binary search.
   void pagesInRows(int top, int bottom, int* first, int* last) const;

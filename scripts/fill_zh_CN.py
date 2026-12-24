@@ -296,6 +296,7 @@ ZH = {
  'Language:': '语言：', 'Heading size ratio:': '标题字号倍数：', 'Replace the existing tags': '替换已有的标签',
  'Tagged %1 page(s): %2 heading(s), %3 paragraph(s), %4 figure(s).':
    '已为 %1 页添加标签：%2 个标题，%3 个段落，%4 张图片。',
+ 'Record &Performance Log': '记录性能日志(&P)', 'Show Performance &Log': '查看性能日志(&L)',
  'Auto Bookmarks': '自动生成书签', 'Looking for headings: %1%': '正在查找标题：%1%', 'No headings were found (all text has the same size).':
    '没有找到标题（所有文字字号相同）。', 'Replace the existing bookmarks?': '是否替换已有的书签？',
  'Created %n bookmark(s)': '已生成 %n 个书签', 'Page Labels': '页码标签', 'Ranges:': '范围：',

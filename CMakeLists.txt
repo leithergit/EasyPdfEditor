@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.7.3 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.7.4 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
 include(cmake/DelayLoad.cmake)
 
@@ -70,13 +70,13 @@ else()
   set(_core_kind STATIC)
 endif()
 add_library(easypdf_core ${_core_kind} src/core/document.cpp src/core/image.cpp
-  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp
+  src/core/features.cpp src/core/structure.cpp src/core/plugins.cpp src/core/perflog.cpp
   src/core/signature.cpp src/core/ocr.cpp
   src/core/convert.cpp src/core/xfa.cpp src/core/shapes.cpp src/core/stampvault.cpp src/core/seallog.cpp src/core/sealauth.cpp)
 target_include_directories(easypdf_core PUBLIC src/core PRIVATE third_party/stb)
 if(NOT MSVC)
   # Rarely used, never on a hot path: optimise these for size.
-  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp src/core/seallog.cpp
+  set_source_files_properties(src/core/xfa.cpp src/core/convert.cpp src/core/plugins.cpp src/core/perflog.cpp src/core/seallog.cpp
     src/core/sealauth.cpp PROPERTIES COMPILE_OPTIONS -Os)
 endif()
 target_link_libraries(easypdf_core PUBLIC pdfium ${CMAKE_DL_LIBS})
