@@ -35,6 +35,7 @@ else()
   set_target_properties(easypdf-sign PROPERTIES C_VISIBILITY_PRESET hidden)
   if(APPLE)
     target_link_options(easypdf-sign PRIVATE -Wl,-dead_strip)
+    set_target_properties(easypdf-sign PROPERTIES SUFFIX ".dylib")  # a MODULE is .so by default
   else()
     target_link_options(easypdf-sign PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-z,defs)
   endif()
