@@ -50,6 +50,8 @@ def main():
     ap.add_argument("--kids", type=int, default=3, help="children per top-level bookmark")
     ap.add_argument("--annots", type=int, default=0, help="a sticky note every N pages (0 = none)")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--mixed", action="store_true",
+                    help="mixed page sizes: every 7th page landscape, every 11th A4")
     a = ap.parse_args()
     out = open(a.out, "wb")
     out.write(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
@@ -85,9 +87,11 @@ def main():
             put(p + 3, b"<< /Type /Annot /Subtype /Text /Rect [72 700 90 718] /C [1 0.82 0.2] "
                        b"/T (Reviewer) /Contents (Note %d: check the figures on this page) >>" % (i + 1))
             annot = b" /Annots [%d 0 R]" % (p + 3)
+        box = (b"792 612" if i % 7 == 6 else b"595 842" if i % 11 == 10 else b"612 792") \
+            if a.mixed else b"612 792"
         xobj = b" /XObject << /Im1 %d 0 R >>" % (p + 2) if side else b""
-        put(p, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
-               b"/Resources << /Font << /F1 3 0 R >>%s >>%s >>" % (p + 1, xobj, annot))
+        put(p, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s] /Contents %d 0 R "
+               b"/Resources << /Font << /F1 3 0 R >>%s >>%s >>" % (box, p + 1, xobj, annot))
         lines = text_lines(rng, i, a.lines)
         above, below = (lines[:6], lines[6:]) if side else (lines, [])
         cs = [b"BT /F1 24 Tf 72 740 Td (Page %d) Tj ET" % (i + 1)]

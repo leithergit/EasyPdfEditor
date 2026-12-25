@@ -8,6 +8,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QPolygonF>
+#include <QTimer>
 #include <QVector>
 
 #include "easypdf/document.h"
@@ -216,6 +217,14 @@ class PageView : public QAbstractScrollArea {
  private:
   long long paintNoteUs_ = -1;
   void relayout();
+  // 0.7.6: big files (Document::lazyPageSizes) lay out unread pages at the first page's size.
+  // This reads the pages on screen first, then the rest a slice at a time, and lays the pages
+  // out again with the page at the top of the view kept where it is.
+  void readSomeSizes();
+  void relayoutKeepingView();
+  void viewAnchor(int* page, float* frac) const;
+  void scrollToAnchor(int page, float frac);
+  bool sizeKnown(int page) const { return doc_->knownPageSize(page, {-1, -1}).width >= 0; }
   // Pages whose rects may meet content rows [top, bottom): [*first, *last), by binary search.
   void pagesInRows(int top, int bottom, int* first, int* last) const;
   QPixmap pagePixmap(int page);
@@ -252,6 +261,10 @@ class PageView : public QAbstractScrollArea {
   QVector<QRect> layout_;  // page rects in content coordinates (logical px)
   QSize contentSize_;
   int maxPageH_ = 0;  // tallest page rect in layout_
+  QTimer sizeTimer_;    // readSomeSizes
+  int sizeCursor_ = 0;  // next page it reads in file order
+  bool layoutStale_ = false;  // sizes read that the layout does not show yet
+  qint64 laidOutMs_ = 0;      // when relayoutKeepingView last ran (sizeClock_)
   bool trimQueued_ = false;
   bool reloadQueued_ = false;  // Document::reloadIfOverBudget after this paint
   QHash<int, QPixmap> cache_;

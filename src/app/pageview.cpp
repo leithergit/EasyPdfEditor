@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QInputMethodEvent>
@@ -63,10 +65,15 @@ PageView::PageView(QWidget* parent) : QAbstractScrollArea(parent) {
   setAttribute(Qt::WA_InputMethodEnabled);
   verticalScrollBar()->setSingleStep(40);
   horizontalScrollBar()->setSingleStep(40);
+  sizeTimer_.setInterval(0);
+  connect(&sizeTimer_, &QTimer::timeout, this, &PageView::readSomeSizes);
 }
 
 void PageView::setDocument(Document* doc, bool keepPosition) {
   int v = verticalScrollBar()->value(), h = horizontalScrollBar()->value();
+  int anchor;  // 0.7.6: a big file's new layout is partly estimated; keep the page, not the pixel
+  float frac;
+  viewAnchor(&anchor, &frac);
   doc_ = doc;
   cache_.clear();
   cacheOrder_.clear();
@@ -85,7 +92,8 @@ void PageView::setDocument(Document* doc, bool keepPosition) {
   }
   relayout();
   if (keepPosition) {
-    verticalScrollBar()->setValue(v);
+    if (doc_->lazyPageSizes() && anchor >= 0) scrollToAnchor(anchor, frac);
+    else verticalScrollBar()->setValue(v);
     horizontalScrollBar()->setValue(h);
   } else {
     verticalScrollBar()->setValue(0);
@@ -143,18 +151,36 @@ void PageView::zoomIn() { setZoom(zoom_ * 1.25f); }
 void PageView::zoomOut() { setZoom(zoom_ / 1.25f); }
 
 void PageView::relayout() {
+  // Pages on screen in the layout being replaced: a big file reads their sizes now.
+  int first = 0, last = 0;
+  if (!layout_.isEmpty()) {
+    const int v = verticalScrollBar()->value();
+    pagesInRows(v, v + viewport()->height(), &first, &last);
+  }
   layout_.clear();
   if (!doc_) {
+    sizeTimer_.stop();
     contentSize_ = QSize();
     verticalScrollBar()->setRange(0, 0);
     horizontalScrollBar()->setRange(0, 0);
     return;
   }
   const int n = doc_->pageCount();
+  const bool lazy = doc_->lazyPageSizes();
+  const SizeF guess = n > 0 ? doc_->pageSize(0) : SizeF{1, 1};
+  if (lazy) {
+    for (int i = 0; i < std::min(n, 8); ++i) doc_->pageSize(i);
+    for (int i = std::max(0, first - 2); i < std::min(n, last + 2); ++i) doc_->pageSize(i);
+    sizeCursor_ = 0;
+    layoutStale_ = false;
+    sizeTimer_.start();
+  } else {
+    sizeTimer_.stop();
+  }
   float maxW = 1, maxH = 1;
-  std::vector<SizeF> sizes(size_t(std::max(n, 0)));  // one PDFium call per page, not two
+  std::vector<SizeF> sizes(size_t(std::max(n, 0)));  // one look-up per page, not two
   for (int i = 0; i < n; ++i) {
-    const SizeF s = sizes[size_t(i)] = doc_->pageSize(i);
+    const SizeF s = sizes[size_t(i)] = lazy ? doc_->knownPageSize(i, guess) : doc_->pageSize(i);
     maxW = std::max(maxW, s.width);
     maxH = std::max(maxH, s.height);
   }
@@ -193,6 +219,74 @@ void PageView::relayout() {
   horizontalScrollBar()->setPageStep(vw);
   verticalScrollBar()->setRange(0, std::max(0, contentSize_.height() - vh));
   horizontalScrollBar()->setRange(0, std::max(0, contentSize_.width() - vw));
+}
+
+// The page at the top of the view and how far into it (negative: in the gap above it).
+void PageView::viewAnchor(int* page, float* frac) const {
+  const int v = verticalScrollBar()->value();
+  int first, last;
+  pagesInRows(v, v + viewport()->height(), &first, &last);  // v may sit in the gap above a page
+  *page = -1;
+  *frac = 0.f;
+  for (int i = first; i < last && *page < 0; ++i)
+    if (layout_[i].bottom() + kSpacing >= v) *page = i;
+  if (*page >= 0) *frac = float(v - layout_[*page].top()) / std::max(1, layout_[*page].height());
+}
+
+void PageView::scrollToAnchor(int page, float frac) {
+  if (page >= layout_.size()) page = int(layout_.size()) - 1;
+  if (page >= 0)
+    verticalScrollBar()->setValue(layout_[page].top() + int(std::lround(frac * layout_[page].height())));
+}
+
+void PageView::relayoutKeepingView() {
+  int anchor;
+  float frac;
+  viewAnchor(&anchor, &frac);
+  const float before = zoom_;
+  relayout();
+  if (zoom_ != before) cache_.clear(), cacheOrder_.clear();  // fitted zoom followed a wider page
+  scrollToAnchor(anchor, frac);
+  layoutStale_ = false;
+  laidOutMs_ = QDateTime::currentMSecsSinceEpoch();
+  viewport()->update();
+}
+
+void PageView::readSomeSizes() {
+  if (!doc_ || layout_.size() != doc_->pageCount()) return sizeTimer_.stop();
+  const int n = int(layout_.size());
+  auto differs = [&](int i) {  // reads page i; true when its rect must change
+    const SizeF s = doc_->pageSize(i);
+    return int(std::lround(s.width * zoom_)) != layout_[i].width() ||
+           int(std::lround(s.height * zoom_)) != layout_[i].height();
+  };
+  // The pages on screen (and the next ones) first: the layout follows them at once.
+  const int v = verticalScrollBar()->value();
+  int first, last;
+  pagesInRows(v, v + viewport()->height(), &first, &last);
+  bool onScreen = false;
+  for (int i = std::max(0, first - 2); i < std::min(n, last + 4); ++i)
+    if (!sizeKnown(i) && differs(i)) onScreen = true;
+  // A background job (bookmark scan) holds PDFium: read the rest later, not against it.
+  if (easypdf::engineJobs() > 0) {
+    if (onScreen) relayoutKeepingView();
+    return sizeTimer_.start(200);
+  }
+  if (sizeTimer_.interval()) sizeTimer_.setInterval(0);
+  // Then the file in order, about 8 ms at a time (the view stays smooth).
+  QElapsedTimer t;
+  t.start();
+  while (sizeCursor_ < n && t.elapsed() < 8) {
+    for (const int end = std::min(n, sizeCursor_ + 64); sizeCursor_ < end; ++sizeCursor_)
+      if (!sizeKnown(sizeCursor_) && differs(sizeCursor_)) layoutStale_ = true;
+  }
+  const bool done = sizeCursor_ >= n;
+  if (done) sizeTimer_.stop();
+  // Pages below the view moved: the scroll bar follows four times a second, not every slice.
+  if (onScreen || (layoutStale_ && (done || QDateTime::currentMSecsSinceEpoch() - laidOutMs_ > 250))) {
+    relayoutKeepingView();
+    if (!done) sizeTimer_.start();  // relayout() restarts the reading at page 1: carry on
+  }
 }
 
 void PageView::pagesInRows(int top, int bottom, int* first, int* last) const {
@@ -483,6 +577,11 @@ void PageView::paintPages(QPaintEvent*) {
     sh.setAlpha(sh.alpha() / 3);
     p.fillRect(r.adjusted(-1, -1, 1, 1), sh);
     p.fillRect(r.adjusted(-1, 1, 1, 3), sh);
+    if (!sizeKnown(i)) {  // a big file's page not read yet: blank until readSomeSizes (next event)
+      p.fillRect(r, night_ ? Qt::black : Qt::white);
+      sizeTimer_.start();
+      continue;
+    }
     p.drawPixmap(r.topLeft(), pagePixmap(i));
     for (const RectF& rr : redactMarks_.value(i)) {
       QColor f = redact;
@@ -626,7 +725,7 @@ void PageView::paintPages(QPaintEvent*) {
 void PageView::resizeEvent(QResizeEvent* e) {
   QAbstractScrollArea::resizeEvent(e);
   if (fit_ != FitMode::None) cache_.clear(), cacheOrder_.clear();
-  relayout();
+  relayoutKeepingView();  // 0.7.6: a fitted zoom changes with the width; the page stays in view
 }
 
 void PageView::hideEvent(QHideEvent* e) {

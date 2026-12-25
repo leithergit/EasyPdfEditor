@@ -36,7 +36,8 @@ constexpr int kMaxStalePages = 64;   // more edited pages than this: rebuild the
 constexpr int kMaxOutlineDepth = 64; // as Document::outline()
 constexpr int kExpandTopLevel = 30;  // open the first level only for a short top level
 
-enum { PageRole = Qt::UserRole, TopRole = Qt::UserRole + 1, HandleRole = Qt::UserRole + 2 };
+enum { PageRole = Qt::UserRole, TopRole = Qt::UserRole + 1, HandleRole = Qt::UserRole + 2,
+       BookmarkRole = Qt::UserRole + 3 };  // bookmark handle while PageRole is -2 (not looked up)
 
 // Which pages are loaded now: a bulk scan releases only the pages it loaded itself, so the page
 // view keeps its cache.
@@ -131,7 +132,7 @@ Sidebar::Sidebar(QWidget* parent) : QTabWidget(parent) {
             emit pageMoveRequested(start, to);
           });
   connect(outline_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* it, int) {
-    int p = it->data(0, PageRole).toInt();
+    int p = bookmarkPage(it);
     if (p >= 0) emit pageActivated(p, -1);
   });
   connect(outline_, &QTreeWidget::itemClicked, outline_, &QTreeWidget::itemActivated);
@@ -164,15 +165,14 @@ void Sidebar::setDocument(Document* doc) {
   if (doc_) {
     perf::Scope ps("thumbnail list");
     if (perf::enabled()) ps.detail(std::to_string(doc_->pageCount()) + " items");
-    // One shared placeholder per page size: no pixmap per page on 5000-page files.
-    std::vector<QIcon> icons;  // placeholders first: their sizes decide the list's layout
-    icons.reserve(size_t(doc_->pageCount()));
-    for (int i = 0; i < doc_->pageCount(); ++i) icons.push_back(placeholderIcon(i));
-    // 0.7.4: pages of one size give rows of one size. Then the list measures one row instead
-    // of all of them (40 000 pages: 140 ms on every scroll to a page).
-    thumbs_->setUniformItemSizes(placeholders_.size() == 1);
+    // One shared placeholder per page size: no pixmap per page on 5000-page files. A big file
+    // reads no page sizes for it (Document::knownPageSize: unread pages look like page 1).
+    // 0.7.6: every row is one kThumb square (icons padded), so the list measures one row
+    // instead of all of them on each scroll to a page or new thumbnail (42 638 mixed pages:
+    // 1.8 s on Lee's PC).
+    thumbs_->setUniformItemSizes(true);
     for (int i = 0; i < doc_->pageCount(); ++i) {
-      auto* it = new QListWidgetItem(icons[size_t(i)], QString::number(i + 1));
+      auto* it = new QListWidgetItem(placeholderIcon(i), QString::number(i + 1));
       it->setTextAlignment(Qt::AlignCenter);
       thumbs_->addItem(it);
     }
@@ -344,10 +344,10 @@ void Sidebar::refreshAttachments() {
 }
 
 // ---------------------------------------------------------------- bookmarks
-static void collectOutline(QTreeWidgetItem* it, std::vector<OutlineItem>* out) {
+void Sidebar::collectOutline(QTreeWidgetItem* it, std::vector<OutlineItem>* out) {
   OutlineItem o;
   o.title = it->text(0).toStdString();
-  o.page = it->data(0, PageRole).toInt();
+  o.page = bookmarkPage(it);
   o.top = it->data(0, TopRole).isValid() ? it->data(0, TopRole).toFloat() : -1.f;
   for (int i = 0; i < it->childCount(); ++i) collectOutline(it->child(i), &o.children);
   out->push_back(std::move(o));
@@ -384,7 +384,7 @@ void Sidebar::recordEdit(OutlineEdit::Op op, QTreeWidgetItem* it) {
   OutlineEdit e;
   e.op = op;
   e.title = it->text(0).toStdString();
-  e.page = it->data(0, PageRole).toInt();
+  e.page = bookmarkPage(it);
   e.top = it->data(0, TopRole).isValid() ? it->data(0, TopRole).toFloat() : -1.f;
   for (QTreeWidgetItem* c = it; c; c = c->parent())
     e.path.insert(e.path.begin(), c->parent() ? c->parent()->indexOfChild(c)
@@ -459,6 +459,7 @@ void Sidebar::addOutlineLevel(QTreeWidgetItem* parent, const void* handle) {
     it->setText(0, title);
     it->setToolTip(0, title);
     it->setData(0, PageRole, o.page);
+    if (o.page == -2) it->setData(0, BookmarkRole, QVariant::fromValue(quintptr(o.handle)));
     if (o.top >= 0) it->setData(0, TopRole, o.top);
     if (o.hasChildren && !loadedBookmarks_.count(o.handle)) {
       it->setData(0, HandleRole, QVariant::fromValue(quintptr(o.handle)));
@@ -500,12 +501,25 @@ void Sidebar::remapBookmarkHandles() {
     for (int i = 0; i < n; ++i) {
       QTreeWidgetItem* it = parent ? parent->child(i) : outline_->topLevelItem(i);
       const void* k = i < int(kids.size()) ? kids[size_t(i)] : nullptr;
+      if (it->data(0, BookmarkRole).isValid())
+        it->setData(0, BookmarkRole, k ? QVariant::fromValue(quintptr(k)) : QVariant());
       if (it->data(0, HandleRole).isValid())
         it->setData(0, HandleRole, k ? QVariant::fromValue(quintptr(k)) : QVariant());
       else if (k && it->childCount())
         stack.emplace_back(it, k);
     }
   }
+}
+
+int Sidebar::bookmarkPage(QTreeWidgetItem* it) {
+  int p = it->data(0, PageRole).toInt();
+  if (p != -2 || !doc_) return p;
+  remapBookmarkHandles();  // handles change when the document is reopened (memory)
+  const QVariant h = it->data(0, BookmarkRole);
+  p = h.isValid() ? doc_->bookmarkPage(reinterpret_cast<const void*>(h.value<quintptr>())) : -1;
+  it->setData(0, PageRole, p);
+  it->setData(0, BookmarkRole, QVariant());
+  return p;
 }
 
 void Sidebar::loadAllBookmarks() {
@@ -523,19 +537,31 @@ void Sidebar::loadAllBookmarks() {
 }
 
 // ---------------------------------------------------------------- thumbnails
+// A page picture centred on a transparent kThumb square: every row has the same size.
+QIcon Sidebar::squareIcon(const QImage& page) const {
+  const qreal dpr = devicePixelRatioF();
+  QPixmap pm(QSize(kThumb, kThumb) * dpr);
+  pm.setDevicePixelRatio(dpr);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  const QSizeF s = QSizeF(page.size()) / page.devicePixelRatio();
+  p.drawImage(QRectF(QPointF((kThumb - s.width()) / 2, (kThumb - s.height()) / 2), s), page);
+  return QIcon(pm);
+}
+
 QIcon Sidebar::placeholderIcon(int page) {
-  // Same size as Document::renderThumbnail, so the rows do not move when the page arrives.
-  const SizeF s = doc_->pageSize(page);
+  // Same size as Document::renderThumbnail, so the page does not move when it arrives.
+  const SizeF s = doc_->knownPageSize(page, doc_->pageSize(0));
   const float m = std::max(s.width, s.height);
   const float k = m > 0 ? kThumb / m : 1.f;
-  const int w = std::clamp(int(std::lround(s.width * k)), 1, 4 * kThumb);
-  const int h = std::clamp(int(std::lround(s.height * k)), 1, 4 * kThumb);
+  const int w = std::clamp(int(std::lround(s.width * k)), 1, kThumb);
+  const int h = std::clamp(int(std::lround(s.height * k)), 1, kThumb);
   const quint32 key = quint32(w) << 16 | quint32(h);
   auto it = placeholders_.constFind(key);
   if (it != placeholders_.cend()) return *it;
-  QPixmap pm(w, h);
+  QImage pm(w, h, QImage::Format_RGB32);
   pm.fill(palette().color(QPalette::Base));
-  return *placeholders_.insert(key, QIcon(pm));
+  return *placeholders_.insert(key, squareIcon(pm));
 }
 
 bool Sidebar::eventFilter(QObject* o, QEvent* e) {
@@ -577,7 +603,7 @@ void Sidebar::renderThumbnail(int row) {
   if (qi.isNull()) qi = QImage(1, 1, QImage::Format_RGB32);  // keep the row's size below
   if (!thumbState_[size_t(row)]) ++thumbsRendered_;
   thumbState_[size_t(row)] = 2;
-  if (qi.width() > 1) thumbs_->item(row)->setIcon(QIcon(QPixmap::fromImage(qi)));
+  if (qi.width() > 1) thumbs_->item(row)->setIcon(squareIcon(qi));
 }
 
 // Keeps at most kMaxThumbs rendered icons: the ones farthest from `centre` go back to the

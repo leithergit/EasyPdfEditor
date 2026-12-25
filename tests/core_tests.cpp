@@ -701,7 +701,19 @@ TEST(reload_keeps_content_and_frees) {
   CHECK(d->pageText(2).find("Alpha page three") != std::string::npos);
   CHECK(darkPixels(d->renderPage(1, 1.0f)) > 100);
   auto top = d->outlineChildren();
-  CHECK(top.size() == 3 && top[0].title == "A" && top[2].page == 2);
+  CHECK(top.size() == 3 && top[0].title == "A" && top[2].page == -2);
+  CHECK(d->bookmarkPage(top[2].handle) == 2 && d->bookmarkPage(nullptr) == -1);
+  {  // 0.7.6: the size cache follows page edits page by page
+    auto z = Document::createNew();
+    z->insertBlankPage(0, 100, 200);
+    z->insertBlankPage(1, 300, 400);
+    z->insertBlankPage(2, 500, 600);
+    CHECK(z->pageSize(1).width == 300 && z->knownPageSize(2, {-1, -1}).width < 0 && z->pageSize(2).width == 500);
+    CHECK(z->insertBlankPage(0, 700, 800) && z->pageSize(0).width == 700 && z->pageSize(2).width == 300);
+    CHECK(z->deletePages({1}) && z->pageSize(1).width == 300 && z->pageSize(2).width == 500);
+    CHECK(z->rotatePage(1, 1) && z->pageSize(1).width == 400);
+    CHECK(z->pageSize(9).width == 0);
+  }
   // Handles found again without titles, in the same order as outlineChildren.
   auto handles = d->outlineChildHandles(nullptr);
   CHECK(handles.size() == 3 && handles[0] == top[0].handle && handles[2] == top[2].handle);

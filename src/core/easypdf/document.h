@@ -61,7 +61,7 @@ struct OutlineItem {
 // `handle` is valid while the document lives; pass it to outlineChildren() for the next level.
 struct OutlineNode {
   std::string title;
-  int page = -1;
+  int page = -1;  // -2: has a destination, not looked up yet (Document::bookmarkPage)
   float top = -1;
   const void* handle = nullptr;
   bool hasChildren = false;
@@ -177,11 +177,19 @@ class Document {
 
   // Info -------------------------------------------------------------------
   int pageCount() const;
-  SizeF pageSize(int page) const;  // displayed size (rotation applied)
+  SizeF pageSize(int page) const;  // displayed size (rotation applied); read once, then kept
+  // The kept size, or `orElse` when the page's size was not read yet (no PDFium call).
+  SizeF knownPageSize(int page, SizeF orElse) const;
+  // 0.7.6 (Lee): a file over 50 MB or over 1000 pages reads its page sizes as they are
+  // needed (the view estimates the rest); smaller files read them all at once.
+  bool lazyPageSizes() const;
   int pageRotation(int page) const;  // quarter turns clockwise, 0..3
   std::string metadata(const std::string& key) const;  // Title, Author, Subject, Keywords, Creator, Producer
   std::vector<OutlineItem> outline() const;  // the whole tree (reads every bookmark)
   std::vector<OutlineNode> outlineChildren(const void* parent = nullptr) const;  // nullptr = top
+  // The page a bookmark (OutlineNode::handle) goes to, -1 = none. 0.7.6: looked up when needed:
+  // PDFium searches the page tree for each one (42 638 top-level bookmarks: 1.1-6 s at once).
+  int bookmarkPage(const void* handle) const;
   int fileVersion() const;
   bool isEncrypted() const { return encrypted_; }
   const std::string& password() const { return password_; }
@@ -409,6 +417,7 @@ class Document {
   std::unique_ptr<FileSource> src_;  // streamed file; also reads data_ once detached
   std::string sourcePath_;
   std::map<int, fpdf_page_t__*> pages_;
+  mutable std::vector<SizeF> sizes_;  // pageSize() cache, width < 0 = not read; cleared by page edits
   std::map<int, fpdf_textpage_t__*> textPages_;
   bool encrypted_ = false;
   bool modified_ = false;

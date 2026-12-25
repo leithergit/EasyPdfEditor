@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
-| `src/core/easypdf/document.h` | 19 | 156 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/document.h` | 19 | 159 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/perflog.h` | 1 | 8 | Opt-in performance log: how long each step of opening, laying out and showing a… |
 | `src/core/easypdf/plugins.h` | 2 | 9 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
@@ -53,7 +53,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
 
-合计：89 个类型，579 个函数，78 个命令行命令。
+合计：89 个类型，582 个函数，78 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -179,11 +179,14 @@
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
 | `pageCount` | Document | `int pageCount() const` |  |
-| `pageSize` | Document | `SizeF pageSize(int page) const` | displayed size (rotation applied) |
+| `pageSize` | Document | `SizeF pageSize(int page) const` | displayed size (rotation applied); read once, then kept |
+| `knownPageSize` | Document | `SizeF knownPageSize(int page, SizeF orElse) const` | The kept size, or `orElse` when the page's size was not read yet (no PDFium call). |
+| `lazyPageSizes` | Document | `bool lazyPageSizes() const` | 0.7.6 (Lee): a file over 50 MB or over 1000 pages reads its page sizes as they are needed (the view estimates the rest); smaller files read them all at once. |
 | `pageRotation` | Document | `int pageRotation(int page) const` | quarter turns clockwise, 0..3 |
 | `metadata` | Document | `std::string metadata(const std::string& key) const` | Title, Author, Subject, Keywords, Creator, Producer |
 | `outline` | Document | `std::vector<OutlineItem> outline() const` | the whole tree (reads every bookmark) |
 | `outlineChildren` | Document | `std::vector<OutlineNode> outlineChildren(const void* parent = nullptr) const` | nullptr = top |
+| `bookmarkPage` | Document | `int bookmarkPage(const void* handle) const` | The page a bookmark (OutlineNode::handle) goes to, -1 = none. 0.7.6: looked up when needed: PDFium searches the page tree for each one (42 638 top-level bookmarks: 1.1-6 s at once). |
 | `fileVersion` | Document | `int fileVersion() const` |  |
 | `isEncrypted` | Document | `bool isEncrypted() const` |  |
 | `password` | Document | `const std::string& password() const` |  |
@@ -1133,7 +1136,7 @@
 按名称和注释里的关键词自动归类（规则在 `scripts/gen-function-index.py` 的 `CATEGORY_RULES`、
 `OVERRIDES` 中，可按需调整）。构造 / 析构函数、运算符和受保护的重写函数不在此列出。
 
-### 页面操作（115）
+### 页面操作（117）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1183,6 +1186,8 @@
 | `insertBlankPage` | Document | `core/easypdf/document.h` |  |
 | `installedSize` | easypdf::store | `core/easypdf/pluginstore.h` | What commit() recorded ("" for a plugin unpacked by hand), and the fo… |
 | `isPageLoaded` | Document | `core/easypdf/document.h` |  |
+| `knownPageSize` | Document | `core/easypdf/document.h` | The kept size, or `orElse` when the page's size was not read yet (no… |
+| `lazyPageSizes` | Document | `core/easypdf/document.h` | 0.7.6 (Lee): a file over 50 MB or over 1000 pages reads its page size… |
 | `loadedPageCount` | Document | `core/easypdf/document.h` |  |
 | `loadedPageIndex` | Document | `core/easypdf/document.h` | index of a cached page, -1 = none |
 | `mediaBox` | Document | `core/easypdf/document.h` | Crop box in page space (the visible area); setCropBox with an empty r… |
@@ -1213,7 +1218,7 @@
 | `PageObjectInfo` | easypdf | `core/easypdf/document.h` | One object in a page's content (text run, path, image, shading, form… |
 | `pageObjects` | Document | `core/easypdf/document.h` | Edit-object support. |
 | `pageRotation` | Document | `core/easypdf/document.h` | quarter turns clockwise, 0..3 |
-| `pageSize` | Document | `core/easypdf/document.h` | displayed size (rotation applied) |
+| `pageSize` | Document | `core/easypdf/document.h` | displayed size (rotation applied); read once, then kept |
 | `parsePageRange` | easypdf | `core/easypdf/document.h` | Parse "1-3,5,8-" (1-based, inclusive) into 0-based indices. |
 | `pinnedPages` | PageView | `app/pageview.h` | Pages this view needs parsed: the visible ones +-2 and those holding… |
 | `qrCodeImage` | (全局) | `app/sealdialogs.h` | `text` as a QR code (medium error correction), `scale` pixels a modul… |
@@ -1450,7 +1455,7 @@
 | `xfa-info` | easypdf-cli | `cli/main.cpp` | XFA type, packets, AcroForm fields |
 | `xfaNotice` | (全局) | `app/convertdialogs.h` | One line for an info bar when doc is an XFA form, "" otherwise (cheap… |
 
-### 结构/标签/书签（48）
+### 结构/标签/书签（49）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1466,6 +1471,7 @@
 | `autotag` | easypdf-cli | `cli/main.cpp` | make a tagged PDF |
 | `AutotagOptions` | easypdf | `core/easypdf/structure.h` |  |
 | `AutotagReport` | easypdf | `core/easypdf/structure.h` |  |
+| `bookmarkPage` | Document | `core/easypdf/document.h` | The page a bookmark (OutlineNode::handle) goes to, -1 = none. 0.7.6:… |
 | `bookmarks-auto` | easypdf-cli | `cli/main.cpp` | bookmarks from headings |
 | `bookmarks-set` | easypdf-cli | `cli/main.cpp` | bookmarks from lines "level<TAB>page<TAB>title" |
 | `bookmarkTree` | Sidebar | `app/sidebar.h` | filled on first use (the tab shows, an edit, this call) |

@@ -303,6 +303,23 @@ TEST(perf_log_steps) {
   CHECK(log.find("not logged") == std::string::npos);
 }
 
+// 0.7.6: candidates are pruned every 256 pages against the body size so far; when the text
+// gets smaller further on, the headings there are still found.
+TEST(detect_headings_body_size_shrinks_later) {
+  auto d = Document::createNew();
+  for (int i = 0; i < 600; ++i) {
+    d->insertBlankPage(i, 612, 792);
+    const float body = i < 200 ? 12 : 9;  // most of the text is small
+    if (i == 450) d->addText(i, {72, 740}, "Late chapter", 11, {0, 0, 0, 255});
+    for (int l = 0; l < 6; ++l)
+      d->addText(i, {72, float(700 - l * 16)}, "plain body text line number " + std::to_string(l), body, {0, 0, 0, 255});
+  }
+  auto h = detectHeadings(*d, 1, 1.15f);
+  bool found = false;
+  for (const auto& o : h) found |= o.title == "Late chapter" && o.page == 450;
+  CHECK(found);
+}
+
 TEST(detect_headings_progress_cancel_and_worker_thread) {
   auto d = makeHeadingDoc(3);
   std::vector<std::pair<int, int>> calls;
