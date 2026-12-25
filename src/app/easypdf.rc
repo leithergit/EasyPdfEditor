@@ -5,8 +5,8 @@
 IDI_ICON1 ICON "../../assets/icon/easypdf.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION     0,7,5,0
- PRODUCTVERSION  0,7,5,0
+ FILEVERSION     0,7,6,0
+ PRODUCTVERSION  0,7,6,0
  FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
  FILEFLAGS       0x0L
  FILEOS          VOS_NT_WINDOWS32
@@ -19,12 +19,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName",      ""
       VALUE "FileDescription",  "EasyPdf Editor"
-      VALUE "FileVersion",      "0.7.5"
+      VALUE "FileVersion",      "0.7.6"
       VALUE "InternalName",     "EasyPdfEditor"
       VALUE "LegalCopyright",   "EasyPdf Editor contributors"
       VALUE "OriginalFilename", "EasyPdfEditor.exe"
       VALUE "ProductName",      "EasyPdf Editor"
-      VALUE "ProductVersion",   "0.7.5"
+      VALUE "ProductVersion",   "0.7.6"
     END
   END
   BLOCK "VarFileInfo"

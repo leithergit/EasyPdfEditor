@@ -4914,3 +4914,86 @@ int main(int argc, char** argv) {
   shutdownLibrary();
   return rc;
 }
+
+// ---------------------------------------------------------------- big files (0.7.6)
+namespace {
+// `n` pages; portrait, and from page `wideFrom` every 7th page landscape (wider and shorter).
+QString mixedSizesDoc(const QString& name, int n, int wideFrom) {
+  auto d = Document::createNew();
+  for (int i = 0; i < n; ++i) {
+    const bool wide = i >= wideFrom && i % 7 == 6;
+    d->insertBlankPage(i, wide ? 792 : 612, wide ? 612 : 792);
+  }
+  const QString path = QDir(tabsDir()).filePath(name + ".pdf");
+  d->save(path.toStdString(), false);
+  return path;
+}
+bool allSizesKnown(const Document* d) {
+  for (int i = 0; i < d->pageCount(); ++i)
+    if (d->knownPageSize(i, {-1, -1}).width < 0) return false;
+  return true;
+}
+}  // namespace
+
+// Over 1000 pages (Lee: or 50 MB) page sizes are read as needed. A jump before they are read
+// keeps its page in view while the rest come in; afterwards every page has its own size, the
+// fitted zoom follows the widest page and the thumbnail rows are all the same height.
+TEST(gui_big_file_page_sizes_on_demand) {
+  const QString path = mixedSizesDoc("big_mixed", 1500, 500);
+  MainWindow w;
+  w.resize(1000, 800);
+  w.show();
+  QTest::qWait(10);
+  w.openFile(path);  // no event loop yet: only the first pages were read
+  DocumentTab* t = w.currentTab();
+  CHECK(t && t->doc->lazyPageSizes() && !allSizesKnown(t->doc.get()));
+  if (!t) return;
+  PageView* v = t->view;
+  const float z0 = v->zoom();
+  v->goToPage(1200);  // laid out with page 1's size so far
+  for (int k = 0; k < 200 && !allSizesKnown(t->doc.get()); ++k) QTest::qWait(10);
+  QTest::qWait(30);
+  CHECK(allSizesKnown(t->doc.get()));
+  CHECK(v->zoom() < z0 - 0.01f);  // fit to width: page 507 is wider than page 1
+  const QRect r = v->pageRectInViewport(1200);
+  CHECK(r.top() > -40 && r.top() < 40);  // still at the top of the view
+  for (int i : {0, 6, 506, 507, 1200, 1499}) {
+    const SizeF s = t->doc->pageSize(i);
+    const QRect p = v->pageRectInViewport(i);
+    CHECK(p.width() == int(std::lround(s.width * v->zoom())) && p.height() == int(std::lround(s.height * v->zoom())));
+  }
+  CHECK(v->pageRectInViewport(508).top() > v->pageRectInViewport(507).bottom());
+  v->goToPage(507);
+  QTest::qWait(10);
+  CHECK(v->currentPage() == 507);
+  {  // undo opens the document again with no sizes read: the view keeps the page, not the pixel
+    auto fresh = Document::open(path.toStdString());
+    CHECK(fresh && !allSizesKnown(fresh.get()));
+    if (fresh) {
+      v->setDocument(fresh.get(), true);
+      CHECK(v->currentPage() == 507);
+      for (int k = 0; k < 200 && !allSizesKnown(fresh.get()); ++k) QTest::qWait(10);
+      QTest::qWait(30);
+      CHECK(v->currentPage() == 507);
+      v->setDocument(t->doc.get(), true);
+    }
+  }
+  auto* thumbs = w.findChild<QListWidget*>();
+  CHECK(thumbs && thumbs->uniformItemSizes());
+  if (thumbs) {
+    thumbs->scrollToItem(thumbs->item(506));
+    QTest::qWait(10);
+    CHECK(thumbs->visualItemRect(thumbs->item(506)).height() == thumbs->visualItemRect(thumbs->item(505)).height());
+  }
+}
+
+// Smaller files read every page size when they open: nothing is estimated.
+TEST(gui_small_file_page_sizes_at_once) {
+  const QString path = mixedSizesDoc("small_mixed", 300, 0);
+  MainWindow w;
+  w.resize(900, 700);
+  w.show();
+  w.openFile(path);
+  DocumentTab* t = w.currentTab();
+  CHECK(t && !t->doc->lazyPageSizes() && allSizesKnown(t->doc.get()));
+}

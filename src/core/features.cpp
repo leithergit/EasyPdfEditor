@@ -96,6 +96,7 @@ bool Document::setCropBox(int index, RectF r) {
   if (r.width() < 1 || r.height() < 1) r = mediaBox(index).normalized();
   FPDFPage_SetCropBox(p, r.left, r.bottom, r.right, r.top);
   closePages();  // page size changes
+  if (size_t(index) < sizes_.size()) sizes_[size_t(index)] = {-1, -1};
   modified_ = true;
   return true;
 }

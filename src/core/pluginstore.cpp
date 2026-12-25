@@ -435,12 +435,12 @@ bool fileSha256(const std::string& path, std::string* out) {
 }
 
 std::string installDir() {
-#ifndef __APPLE__
-  // A folder set in EASYPDF_PLUGIN_PATH comes first (portable setups, tests).
+  // A folder set in EASYPDF_PLUGIN_PATH comes first (portable setups, tests; on macOS too).
   if (std::getenv("EASYPDF_PLUGIN_PATH")) {
     const std::vector<std::string> dirs = pluginSearchDirs();
     if (!dirs.empty() && dirs[0] != executableDir() + "/plugins" && writable(dirs[0])) return dirs[0];
   }
+#ifndef __APPLE__
   const std::string mine = executableDir() + "/plugins";
   if (writable(mine)) return mine;
 #endif

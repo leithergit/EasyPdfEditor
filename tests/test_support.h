@@ -88,7 +88,8 @@ static std::unique_ptr<Document> makeFormDoc() {
 }
 
 
-// EASYPDF_TEST_FILTER=substr runs only the tests whose name contains substr.
+// EASYPDF_TEST_FILTER=substr runs only the tests whose name contains substr;
+// EASYPDF_TEST_FILTER==name runs that one; EASYPDF_TEST_SKIP=substr leaves out those whose name contains it.
 struct Ln {
   float y, size;
   std::string text;
@@ -119,9 +120,13 @@ static std::unique_ptr<Document> makeHeadingDoc(int pages) {
 
 static int runAllTests() {
   const char* filter = std::getenv("EASYPDF_TEST_FILTER");
+  const char* skip = std::getenv("EASYPDF_TEST_SKIP");
   size_t ran = 0;
   for (auto& [name, fn] : registry()) {
-    if (filter && *filter && std::string(name).find(filter) == std::string::npos) continue;
+    if (filter && *filter == '=' ? name != std::string(filter + 1)  // "=name": that test only
+                                 : filter && *filter && std::string(name).find(filter) == std::string::npos)
+      continue;
+    if (skip && *skip && std::string(name).find(skip) != std::string::npos) continue;
     ++ran;
     int before = g_failures;
     std::cout << "[ RUN  ] " << name << std::endl;

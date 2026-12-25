@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -106,17 +107,14 @@ std::vector<TagNode> readTags(Document& doc) {
 
 // ------------------------------------------------------------------ heading detection (PDFium)
 namespace {
+// A line that may be a heading: short, with a letter, and (once the body size is known) not
+// smaller than a heading can be. 0.7.6: only these are kept, and the font sizes of all the
+// text go into a histogram, so 42 638 pages scan with flat memory (they kept every line and
+// one float per character: hundreds of MB).
 struct Line {
   int page = 0;
-  std::u16string text;
-  std::vector<float> sizes;
-  float top = 0, baseline = 0;
-  float size() const {
-    if (sizes.empty()) return 0;
-    std::vector<float> s = sizes;
-    std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
-    return s[s.size() / 2];
-  }
+  std::u16string text;  // trimmed
+  float size = 0, top = 0, baseline = 0;
 };
 
 bool isSpace16(char16_t c) { return c == ' ' || c == '\t' || c == 0xA0 || c == 0x3000; }
@@ -138,13 +136,33 @@ float roundHalf(float v) { return std::round(v * 2.f) / 2.f; }
 std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float ratio,
                                         const std::function<bool(int, int)>& progress) {
   std::vector<Line> lines;
-  std::vector<float> allSizes;
+  std::map<int64_t, int64_t> hist;  // character font size in 1/1000 pt -> count
+  std::map<int64_t, int64_t> recent;  // the same for the last 256 pages
+  int64_t chars = 0, recentChars = 0;
+  auto median = [](const std::map<int64_t, int64_t>& h, int64_t count) {  // the middle character size
+    int64_t k = count / 2;
+    for (const auto& [sz, n] : h)
+      if ((k -= n) < 0) return float(sz) / 1000.f;
+    return 0.f;
+  };
   const int pages = [&] {
     std::lock_guard<std::recursive_mutex> lock(engineMutex());
     return doc.pageCount();
   }();
+  std::vector<float> lineSizes;  // of the line being read
+  bool reloaded = false;
   for (int p = 0; p < pages; ++p) {
     if (progress && p && !progress(p, pages)) return {};
+    if (p % 256 == 255 && chars > 0) {  // drop what can no longer be a heading
+      // The body size so far, or of the last pages if smaller (the text got smaller further on:
+      // lines read there stay until they are measured against it), with some slack.
+      const float minSize = 0.9f * ratio *
+          (recentChars ? std::min(median(hist, chars), median(recent, recentChars)) : median(hist, chars));
+      recent.clear();
+      recentChars = 0;
+      lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const Line& l) { return l.size < minSize; }),
+                  lines.end());
+    }
     std::lock_guard<std::recursive_mutex> lock(engineMutex());  // one page at a time
     const bool had = doc.isPageLoaded(p);  // the view's pages stay loaded
     FPDF_TEXTPAGE tp = doc.textPage(p);
@@ -154,9 +172,23 @@ std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float rati
     cur.page = p;
     bool open = false;
     auto flush = [&] {
-      if (open && !cur.sizes.empty()) lines.push_back(cur);
+      if (open && !lineSizes.empty()) {
+        for (size_t a = 0, b; a < lineSizes.size(); a = b) {  // one map update per run of a size
+          for (b = a + 1; b < lineSizes.size() && lineSizes[b] == lineSizes[a]; ++b) {}
+          const int64_t key = std::lround(double(lineSizes[a]) * 1000), run = int64_t(b - a);
+          hist[key] += run;
+          recent[key] += run;
+          chars += run, recentChars += run;
+        }
+        std::nth_element(lineSizes.begin(), lineSizes.begin() + std::ptrdiff_t(lineSizes.size() / 2), lineSizes.end());
+        cur.size = lineSizes[lineSizes.size() / 2];
+        cur.text = trim16(cur.text);
+        if (!cur.text.empty() && cur.text.size() <= 80 && hasWordChar(cur.text))
+          lines.push_back(std::move(cur));
+      }
       cur = Line();
       cur.page = p;
+      lineSizes.clear();
       open = false;
     };
     for (int i = 0; i < n; ++i) {
@@ -168,7 +200,7 @@ std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float rati
       double ox = 0, oy = 0;
       FPDFText_GetCharOrigin(tp, i, &ox, &oy);
       float size = float(FPDFText_GetFontSize(tp, i));
-      if (open && !cur.sizes.empty() && std::fabs(oy - cur.baseline) > 0.5f * std::max(size, 1.f)) flush();
+      if (open && !lineSizes.empty() && std::fabs(oy - cur.baseline) > 0.5f * std::max(size, 1.f)) flush();
       if (!open) {
         open = true;
         cur.baseline = float(oy);
@@ -176,19 +208,21 @@ std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float rati
       }
       double l, r, b, t;
       if (FPDFText_GetCharBox(tp, i, &l, &r, &b, &t)) cur.top = std::max(cur.top, float(t));
-      if (u < 0x10000) cur.text.push_back(char16_t(u));
+      if (u < 0x10000 && cur.text.size() < 200) cur.text.push_back(char16_t(u));
       if (!isSpace16(char16_t(u)) && size > 0) {
-        cur.sizes.push_back(size);
-        allSizes.push_back(size);
+        lineSizes.push_back(size);
       }
     }
     flush();
     if (!had) doc.releasePage(p);  // a bulk scan keeps no page cached (DEV_RULES rule 4)
+    // What PDFium parsed for the pages read so far stays in memory until the document is
+    // reopened (0.5): an untouched document is, past the budget, as the comment scan does.
+    reloaded |= doc.reloadIfOverBudget();
   }
+  if (reloaded) releaseFreeMemory();
   if (progress && !progress(pages, pages)) return {};
-  if (allSizes.empty()) return {};
-  std::nth_element(allSizes.begin(), allSizes.begin() + allSizes.size() / 2, allSizes.end());
-  const float body = allSizes[allSizes.size() / 2];
+  if (chars == 0) return {};
+  const float body = median(hist, chars);
 
   struct Heading {
     int page;
@@ -197,11 +231,9 @@ std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float rati
   };
   std::vector<Heading> heads;
   for (const Line& ln : lines) {
-    float s = ln.size();
-    std::u16string t = trim16(ln.text);
-    if (s < ratio * body || t.empty() || t.size() > 80) continue;
-    bool word = hasWordChar(t);
-    if (!word) continue;
+    const float s = ln.size;
+    const std::u16string& t = ln.text;
+    if (s < ratio * body) continue;
     // Merge with the previous heading line when it continues it (same size, next line).
     if (!heads.empty()) {
       Heading& h = heads.back();

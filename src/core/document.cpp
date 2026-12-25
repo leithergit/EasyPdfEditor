@@ -976,9 +976,24 @@ std::unique_ptr<Document> Document::clone() {
 int Document::pageCount() const { return doc_ ? FPDF_GetPageCount(doc_) : 0; }
 
 SizeF Document::pageSize(int index) const {
+  if (!doc_ || index < 0) return {0, 0};
+  if (size_t(index) < sizes_.size() && sizes_[size_t(index)].width >= 0) return sizes_[size_t(index)];
   FS_SIZEF s{0, 0};
-  if (doc_) FPDF_GetPageSizeByIndexF(doc_, index, &s);
+  const bool ok = FPDF_GetPageSizeByIndexF(doc_, index, &s);  // a damaged page reads as 0 x 0, once
+  if (!ok && index >= pageCount()) return {0, 0};
+  if (sizes_.empty()) sizes_.assign(size_t(pageCount()), SizeF{-1, -1});
+  if (size_t(index) < sizes_.size()) sizes_[size_t(index)] = {s.width, s.height};
   return {s.width, s.height};
+}
+
+SizeF Document::knownPageSize(int index, SizeF orElse) const {
+  return index >= 0 && size_t(index) < sizes_.size() && sizes_[size_t(index)].width >= 0
+             ? sizes_[size_t(index)] : orElse;
+}
+
+bool Document::lazyPageSizes() const {
+  const uint64_t bytes = src_ ? uint64_t(src_->m_FileLen) : data_.size();
+  return bytes > (uint64_t(50) << 20) || pageCount() > 1000;
 }
 
 int Document::pageRotation(int index) const {
@@ -1035,7 +1050,7 @@ std::vector<OutlineNode> Document::outlineChildren(const void* parent) const {
       if (act && FPDFAction_GetType(act) == PDFACTION_GOTO) dest = FPDFAction_GetDest(doc_, act);
     }
     if (dest) {
-      n.page = FPDFDest_GetDestPageIndex(doc_, dest);
+      n.page = -2;
       FPDF_BOOL hasX = 0, hasY = 0, hasZ = 0;
       FS_FLOAT x = 0, y = 0, z = 0;
       if (FPDFDest_GetLocationInPage(dest, &hasX, &hasY, &hasZ, &x, &y, &z) && hasY) n.top = y;
@@ -1046,6 +1061,17 @@ std::vector<OutlineNode> Document::outlineChildren(const void* parent) const {
     out.push_back(std::move(n));
   }
   return out;
+}
+
+int Document::bookmarkPage(const void* handle) const {
+  auto* bm = static_cast<FPDF_BOOKMARK>(const_cast<void*>(handle));
+  if (!doc_ || !bm) return -1;
+  FPDF_DEST dest = FPDFBookmark_GetDest(doc_, bm);
+  if (!dest) {
+    FPDF_ACTION act = FPDFBookmark_GetAction(bm);
+    if (act && FPDFAction_GetType(act) == PDFACTION_GOTO) dest = FPDFAction_GetDest(doc_, act);
+  }
+  return dest ? FPDFDest_GetDestPageIndex(doc_, dest) : -1;
 }
 
 void Document::releasePagesExcept(const std::vector<int>& keep) {
@@ -1243,6 +1269,7 @@ bool Document::rotatePage(int index, int quarterTurnsCW) {
   int r = ((FPDFPage_GetRotation(p) + quarterTurnsCW) % 4 + 4) % 4;
   FPDFPage_SetRotation(p, r);
   closePages();  // sizes changed
+  if (size_t(index) < sizes_.size()) sizes_[size_t(index)] = {-1, -1};
   modified_ = true;
   return true;
 }
@@ -1256,6 +1283,7 @@ bool Document::deletePages(std::vector<int> pages) {
   for (auto it = pages.rbegin(); it != pages.rend(); ++it) {
     if (*it < 0 || *it >= n) return false;
     FPDFPage_Delete(doc_, *it);
+    if (size_t(*it) < sizes_.size()) sizes_.erase(sizes_.begin() + *it);
   }
   modified_ = true;
   return true;
@@ -1266,6 +1294,7 @@ bool Document::insertBlankPage(int at, float width, float height) {
   if (at < 0 || at > pageCount()) at = pageCount();
   FPDF_PAGE p = FPDFPage_New(doc_, at, width, height);
   if (!p) return false;
+  if (!sizes_.empty()) sizes_.insert(sizes_.begin() + std::min<size_t>(size_t(at), sizes_.size()), SizeF{-1, -1});
   FPDFPage_GenerateContent(p);
   FPDF_ClosePage(p);
   modified_ = true;
@@ -1275,6 +1304,7 @@ bool Document::insertBlankPage(int at, float width, float height) {
 bool Document::movePages(const std::vector<int>& pages, int destIndex) {
   if (pages.empty()) return false;
   closePages();
+  sizes_.clear();
   bool ok = FPDF_MovePages(doc_, pages.data(), static_cast<unsigned long>(pages.size()), destIndex);
   if (ok) modified_ = true;
   return ok;
@@ -1282,6 +1312,7 @@ bool Document::movePages(const std::vector<int>& pages, int destIndex) {
 
 bool Document::importPages(Document& src, const std::vector<int>& pages, int at) {
   closePages();
+  sizes_.clear();
   if (at < 0 || at > pageCount()) at = pageCount();
   bool ok;
   if (pages.empty()) {
@@ -2057,3 +2088,4 @@ std::vector<uint8_t> History::redo(std::vector<uint8_t> current) {
 }
 
 }  // namespace easypdf
+

@@ -65,9 +65,12 @@ class Sidebar : public QTabWidget {
   void renderThumbnail(int row);
   void dropFarThumbnails(int centre);
   QIcon placeholderIcon(int page);
+  QIcon squareIcon(const QImage& page) const;
   void addOutlineLevel(QTreeWidgetItem* parent, const void* handle);
   void loadBookmarkChildren(QTreeWidgetItem* it);
   void loadAllBookmarks();
+  int bookmarkPage(QTreeWidgetItem* it);  // PageRole, looked up on first use
+  void collectOutline(QTreeWidgetItem* it, std::vector<easypdf::OutlineItem>* out);
   void remapBookmarkHandles();  // after Document::reload (reloadCount changed)
   void ensureOutline();  // the top level, when the Bookmarks tab first shows
   void updateComments();  // when the Comments tab shows
