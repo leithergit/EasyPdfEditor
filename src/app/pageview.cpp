@@ -1527,6 +1527,19 @@ void PageView::wheelEvent(QWheelEvent* e) {
   QAbstractScrollArea::wheelEvent(e);
 }
 
+// In a form field the letters are text, not the tools' one-letter shortcuts (E = eraser).
+bool PageView::event(QEvent* e) {
+  if (formActive_ && e->type() == QEvent::ShortcutOverride) {
+    auto* k = static_cast<QKeyEvent*>(e);
+    if (!(k->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) &&
+        (!k->text().isEmpty() || toFwlKey(k->key()) >= 0)) {
+      e->accept();
+      return true;
+    }
+  }
+  return QAbstractScrollArea::event(e);
+}
+
 void PageView::keyPressEvent(QKeyEvent* e) {
   if (e->key() == Qt::Key_F10 && e->modifiers() == Qt::ShiftModifier) {  // Qt maps only the Menu key
     QContextMenuEvent ce(QContextMenuEvent::Keyboard, {}, mapToGlobal(QPoint()));

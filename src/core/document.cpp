@@ -429,6 +429,8 @@ struct Document::FileSource : FPDF_FILEACCESS {
   uint64_t delivered = 0;  // bytes handed to PDFium since the document was (re)opened
   uint64_t reads = 0;      // and in how many requests (for the performance log)
   mutable uint64_t diskReads = 0;  // of which this many were read from the file
+  bool skipCopy = false;     // recoveryBytes(): see getBlock
+  uint64_t copyPos = 0;
 #ifndef _WIN32
   int64_t mtimeNs = 0;  // at open: see unchanged()
 #endif
@@ -589,6 +591,13 @@ struct Document::FileSource : FPDF_FILEACCESS {
   }
   static int getBlock(void* param, unsigned long pos, unsigned char* buf, unsigned long n) {
     auto* fs = static_cast<FileSource*>(param);
+    // An incremental save starts by copying the file from end to end, 4 KB at a time.
+    // recoveryBytes() drops that copy, so it need not be read (from the second block on: the
+    // run of reads that goes on where the last one ended is the copy).
+    if (fs->skipCopy && pos == fs->copyPos && n == std::min<uint64_t>(4096, fs->size - pos)) {
+      fs->copyPos += n;
+      if (pos > 0) return 1;
+    }
     fs->delivered += n;
     ++fs->reads;
     return fs->readAt(pos, buf, n) ? 1 : 0;
@@ -922,12 +931,20 @@ std::vector<const void*> Document::outlineChildHandles(const void* parent) const
 namespace {
 struct BufferWriter : FPDF_FILEWRITE {
   std::vector<uint8_t>* out;
+  uint64_t pos = 0, skip = 0;  // `out` gets what comes after the first `skip` bytes
 };
 int writeBlock(FPDF_FILEWRITE* self, const void* data, unsigned long size) {
   auto* w = static_cast<BufferWriter*>(self);
   const auto* p = static_cast<const uint8_t*>(data);
-  w->out->insert(w->out->end(), p, p + size);
+  const uint64_t drop = w->pos < w->skip ? std::min<uint64_t>(size, w->skip - w->pos) : 0;
+  w->out->insert(w->out->end(), p + drop, p + size);
+  w->pos += size;
   return 1;
+}
+// The size of the file and some for the changes: a big document is not copied (and does not
+// take twice the memory) while the buffer doubles.
+void reserveFor(std::vector<uint8_t>* out, uint64_t fileSize) {
+  out->reserve(size_t(fileSize + fileSize / 32 + (uint64_t(1) << 20)));
 }
 }  // namespace
 
@@ -935,8 +952,7 @@ std::vector<uint8_t> Document::saveToMemory(bool incremental) {
   // Make sure in-progress form edits are committed.
   if (form_) FORM_ForceToKillFocus(form_);
   std::vector<uint8_t> out;
-  // About the size of the file: a big document is not copied while the buffer doubles.
-  out.reserve(size_t(src_ ? src_->size : data_.size()) + (size_t(1) << 16));
+  reserveFor(&out, src_ ? src_->size : data_.size());
   BufferWriter w;
   w.version = 1;
   w.WriteBlock = writeBlock;
@@ -945,6 +961,30 @@ std::vector<uint8_t> Document::saveToMemory(bool incremental) {
   // redacted text, field values, notes) in the file: always rewrite it then.
   const bool inc = incremental && !fullSaveOnly_;
   if (!FPDF_SaveAsCopy(doc_, &w, inc ? FPDF_INCREMENTAL : FPDF_NO_INCREMENTAL)) out.clear();
+  return out;
+}
+
+std::vector<uint8_t> Document::recoveryBytes(bool* addedOnly) {
+  std::vector<uint8_t> out;
+  const bool update = !fullSaveOnly_ && (src_ || !data_.empty());
+  // Bytes before %PDF- are not copied by PDFium, so the added part would not start at the end of
+  // the file's size: such a file is copied whole.
+  char head[5] = {};
+  *addedOnly = *addedOnly && update && isStreamed() && src_->unchanged() &&
+               src_->readAt(0, head, 5) && std::memcmp(head, "%PDF-", 5) == 0;
+  BufferWriter w;
+  w.version = 1;
+  w.WriteBlock = writeBlock;
+  w.out = &out;
+  if (*addedOnly) {
+    w.skip = src_->size;
+    src_->skipCopy = true;
+    src_->copyPos = 0;
+  } else {
+    reserveFor(&out, src_ ? src_->size : data_.size());
+  }
+  if (!FPDF_SaveAsCopy(doc_, &w, update ? FPDF_INCREMENTAL : FPDF_NO_INCREMENTAL)) out.clear();
+  if (src_) src_->skipCopy = false;
   return out;
 }
 

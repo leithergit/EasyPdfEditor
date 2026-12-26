@@ -169,6 +169,7 @@ class PageView : public QAbstractScrollArea {
   // form repaints reach both. nullptr = no split.
   void setPeer(PageView* v);
   PageView* peer() const { return peer_; }
+  bool typingInForm() const { return formActive_; }  // a form field has the focus
   // Room for rulers along the top and left (ruler.h); 0 = none.
   void setRulerMargins(int px) { setViewportMargins(px, px, 0, 0); }
 
@@ -209,6 +210,7 @@ class PageView : public QAbstractScrollArea {
   void mouseReleaseEvent(QMouseEvent*) override;
   void mouseDoubleClickEvent(QMouseEvent*) override;
   void wheelEvent(QWheelEvent*) override;
+  bool event(QEvent*) override;
   void keyPressEvent(QKeyEvent*) override;
   void contextMenuEvent(QContextMenuEvent*) override;
   void inputMethodEvent(QInputMethodEvent*) override;

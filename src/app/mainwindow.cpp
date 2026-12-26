@@ -110,7 +110,8 @@ QMessageBox::StandardButton askToSave(QWidget* parent, const QString& text, cons
 }  // namespace
 
 QString DocumentTab::name() const {
-  return path.isEmpty() ? MainWindow::tr("Untitled") : QFileInfo(path).fileName();
+  if (path.isEmpty()) return title.isEmpty() ? MainWindow::tr("Untitled") : title;
+  return QFileInfo(path).fileName();
 }
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -169,6 +170,7 @@ void MainWindow::setAnnotColor(const QColor& c) {
 
 MainWindow::~MainWindow() {
   sidebar_->setDocument(nullptr);
+  for (const auto& t : docs_) recovery_->remove(&t->recovery);
   docs_.clear();  // each tab deletes its view before its document
 }
 
@@ -234,6 +236,10 @@ void MainWindow::buildUi() {
     return a;
   };
   ctx_.open = act(file, tr("&Open..."), &MainWindow::open, QKeySequence::Open, "open", false);
+  QMenu* recent = file->addMenu(tr("Open &Recent"));
+  recent->setToolTipsVisible(true);
+  recent->addAction(tr("No Recent Files"))->setEnabled(false);
+  connect(recent, &QMenu::aboutToShow, this, [this, recent] { fillRecentMenu(recent); });
   act(file, tr("New from &Images..."), &MainWindow::createFromImages, {}, {}, false);
   act(file, tr("Con&vert Office File to PDF..."), &MainWindow::convertToPdf, {}, {}, false);
   act(file, tr("&Close"), [this] { closeTab(currentIndex()); }, QKeySequence::Close);
@@ -241,6 +247,7 @@ void MainWindow::buildUi() {
   act(file, tr("&Save"), &MainWindow::save, QKeySequence::Save, "save");
   act(file, tr("Save &As..."), &MainWindow::saveAs, QKeySequence::SaveAs);
   act(file, tr("Save &Optimized Copy..."), &MainWindow::saveOptimized);
+  addAutosaveMenu(file);
   file->addSeparator();
   act(file, tr("&Protect with Password..."), &MainWindow::protect, {}, "lock");
   act(file, tr("&Remove Password..."), &MainWindow::removePassword, {}, "unlock");
@@ -557,7 +564,7 @@ void MainWindow::buildUi() {
   connect(sidebar_, &Sidebar::aboutToModify, this, [this] { snapshot(); });
   connect(sidebar_, &Sidebar::modified, this, [this] {
     if (!cur_) return;
-    cur_->dirty = true;
+    markDirty(cur_);
     updateTitle();
     updateActions();
   });
@@ -639,6 +646,7 @@ DocumentTab* MainWindow::addTab(std::unique_ptr<Document> doc, const QString& pa
   DocumentTab* t = tab.get();
   t->doc = std::move(doc);
   t->path = path;
+  t->disk = DiskState::of(path);
   if (docs_.empty() && !view_->document()) {
     t->view = view_;  // the spare view of the empty window
   } else {
@@ -728,6 +736,7 @@ bool MainWindow::closeTab(int index) {
     setCurrentIndex(index);  // show what the question is about
     if (!maybeSave(t)) return false;
   }
+  recovery_->remove(&t->recovery);  // saved, or not wanted
   removeSplit(t);
   if (tabs_->count() == 1) {  // keep its view as the spare of the empty window
     view_->setDocument(nullptr);
@@ -789,6 +798,7 @@ bool MainWindow::openFile(const QString& path) {
   if (t0 >= 0) ps.detail(QString("%1 bytes").arg(QFileInfo(path).size()).toStdString());
   if (int i = tabOfFile(path); i >= 0) {
     setCurrentIndex(i);  // already open: show it
+    addRecent(path);
     return true;
   }
   std::string err;
@@ -816,10 +826,62 @@ bool MainWindow::openFile(const QString& path) {
   }
   view_->notePaintAfter(t0);  // logs when the first page is on screen
   QSettings().setValue("lastDir", QFileInfo(path).absolutePath());
+  addRecent(path);
   const QString xfa = xfaNotice(*cur_->doc);  // cheap: one PDFium call, no XFA parsing
   if (!xfa.isEmpty()) statusBar()->showMessage(xfa, 15000);
   else statusBar()->showMessage(tr("Opened %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(cur_->doc->pageCount()), 4000);
   return true;
+}
+
+// ---------------------------------------------------------------- recent files (0.7.9)
+void MainWindow::addRecent(const QString& path) {
+  constexpr int kMax = 10;
+  const QString file = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+  QSettings s;
+  QStringList list = s.value("recentFiles").toStringList();
+  list.removeIf([&](const QString& p) { return p.compare(file, kPathCase) == 0; });
+  list.prepend(file);
+  s.setValue("recentFiles", list.mid(0, kMax));
+}
+
+// Filled each time it opens. No look at the disk: a network drive that is gone would hold up
+// the menu; a missing file is reported when it is chosen.
+void MainWindow::fillRecentMenu(QMenu* m) {
+  m->clear();
+  const QStringList list = QSettings().value("recentFiles").toStringList();
+  int n = 0;
+  for (const QString& p : list) {
+    const QString full = QDir::toNativeSeparators(p);
+    const QFontMetrics fm(m->font());
+    QString text = fm.elidedText(QFileInfo(p).fileName(), Qt::ElideMiddle, 320) + QString::fromUtf8("  –  ") +
+                   fm.elidedText(QDir::toNativeSeparators(QFileInfo(p).path()), Qt::ElideMiddle, 320);
+    text.replace('&', "&&");
+    ++n;
+    QAction* a = m->addAction((n < 10 ? "&" + QString::number(n) : QString("1&0")) + "  " + text);
+    a->setToolTip(full);
+    connect(a, &QAction::triggered, this, [this, p] { openRecent(p); });
+  }
+  if (list.isEmpty()) {
+    m->addAction(tr("No Recent Files"))->setEnabled(false);
+    return;
+  }
+  m->addSeparator();
+  connect(m->addAction(tr("&Clear List")), &QAction::triggered, this, [] { QSettings().remove("recentFiles"); });
+}
+
+void MainWindow::openRecent(const QString& path) {
+  if (QFileInfo::exists(path)) {
+    openFile(path);
+    return;
+  }
+  if (QMessageBox::question(this, tr("Open Recent"),
+                            tr("%1 was moved, renamed or deleted, or its drive is not connected.\n\nRemove it from the list?")
+                                .arg(QDir::toNativeSeparators(path))) != QMessageBox::Yes)
+    return;
+  QSettings s;
+  QStringList list = s.value("recentFiles").toStringList();
+  list.removeAll(path);
+  s.setValue("recentFiles", list);
 }
 
 void MainWindow::openFiles(const QStringList& paths) {
@@ -853,7 +915,7 @@ void MainWindow::snapshot(DocumentTab* t) {
 void MainWindow::afterEdit(int page, DocumentTab* t) {
   if (!t) t = cur_;
   if (!t) return;
-  t->dirty = true;
+  markDirty(t);
   if (PageView* o = t->view ? t->view->peer() : nullptr) {  // split: the edit shows in both
     t->view->invalidatePage(page);
     o->invalidatePage(page);
@@ -870,7 +932,7 @@ void MainWindow::afterEdit(int page, DocumentTab* t) {
 
 void MainWindow::afterStructureChange(int gotoPage) {
   if (!cur_) return;
-  cur_->dirty = true;
+  markDirty(cur_);
   int cur = gotoPage >= 0 ? gotoPage : view_->currentPage();
   view_->setDocument(cur_->doc.get(), true);
   if (PageView* o = view_->peer()) o->setDocument(cur_->doc.get(), true);
@@ -981,36 +1043,61 @@ bool MainWindow::save() {
                               "and the signatures will no longer be valid. Save anyway?", nullptr, sigs).arg(cur_->name()),
                            QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
-  Bytes out = d.saveToMemory(sigs > 0);
-  // A static XFA form: copy the filled field values into its XFA data too, so Adobe Reader
-  // (which shows the XFA data) agrees with what was filled in here. Not on signed files: the
-  // qpdf rewrite would break the signatures.
-  if (sigs == 0 && xfaKind(d) == XfaKind::Static) {
-    Bytes synced;
-    if (syncXfaData(out, d.password(), &synced)) out = std::move(synced);
-  }
-  Document::releaseFile(cur_->path.toStdString());  // Windows: the open file cannot be replaced
-  QSaveFile f(cur_->path);  // a failed write leaves the old file as it was
-  if (out.empty() || !f.open(QIODevice::WriteOnly) ||
-      f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) != qint64(out.size()) || !f.commit()) {
+  if (!writeDocument(cur_)) {
     QMessageBox::critical(this, tr("Save"), tr("Cannot write %1").arg(QDir::toNativeSeparators(cur_->path)));
     return false;
   }
-  d.setModified(false);
-  cur_->dirty = false;
+  addRecent(cur_->path);
   updateTitle();
   statusBar()->showMessage(tr("Saved %1").arg(cur_->path), 4000);
   return true;
 }
 
+void MainWindow::settled(DocumentTab* t) {
+  t->dirty = false;
+  t->kept = t->edits;
+  t->disk = DiskState::of(t->path);
+  recovery_->remove(&t->recovery);
+}
+
+bool MainWindow::writeDocument(DocumentTab* t) {
+  Document& d = *t->doc;
+  const bool isSigned = d.signatureCount() > 0;
+  Bytes out = d.saveToMemory(isSigned);
+  // A static XFA form: copy the filled field values into its XFA data too, so Adobe Reader
+  // (which shows the XFA data) agrees with what was filled in here. Not on signed files: the
+  // qpdf rewrite would break the signatures.
+  if (!isSigned && xfaKind(d) == XfaKind::Static) {
+    Bytes synced;
+    if (syncXfaData(out, d.password(), &synced)) out = std::move(synced);
+  }
+  Document::releaseFile(t->path.toStdString());  // Windows: the open file cannot be replaced
+  QSaveFile f(t->path);  // a failed write leaves the old file as it was
+  if (out.empty() || !f.open(QIODevice::WriteOnly) ||
+      f.write(reinterpret_cast<const char*>(out.data()), qint64(out.size())) != qint64(out.size()) || !f.commit())
+    return false;
+  d.setModified(false);
+  settled(t);
+  updateTabText(t);
+  updateTitle();
+  return true;
+}
+
 bool MainWindow::saveAs() {
   if (!cur_) return false;
-  QString path = QFileDialog::getSaveFileName(this, tr("Save As"), cur_->path.isEmpty() ? QSettings().value("lastDir").toString() : cur_->path,
+  QString start = cur_->path;
+  if (start.isEmpty()) {
+    start = QSettings().value("lastDir").toString();
+    if (!cur_->title.isEmpty()) start = QDir(start).filePath(cur_->title);
+  }
+  QString path = QFileDialog::getSaveFileName(this, tr("Save As"), start,
                                               tr("PDF files (*.pdf)"));
   if (path.isEmpty()) return false;
   if (!path.endsWith(".pdf", Qt::CaseInsensitive)) path += ".pdf";
-  cur_->path = path;
-  return save();
+  const QString before = std::exchange(cur_->path, path);
+  if (save()) return true;
+  cur_->path = before;  // not written: later saves (auto-save too) go on with the old file
+  return false;
 }
 
 void MainWindow::saveOptimized() {
@@ -1091,7 +1178,7 @@ void MainWindow::createFromImages() {
     }
   }
   addTab(std::move(d), {});  // a new, untitled tab
-  cur_->dirty = true;
+  markDirty(cur_);
   updateTitle();
 }
 
@@ -1146,7 +1233,7 @@ void MainWindow::undo() {
   auto d = Document::openMemory(std::move(bytes), cur_->doc->password());
   if (!d) return;
   setDocument(std::move(d), cur_->path, true);
-  cur_->dirty = true;
+  markDirty(cur_);
   updateTitle();
 }
 
@@ -1156,7 +1243,7 @@ void MainWindow::redo() {
   auto d = Document::openMemory(std::move(bytes), cur_->doc->password());
   if (!d) return;
   setDocument(std::move(d), cur_->path, true);
-  cur_->dirty = true;
+  markDirty(cur_);
   updateTitle();
 }
 

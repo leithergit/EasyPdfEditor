@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
-| `src/core/easypdf/document.h` | 19 | 159 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
+| `src/core/easypdf/document.h` | 19 | 160 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
 | `src/core/easypdf/ocr.h` | 4 | 8 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/perflog.h` | 1 | 8 | Opt-in performance log: how long each step of opening, laying out and showing a… |
 | `src/core/easypdf/plugins.h` | 2 | 9 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
@@ -32,15 +32,16 @@
 | `src/core/easypdf/structure.h` | 16 | 20 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
 | `src/core/easypdf/xfa.h` | 4 | 10 | EasyPdf Editor - XFA forms without an XFA engine (no V8). |
 | `src/app/appicon.h` | 0 | 1 | Application icon from the Qt resource added by cmake/AppIcon.cmake (easypdf_add… |
+| `src/app/autosave.h` | 3 | 12 |  |
 | `src/app/convertdialogs.h` | 0 | 6 | EasyPdf Editor - dialogs for the "office" (Office <-> PDF) and "xfa" plugins. |
 | `src/app/dialogs.h` | 1 | 9 |  |
 | `src/app/doctabs.h` | 1 | 12 | Document tabs drawn like a browser's tab strip: tabs with rounded top corners o… |
 | `src/app/engineguard.h` | 1 | 1 | EasyPdf Editor - the GUI side of the PDFium lock (easypdf::engineMutex). |
 | `src/app/icons.h` | 0 | 6 |  |
 | `src/app/instance.h` | 0 | 3 |  |
-| `src/app/mainwindow.h` | 2 | 17 |  |
+| `src/app/mainwindow.h` | 2 | 18 |  |
 | `src/app/ocrdialogs.h` | 0 | 3 | OCR dialogs (Document > OCR). |
-| `src/app/pageview.h` | 6 | 107 |  |
+| `src/app/pageview.h` | 6 | 109 |  |
 | `src/app/pluginmanager.h` | 0 | 2 | EasyPdf Editor - the Plugins window: lists the optional plugins, downloads them… |
 | `src/app/propertypanel.h` | 3 | 26 | The right-side "Properties" panel (0.5): edits the selected annotation live, or… |
 | `src/app/ruler.h` | 3 | 24 |  |
@@ -53,7 +54,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 79 个命令 | easypdf-cli 命令行命令 |
 
-合计：91 个类型，588 个函数，79 个命令行命令。
+合计：94 个类型，604 个函数，79 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -163,7 +164,8 @@
 |---|---|---|---|
 | `saveToMemory` | Document | `std::vector<uint8_t> saveToMemory(bool incremental = false)` | `incremental` is ignored (a full rewrite is done) once needsFullSave() is true: an incremental update would keep every original object, e.g. redacted text. |
 | `save` | Document | `bool save(const std::string& path, bool incremental = false, std::string* error = nullptr)` | （同上） |
-| `needsFullSave` | Document | `bool needsFullSave() const` | （同上） |
+| `recoveryBytes` | Document | `std::vector<uint8_t> recoveryBytes(bool* addedOnly)` | 0.7.9 (auto-save): the document as it is now, for a recovery copy. Written as an incremental update, so the cost follows what was loaded and changed, not the size of the file. With `*addedOnly` set, a streamed document gives only the bytes such an update adds to its file, and the file is not read; it is cleared when the result is a whole document after all (in memory, new, or needsFullSave()). Unlike saveToMemory() it leaves the form field that is being typed in alone: its new text is in the copy once the field is left. |
+| `needsFullSave` | Document | `bool needsFullSave() const` |  |
 | `signatureCount` | Document | `int signatureCount()` | signature fields with a value (cheap: PDFium only) |
 | `requireFullSave` | Document | `void requireFullSave()` | set by redact(); for other destructive ops |
 | `clone` | Document | `std::unique_ptr<Document> clone()` | via save+reload (used for undo snapshots) |
@@ -628,6 +630,26 @@
 |---|---|---|---|
 | `easypdfAppIcon` | (全局) | `inline QIcon easypdfAppIcon()` |  |
 
+## src/app/autosave.h
+
+| 名称 | 所属 | 签名 | 说明 |
+|---|---|---|---|
+| `DiskState` | (全局) | `struct DiskState { size, time }` | Size and time of a file on disk: tells whether another program changed it. size -1 = none. |
+| `of` | DiskState | `static DiskState of(const QString& path)` |  |
+| `operator==` | DiskState | `bool operator==(const DiskState& o) const` |  |
+| `RecoveryCopy` | (全局) | `struct RecoveryCopy { file, path, name, disk, addedOnly, time }` | Recovery copies of changed documents (0.7.9): what auto-save keeps so that a crash or a power cut does not lose the changes. They live in the user's local data folder, one file each, and go away when the document is saved or closed: only a crash leaves one behind. File: "EPRC1\n", one line of JSON (RecoveryCopy), then the document's bytes. |
+| `RecoveryStore` | (全局) | `class RecoveryStore` |  |
+| `RecoveryStore` | RecoveryStore | `RecoveryStore()` | [构造] |
+| `~RecoveryStore` | RecoveryStore | `~RecoveryStore()` | [析构] waits for the writer |
+| `dir` | RecoveryStore | `static QString dir()` |  |
+| `write` | RecoveryStore | `void write(RecoveryCopy* c, std::vector<uint8_t>&& data)` | Writes the copy in the background; an empty c.file gets a new name. Not while busy(). |
+| `busy` | RecoveryStore | `bool busy() const` |  |
+| `takeFailure` | RecoveryStore | `bool takeFailure()` | the last write failed (told once) |
+| `remove` | RecoveryStore | `void remove(QString* file)` | deletes the copy (if any) and clears the name |
+| `leftovers` | RecoveryStore | `QList<RecoveryCopy> leftovers()` | Copies left by a run that ended without closing its documents. |
+| `adopt` | RecoveryStore | `bool adopt(RecoveryCopy* c)` | a left-over copy becomes this run's |
+| `read` | RecoveryStore | `static std::vector<uint8_t> read(const RecoveryCopy& c)` | The document's bytes, joined with its file for `addedOnly`. Empty: cannot be read. |
+
 ## src/app/convertdialogs.h
 
 > EasyPdf Editor - dialogs for the "office" (Office <-> PDF) and "xfa" plugins. Free functions, so the main window only adds menu actions that call them. Everything runs on the GUI thread (PDFium is not thread-safe); a progress dialog keeps the window alive.
@@ -708,7 +730,7 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `DocumentTab` | (全局) | `struct DocumentTab { doc, history, path, dirty, view, search, findText }` | One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are shared by the window and follow the current tab. |
+| `DocumentTab` | (全局) | `struct DocumentTab { doc, history, path, dirty, view, search, findText, title, disk, recovery, edits, kept, keptTyping, told }` | One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are shared by the window and follow the current tab. |
 | `~DocumentTab` | DocumentTab | `~DocumentTab()` | [析构] The view holds a raw pointer to doc: it goes first. Closing the document's pages can still report form repaints (a focused field), which must not reach the deleted view. |
 | `name` | DocumentTab | `QString name() const` | file name, or "Untitled" |
 | `MainWindow` | (全局) | `class MainWindow : public QMainWindow` |  |
@@ -716,6 +738,7 @@
 | `~MainWindow` | MainWindow | `~MainWindow() override` | [析构] |
 | `openFile` | MainWindow | `bool openFile(const QString& path)` | Opens `path` in a new tab, or shows its tab when it is already open. |
 | `openFiles` | MainWindow | `void openFiles(const QStringList& paths)` | one tab each; waits while a dialog is open |
+| `offerRecovery` | MainWindow | `void offerRecovery()` | at start: asks about copies a crashed run left behind (autosave.cpp) |
 | `currentTab` | MainWindow | `DocumentTab* currentTab() const` | Tabs. Every action works on the current tab; plugin dialogs take *currentDoc(). |
 | `currentDoc` | MainWindow | `easypdf::Document* currentDoc() const` |  |
 | `tabCount` | MainWindow | `int tabCount() const` |  |
@@ -826,6 +849,7 @@
 | `pinnedPages` | PageView | `void pinnedPages(std::vector<int>* keep) const` | Pages this view needs parsed: the visible ones +-2 and those holding its state. |
 | `setPeer` | PageView | `void setPeer(PageView* v)` | Split view: the other view on the same document. Trimming keeps its pinned pages too, and form repaints reach both. nullptr = no split. |
 | `peer` | PageView | `PageView* peer() const` | （同上） |
+| `typingInForm` | PageView | `bool typingInForm() const` | a form field has the focus |
 | `setRulerMargins` | PageView | `void setRulerMargins(int px)` | Room for rulers along the top and left (ruler.h); 0 = none. |
 | `selectedAnnotPage` | PageView | `int selectedAnnotPage() const` | ---- Annotation selection (0.5, Properties panel). Kept as page + index, so it survives page trimming; each tab's view keeps its own. |
 | `selectedAnnotIndex` | PageView | `int selectedAnnotIndex() const` | （同上） |
@@ -851,6 +875,7 @@
 | `mouseReleaseEvent` | PageView | `void mouseReleaseEvent(QMouseEvent*) override` | [受保护] |
 | `mouseDoubleClickEvent` | PageView | `void mouseDoubleClickEvent(QMouseEvent*) override` | [受保护] |
 | `wheelEvent` | PageView | `void wheelEvent(QWheelEvent*) override` | [受保护] |
+| `event` | PageView | `bool event(QEvent*) override` | [受保护] |
 | `keyPressEvent` | PageView | `void keyPressEvent(QKeyEvent*) override` | [受保护] |
 | `contextMenuEvent` | PageView | `void contextMenuEvent(QContextMenuEvent*) override` | [受保护] |
 | `inputMethodEvent` | PageView | `void inputMethodEvent(QInputMethodEvent*) override` | [受保护] |
@@ -1421,7 +1446,7 @@
 | `utf16ToUtf8` | easypdf | `core/easypdf/document.h` | UTF helpers |
 | `utf8ToUtf16` | easypdf | `core/easypdf/document.h` | UTF helpers |
 
-### 表单（39）
+### 表单（41）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1455,6 +1480,7 @@
 | `Kind` | FieldSpec | `core/easypdf/structure.h` |  |
 | `peer` | PageView | `app/pageview.h` | Split view: the other view on the same document. |
 | `readSignatures` | easypdf | `core/easypdf/signature.h` | Lists the signature fields that hold a signature, in the order of the… |
+| `recoveryBytes` | Document | `core/easypdf/document.h` | 0.7.9 (auto-save): the document as it is now, for a recovery copy. |
 | `removeXfa` | easypdf | `core/easypdf/xfa.h` | Removes the XFA part (and NeedsRendering), leaving a plain AcroForm d… |
 | `resetForm` | Document | `core/easypdf/document.h` | clears text fields; returns count |
 | `run` | FormDialog | `app/dialogs.h` | adds OK / Cancel and shows the dialog modally; true when accepted |
@@ -1462,6 +1488,7 @@
 | `setPeer` | PageView | `app/pageview.h` | Split view: the other view on the same document. |
 | `syncXfaData` | easypdf | `core/easypdf/xfa.h` | Writes the AcroForm field values into the datasets packet (static XFA… |
 | `toolFields` | PropertyPanel | `app/propertypanel.h` | Creation-tool defaults, kept in the settings INI ("annotDefaults/<Too… |
+| `typingInForm` | PageView | `app/pageview.h` | a form field has the focus |
 | `xfa-info` | easypdf-cli | `cli/main.cpp` | XFA type, packets, AcroForm fields |
 | `xfaNotice` | (全局) | `app/convertdialogs.h` | One line for an info bar when doc is an XFA form, "" otherwise (cheap… |
 
@@ -1604,7 +1631,7 @@
 | `zoomIn` | PageView | `app/pageview.h` |  |
 | `zoomOut` | PageView | `app/pageview.h` |  |
 
-### 导出/转换（23）
+### 导出/转换（24）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1617,7 +1644,7 @@
 | `exportOfficeDialog` | (全局) | `app/convertdialogs.h` | Exports the PDF file at pdfPath (as saved on disk) to DOCX, XLSX, PPT… |
 | `exportXfaData` | easypdf | `core/easypdf/xfa.h` | The datasets packet (<xfa:datasets>...</xfa:datasets>), i.e. the form… |
 | `img2pdf` | easypdf-cli | `cli/main.cpp` | images to PDF |
-| `needsFullSave` | Document | `core/easypdf/document.h` | `incremental` is ignored (a full rewrite is done) once needsFullSave(… |
+| `needsFullSave` | Document | `core/easypdf/document.h` |  |
 | `officePluginAvailable` | easypdf | `core/easypdf/convert.h` | file check only; nothing is loaded |
 | `openMemory` | Document | `core/easypdf/document.h` | Linux / macOS stream every file; Windows reads files under 32 MB into… |
 | `releaseFreeMemory` | easypdf | `core/easypdf/document.h` | Hands freed heap memory back to the system (glibc malloc_trim, Window… |
@@ -1628,17 +1655,19 @@
 | `scheduleMemoryRelease` | PageView | `app/pageview.h` |  |
 | `sealCreateKey` | easypdf | `core/easypdf/signature.h` | New non-exportable key + self-signed certificate "CN=<commonName>" (w… |
 | `Transform` | easypdf | `core/easypdf/structure.h` | Serialise `doc`, run `fn`, and open the result. |
+| `write` | RecoveryStore | `app/autosave.h` | Writes the copy in the background; an empty c.file gets a new name. |
 | `WriteOptions` | Document | `core/easypdf/document.h` |  |
 | `xfa-export-data` | easypdf-cli | `cli/main.cpp` | save the form data (datasets packet) |
 | `xfaExportDataDialog` | (全局) | `app/convertdialogs.h` | Saves the XFA form data (datasets XML) of the PDF at pdfPath. |
 
-### 其他（256）
+### 其他（268）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
 | `aboutToModify` | PageView | `app/pageview.h` | [信号] take an undo snapshot now |
 | `activate` | ToolsPanel | `app/toolspanel.h` | what a click on the row does |
 | `addUnitActions` | ruler | `app/ruler.h` | The unit choices as radio items (the ruler's context menu, View > Rul… |
+| `adopt` | RecoveryStore | `app/autosave.h` | a left-over copy becomes this run's |
 | `appendSealLog` | easypdf | `core/easypdf/seallog.h` | Appends one line. |
 | `apply` | ruler | `app/ruler.h` |  |
 | `apply` | theme | `app/theme.h` | Apply (or re-apply at runtime) the light or dark look. |
@@ -1654,6 +1683,7 @@
 | `base32Encode` | easypdf | `core/easypdf/sealauth.h` | RFC 4648 Base32 (no padding); decoding ignores case, spaces, '-' and… |
 | `bates` | easypdf-cli | `cli/main.cpp` |  |
 | `begin` | starttrace | `app/starttrace.h` | Call first thing in main(); returns whether tracing is on. |
+| `busy` | RecoveryStore | `app/autosave.h` |  |
 | `Bytes` | easypdf | `core/easypdf/structure.h` |  |
 | `Bytes` | easypdf | `core/easypdf/xfa.h` |  |
 | `bytes` | History | `core/easypdf/document.h` | held by undo and redo steps |
@@ -1683,7 +1713,9 @@
 | `detach` | easypdf-cli | `cli/main.cpp` | save an embedded file |
 | `detach` | ruler | `app/ruler.h` |  |
 | `detachFromFile` | Document | `core/easypdf/document.h` | Reads the rest of the file into memory and closes it; later reads com… |
+| `dir` | RecoveryStore | `app/autosave.h` |  |
 | `diskReads` | Document | `core/easypdf/document.h` | of those, how many went to the file (the rest were cached) |
+| `DiskState` | (全局) | `app/autosave.h` | Size and time of a file on disk: tells whether another program change… |
 | `DocTabBar` | (全局) | `app/doctabs.h` |  |
 | `Document` | easypdf | `core/easypdf/document.h` |  |
 | `document` | PageView | `app/pageview.h` | keepPosition: stay where the view is (also across setDocument(nullptr… |
@@ -1731,6 +1763,7 @@
 | `Kind` | SelFrame | `app/pageview.h` |  |
 | `kindName` | PropertyPanel | `app/propertypanel.h` |  |
 | `lastMeasurement` | PageView | `app/pageview.h` | Measure tool: last measured distance in points; label "12.3 pt 4.3 mm… |
+| `leftovers` | RecoveryStore | `app/autosave.h` | Copies left by a run that ended without closing its documents. |
 | `line` | easypdf-cli | `cli/main.cpp` |  |
 | `LineEnd` | easypdf | `core/easypdf/annotprops.h` |  |
 | `LineStyle` | easypdf | `core/easypdf/annotprops.h` |  |
@@ -1761,8 +1794,10 @@
 | `normalized` | RectF | `core/easypdf/document.h` |  |
 | `notify` | EasyApplication | `app/engineguard.h` |  |
 | `nowUs` | easypdf::perf | `core/easypdf/perflog.h` | monotonic microseconds |
+| `of` | DiskState | `app/autosave.h` |  |
 | `of` | ruler | `app/ruler.h` | The rulers of `v` (nullptr when it has none). |
 | `offerPlugin` | (全局) | `app/pluginmanager.h` | A feature needs plugin `id` and it is missing: says `what`, offers to… |
+| `offerRecovery` | MainWindow | `app/mainwindow.h` | at start: asks about copies a crashed run left behind (autosave.cpp) |
 | `open` | Document | `core/easypdf/document.h` | Linux / macOS stream every file; Windows reads files under 32 MB into… |
 | `openFile` | MainWindow | `app/mainwindow.h` | Opens `path` in a new tab, or shows its tab when it is already open. |
 | `openFiles` | MainWindow | `app/mainwindow.h` | one tab each; waits while a dialog is open |
@@ -1788,12 +1823,16 @@
 | `PropertyPanel` | (全局) | `app/propertypanel.h` |  |
 | `props` | PropertyPanel | `app/propertypanel.h` | Fills the widgets; only the fields in p.fields are shown. |
 | `push` | History | `core/easypdf/document.h` | state *before* an edit |
+| `read` | RecoveryStore | `app/autosave.h` | The document's bytes, joined with its file for `addedOnly`. |
 | `readSealInfo` | easypdf | `core/easypdf/sealauth.h` | The clear part of a seal file (no key needed). verify: also check the… |
 | `readSealLog` | easypdf | `core/easypdf/seallog.h` | Reads every line (oldest first) and checks the chain: *firstBad = ind… |
+| `RecoveryCopy` | (全局) | `app/autosave.h` | Recovery copies of changed documents (0.7.9): what auto-save keeps so… |
+| `RecoveryStore` | (全局) | `app/autosave.h` |  |
 | `RectF` | easypdf | `core/easypdf/document.h` |  |
 | `redo` | History | `core/easypdf/document.h` |  |
 | `reload` | Document | `core/easypdf/document.h` | false (nothing changed) when !canReload() |
 | `reloadCount` | Document | `core/easypdf/document.h` |  |
+| `remove` | RecoveryStore | `app/autosave.h` | deletes the copy (if any) and clears the name |
 | `remove` | easypdf::store | `core/easypdf/pluginstore.h` | Removes the plugin's folder from installDir() (or, when loaded on Win… |
 | `rowCount` | ToolsPanel | `app/toolspanel.h` | The rows shown now: the tools, or the actions of the open tool. |
 | `Ruler` | ruler | `app/ruler.h` | One strip. Paints from its view's layout (never the document), so it… |
@@ -1855,6 +1894,7 @@
 | `systemPrefersDark` | theme | `app/theme.h` | True when the OS asks for dark mode (QStyleHints::colorScheme, Qt >=… |
 | `tabAt` | MainWindow | `app/mainwindow.h` |  |
 | `tabCount` | MainWindow | `app/mainwindow.h` |  |
+| `takeFailure` | RecoveryStore | `app/autosave.h` | the last write failed (told once) |
 | `targetIndex` | PropertyPanel | `app/propertypanel.h` |  |
 | `targetTool` | PropertyPanel | `app/propertypanel.h` |  |
 | `templateDir` | PropertyPanel | `app/propertypanel.h` |  |

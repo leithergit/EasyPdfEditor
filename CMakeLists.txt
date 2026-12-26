@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(EasyPdfEditor VERSION 0.7.8 LANGUAGES C CXX)
+project(EasyPdfEditor VERSION 0.7.9 LANGUAGES C CXX)
 include(cmake/AppIcon.cmake)
 include(cmake/DelayLoad.cmake)
 
@@ -136,7 +136,7 @@ set(CMAKE_BUILD_RPATH "${PDFIUM_DIR}/lib")
 # paths, so build them for size; rendering, the page view and the core keep
 # the release optimisation level.
 if(NOT MSVC)
-  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp
+  set_source_files_properties(src/cli/main.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/autosave.cpp src/app/autosave.h
     src/app/sidebar.cpp src/app/icons.cpp src/app/theme.cpp src/app/main.cpp src/app/starttrace.cpp
     src/app/instance.cpp src/app/splitview.cpp src/app/ruler.cpp src/app/propertypanel.cpp
     src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
@@ -174,7 +174,7 @@ if(EASYPDF_BUILD_GUI)
   endif()
   qt_add_executable(easypdf
     src/app/main.cpp
-    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/dialogs.h
+    src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/autosave.cpp src/app/autosave.h src/app/dialogs.h
     src/app/signdialogs.cpp src/app/signdialogs.h
     src/app/convertdialogs.cpp src/app/convertdialogs.h
     src/app/pageview.cpp src/app/pageview.h
@@ -378,7 +378,7 @@ if(EASYPDF_BUILD_TESTS)
       src/app/pageview.cpp src/app/pageview.h src/app/sidebar.cpp src/app/sidebar.h
       src/app/splitview.cpp src/app/splitview.h src/app/ruler.cpp src/app/ruler.h
       src/app/propertypanel.cpp src/app/propertypanel.h
-      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/dialogs.h
+      src/app/mainwindow.cpp src/app/mainwindow.h src/app/docdialogs.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/autosave.cpp src/app/autosave.h src/app/dialogs.h
       src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp src/app/instance.h
       src/app/sealdialogs.cpp src/app/sealdialogs.h ${EASYPDF_QR_SOURCES}
       src/app/icons.cpp src/app/icons.h
@@ -391,7 +391,7 @@ if(EASYPDF_BUILD_TESTS)
     # easypdf-bench big.pdf: open-time measurements for large files (not installed, not a test).
     qt_add_executable(easypdf-bench tests/bench_open.cpp src/app/convertdialogs.cpp
       src/app/pageview.cpp src/app/propertypanel.cpp src/app/sidebar.cpp src/app/mainwindow.cpp src/app/docdialogs.cpp
-      src/app/splitview.cpp src/app/ruler.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp
+      src/app/splitview.cpp src/app/ruler.cpp src/app/pluginactions.cpp src/app/pluginmanager.cpp src/app/autosave.cpp src/app/autosave.h src/app/signdialogs.cpp src/app/ocrdialogs.cpp src/app/instance.cpp
       src/app/sealdialogs.cpp ${EASYPDF_QR_SOURCES}
       src/app/doctabs.cpp src/app/toolspanel.cpp src/app/toolsactions.cpp
       src/app/icons.cpp src/app/theme.cpp)

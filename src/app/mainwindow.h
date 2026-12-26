@@ -5,11 +5,13 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QSpinBox>
 #include <QToolButton>
 #include <memory>
 #include <vector>
 
+#include "autosave.h"
 #include "easypdf/document.h"
 #include "easypdf/structure.h"
 #include "pageview.h"
@@ -21,6 +23,7 @@ class QSplitter;
 class PropertyPanel;
 class QStackedWidget;
 class QTabBar;
+class QTimer;
 class ToolsPanel;
 
 // One open PDF: everything that differs between tabs. The sidebar, toolbar and find field are
@@ -34,6 +37,13 @@ struct DocumentTab {
                               // (split view: the active pane; view->peer() is the other one)
   TextSearch search;          // the last find in this document
   QString findText;           // what the find field showed for it
+  QString title;              // name of an untitled document (a recovered one)
+  // Auto-save (autosave.cpp).
+  DiskState disk;             // the file at `path` when it was opened or last saved
+  QString recovery;           // its recovery copy, if there is one
+  int edits = 0;              // counts the changes; `kept` = the ones a copy holds
+  int kept = 0, keptTyping = 0;  // keptTyping: copied while a form field was being typed in
+  bool told = false;          // why it is not saved in place was said once
   // The view holds a raw pointer to doc: it goes first. Closing the document's pages can still
   // report form repaints (a focused field), which must not reach the deleted view.
   ~DocumentTab() {
@@ -52,6 +62,7 @@ class MainWindow : public QMainWindow {
   // Opens `path` in a new tab, or shows its tab when it is already open.
   bool openFile(const QString& path);
   void openFiles(const QStringList& paths);  // one tab each; waits while a dialog is open
+  void offerRecovery();  // at start: asks about copies a crashed run left behind (autosave.cpp)
 
   // Tabs. Every action works on the current tab; plugin dialogs take *currentDoc().
   DocumentTab* currentTab() const { return cur_; }
@@ -112,6 +123,21 @@ class MainWindow : public QMainWindow {
   void updateTitle();
   void updateActions();
   bool maybeSave(DocumentTab* t);
+  // Writes `t` to its file as Save does, without questions or messages; false = file unchanged.
+  bool writeDocument(DocumentTab* t);
+  void settled(DocumentTab* t);  // its file now holds all of it
+  // Every change to a document goes through here (starts the auto-save timer).
+  void markDirty(DocumentTab* t);
+  enum class Autosave { Off, Copy, File };  // QSettings "autosave"; Copy is the default
+  void addAutosaveMenu(QMenu* file);
+  void setAutosave(Autosave mode);
+  void autosave();
+  qint64 autosaveTab(DocumentTab* t, bool inField);  // the bytes written
+  bool recover(RecoveryCopy c);
+  // File > Open Recent: the last files opened or saved, newest first (QSettings "recentFiles").
+  void addRecent(const QString& path);
+  void fillRecentMenu(QMenu* m);
+  void openRecent(const QString& path);
   std::vector<int> targetPages() const;  // the context menu's page, sidebar selection or current
 
   // actions
@@ -216,6 +242,12 @@ class MainWindow : public QMainWindow {
   static constexpr QRgb kYellow = 0xffffcc00, kRed = 0xffff3b30, kBlue = 0xff007aff,
                         kBlack = 0xff000000;
   QStringList pendingOpen_;  // files handed over while a dialog was open
+  std::unique_ptr<RecoveryStore> recovery_;
+  QTimer* autosaveTimer_ = nullptr;
+  QElapsedTimer lastEdit_;
+  Autosave autosaveMode_ = Autosave::Copy;
+  int autosaveEvery_ = 30000, autosavePause_ = 30000;  // ms after a change; longer when slow
+  int autosaveWaits_ = 0;
   float strokeWidth_ = 2.0f;
   QList<QAction*> docActions_;
 

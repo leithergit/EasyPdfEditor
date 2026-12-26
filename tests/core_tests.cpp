@@ -801,3 +801,95 @@ int main() {
   initLibrary();
   return runAllTests();
 }
+
+// ---------------------------------------------------------------- auto-save copies (0.7.9)
+// The copy (with the file in front of it when it holds only the additions) opens as the
+// document that was open, and asks for the same password.
+static bool copyMatches(Document& d, const std::string& file, bool wantAdded, const std::string& pw = {}) {
+  bool added = wantAdded;
+  std::vector<uint8_t> copy = d.recoveryBytes(&added);
+  if (copy.empty()) return false;
+  if (added) {
+    const auto base = fileBytes(file);
+    copy.insert(copy.begin(), base.begin(), base.end());
+  }
+  std::string err;
+  bool needPw = false;
+  if (!pw.empty() && (Document::openMemory(copy, {}, &err, &needPw) || !needPw)) return false;
+  auto r = Document::openMemory(copy, pw, &err);
+  if (!r || r->pageCount() != d.pageCount()) return false;
+  for (int i = 0; i < d.pageCount(); ++i)
+    if (r->pageText(i) != d.pageText(i) || r->annotations(i).size() != d.annotations(i).size() ||
+        r->pageSize(i).width != d.pageSize(i).width)
+      return false;
+  return true;
+}
+
+TEST(recovery_copy) {
+  const std::string file = "t_recovery.pdf";
+  CHECK(makeTextDoc(4)->save(file));
+  for (const bool streamed : {false, true}) {
+    setStreamMinMb(streamed ? "0" : "32");
+    auto d = Document::open(file);
+    setStreamMinMb(nullptr);
+    CHECK(d && d->isStreamed() == streamed);
+    if (!d) return;
+    const auto before = fileBytes(file);
+    CHECK(d->addNote(0, {100, 100}, "note"));
+    bool added = true;
+    const auto first = d->recoveryBytes(&added);
+    CHECK(added == streamed && (added ? first.size() < before.size() + 4096 : first.size() > before.size()));
+    CHECK(copyMatches(*d, file, true) && copyMatches(*d, file, false));
+    d->addText(1, {72, 300}, "added later", 12, {0, 0, 0, 255});
+    CHECK(copyMatches(*d, file, true));
+    d->deletePages({2});
+    d->insertBlankPage(1, 300, 400);
+    CHECK(copyMatches(*d, file, true) && copyMatches(*d, file, false));
+    CHECK(fileBytes(file) == before);
+  }
+  // Redacted: the copy must not hold the old objects, so it is never "additions only".
+  setStreamMinMb("0");
+  auto d = Document::open(file);
+  setStreamMinMb(nullptr);
+  d->requireFullSave();
+  bool added = true;
+  CHECK(!d->recoveryBytes(&added).empty() && !added);
+  // Bytes before the header (mail gateways add some): PDFium leaves them out, so what it adds
+  // does not start at the file's size and the copy must be a whole one.
+  std::vector<uint8_t> lead(70, '\n');
+  for (uint8_t b : fileBytes(file)) lead.push_back(b);
+  const std::string led = "t_recovery_lead.pdf";
+  std::ofstream(led, std::ios::binary).write(reinterpret_cast<const char*>(lead.data()), std::streamsize(lead.size()));
+  setStreamMinMb("0");
+  d = Document::open(led);
+  setStreamMinMb(nullptr);
+  CHECK(d && d->addNote(0, {100, 100}, "note"));
+  added = true;
+  CHECK(d && copyMatches(*d, led, true) && !d->recoveryBytes(&added).empty() && !added);
+  // New, never saved.
+  auto n = makeTextDoc(2);
+  CHECK(copyMatches(*n, {}, true));
+}
+
+#if EASYPDF_WITH_QPDF_TEST
+// The copy of a protected document is as protected as its file.
+TEST(recovery_copy_stays_encrypted) {
+  const std::string file = "t_recovery_enc.pdf";
+  Document::WriteOptions o;
+  o.encrypt = true;
+  o.userPassword = "secret";
+  CHECK(makeTextDoc(3)->saveWithQpdf(file, o));
+  for (const bool streamed : {false, true})
+    for (const bool full : {false, true}) {
+      setStreamMinMb(streamed ? "0" : "32");
+      auto d = Document::open(file, "secret");
+      setStreamMinMb(nullptr);
+      CHECK(d);
+      if (!d) return;
+      CHECK(d->addNote(0, {100, 100}, "note"));
+      d->deletePages({1});
+      if (full) d->requireFullSave();
+      CHECK(copyMatches(*d, file, true, "secret"));
+    }
+}
+#endif
