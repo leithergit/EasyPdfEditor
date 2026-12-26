@@ -94,13 +94,20 @@ scripts/package-macos.sh                # 生成 dist/mac/EasyPdfEditor.app 和 
 
 Homebrew 的 Qt 只有本机架构。如果只给 Apple 芯片的 Mac 用，可以 `scripts/fetch-pdfium.sh mac-arm64`，包会更小。正式对外发布还需要用 Apple 开发者证书签名并做公证（notarization），脚本里只做了 macdeployqt 默认的临时签名。
 
-## 体积（2026-12-26 实测 0.7.7，Qt 6.12.1）
+## 体积（2026-12-26 实测 0.7.8，Qt 6.12.1）
 
-| 实测（字节） | 0.7.6 | 0.7.7 | 变化 |
+| 实测（字节） | 0.7.7 | 0.7.8 | 变化 |
 |---|---|---|---|
-| Windows zip | 15,692,725 | 15,712,091 | +19,366 |
-| Windows 解压后（不含插件） | 36,017,150 | 36,052,478 | +35,328 |
-| Linux tar.xz | 16,674,452 | 16,663,388 | −11,064 |
+| Windows zip | 15,712,091 | 15,716,234 | +4,143 |
+| Windows 解压后（不含插件） | 36,052,478 | 36,059,134 | +6,656 |
+| Linux tar.xz | 16,663,388 | 16,683,460 | +20,072 |
+| OCR 插件 Windows zip | 4,217,489 | 4,220,912 | +3,423 |
+| OCR 插件 Linux tar.xz | 3,721,752 | 3,725,096 | +3,344 |
+| OCR small 模型包（新） | | 12,190,847 / 11,610,208 | Windows zip / Linux tar.xz |
+
+0.7.8 的增长：EasyPdfEditor.exe 1,032,207 → 1,037,327 字节（OCR 窗口的模型选择、插件管理窗口的模型包），easypdf-core.dll 5,633,024 → 5,634,560（找模型包），easypdf-ocr.dll 2,905,088 → 2,913,280（LayerNorm 和自注意力两种层）。Linux 解压后只有 EasyPdfEditor 大了 8 KB，tar.xz 多出的是压缩差异。
+
+0.7.7 的体积（对比 0.7.6）：Windows zip 15,692,725 → 15,712,091，解压后 36,017,150 → 36,052,478，Linux tar.xz 16,674,452 → 16,663,388。
 
 0.7.7 的增长：EasyPdfEditor.exe 1,024,527 → 1,032,207 字节（分进程扫描标题、进度在主线程），easypdf-core.dll 5,627,392 → 5,633,024（分段扫描、结果编码和合并），easypdf-cli.exe 197,632 → 219,648（`heading-scan` 命令）。Linux 包变小是压缩差异。插件包内容不变，只是改名为 0.7.7，清单是 `EasyPdfEditor-0.7.7-plugins-<平台>.txt`。
 

@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "dialogs.h"
+#include "easypdf/ocr.h"
 #include "easypdf/plugins.h"
 #include "easypdf/pluginstore.h"
 
@@ -42,7 +43,18 @@ struct PluginDef {
 };
 const PluginDef kPlugins[] = {
     {"ocr", QT_TRANSLATE_NOOP("Plugins", "Text Recognition (OCR)"),
-     QT_TRANSLATE_NOOP("Plugins", "Makes scanned pages searchable and copyable (Chinese and English).")},
+     QT_TRANSLATE_NOOP("Plugins", "Makes scanned pages searchable and copyable (Chinese and English). Comes with "
+                                  "the standard model (PP-OCRv6 tiny): fastest, about 1 s per page on one core; "
+                                  "fine for clean scans and print.")},
+    // Model packs: model files only, read by the OCR plugin; picked in the OCR dialog.
+    // Accuracy from the PP-OCRv6 paper (Table 6); speed and memory as measured for docs/PLUGINS.md.
+    {"ocr-small", QT_TRANSLATE_NOOP("Plugins", "OCR Model: Small"),
+     QT_TRANSLATE_NOOP("Plugins", "More accurate on poor scans, small print, Traditional Chinese and handwriting "
+                                  "(paper: printed Chinese 90.5% vs 86.7%, handwriting 57.6% vs 40.1%). "
+                                  "3-4x slower, about twice the memory. Needs the OCR plugin.")},
+    {"ocr-medium", QT_TRANSLATE_NOOP("Plugins", "OCR Model: Medium"),
+     QT_TRANSLATE_NOOP("Plugins", "The most accurate (paper: printed Chinese 91.5%, handwriting 62.1%), and much "
+                                  "slower and larger than Small. Needs the OCR plugin.")},
     {"sign", QT_TRANSLATE_NOOP("Plugins", "Digital Signatures"),
      QT_TRANSLATE_NOOP("Plugins", "Signs PDFs and checks their signatures; protected stamps need it too.")},
     {"office", QT_TRANSLATE_NOOP("Plugins", "Office Conversion"),
@@ -55,6 +67,11 @@ const PluginDef kPlugins[] = {
 class Plugins {
   Q_DECLARE_TR_FUNCTIONS(Plugins)
 };
+
+// A plugin (its library is there) or an OCR model pack (its model files are there).
+bool present(const std::string& id) {
+  return id.compare(0, 4, "ocr-") == 0 ? !easypdf::ocrModelDir(id.substr(4)).empty() : easypdf::pluginAvailable(id);
+}
 
 QString mb(uint64_t bytes) { return QString::number(double(bytes) / 1e6, 'f', bytes < 1000000 ? 2 : 1) + " MB"; }
 
@@ -177,6 +194,8 @@ class PluginWindow : public QDialog {
       r.bar->setTextVisible(false);
       r.bar->setMaximumHeight(6);
       r.bar->hide();
+      r.name = name;
+      r.about = about;
       grid_->addWidget(name, row, 0);
       grid_->addWidget(r.status, row, 1, Qt::AlignRight);
       grid_->addWidget(r.get, row, 2);
@@ -217,7 +236,7 @@ class PluginWindow : public QDialog {
  private:
   struct Row {
     QString id;
-    QLabel* status;
+    QLabel *name, *about, *status;
     QPushButton *get, *remove;
     QProgressBar* bar;
   };
@@ -238,8 +257,16 @@ class PluginWindow : public QDialog {
     const bool busy = bool(job_);
     for (Row& r : rows_) {
       const std::string id = r.id.toStdString();
-      const bool there = easypdf::pluginAvailable(id);
+      const bool there = present(id);
       const auto as = archivesOf(r.id);
+      // A model pack is listed once the release offers it (or it is there).
+      const bool shown = there || !as.empty() || !r.id.startsWith("ocr-");
+      for (QWidget* w : {(QWidget*)r.name, (QWidget*)r.about, (QWidget*)r.status}) w->setVisible(shown);
+      if (!shown) {
+        r.get->hide();
+        r.remove->hide();
+        continue;
+      }
       uint64_t size = 0;
       for (const auto& a : as) size += a.size;
       const std::string rec = there ? store::installedRecord(id) : std::string();
@@ -331,6 +358,7 @@ class PluginWindow : public QDialog {
     const std::string dir = store::installDir();
     if (as.empty() || dir.empty()) {
       if (dir.empty()) note_->setText(tr("No folder for plugins can be written."));
+      else if (!list_.empty()) note_->setText(tr("%1 is not offered for this version.").arg(tr(kPlugins[i].name)));
       return;
     }
     const std::string tmp = dir + "/.easypdf-pending";
@@ -393,6 +421,8 @@ class PluginWindow : public QDialog {
           }
           note_->setText(later ? tr("%1 is ready and is used after EasyPdf Editor restarts.").arg(tr(kPlugins[i].name))
                                : tr("%1 is installed.").arg(tr(kPlugins[i].name)));
+          if (id.startsWith("ocr-") && !easypdf::ocrAvailable())
+            note_->setText(note_->text() + " " + tr("It needs Text Recognition (OCR) too."));
           if (asked && !later) {
             installedNow_ = true;
             QTimer::singleShot(600, this, &QDialog::accept);  // back to the feature that asked
@@ -437,7 +467,7 @@ bool pluginManagerDialog(QWidget* parent, const char* install) {
   PluginWindow w(parent);
   if (install) w.installWhenReady(QString::fromLatin1(install));
   w.exec();
-  return install && w.installedNow() && easypdf::pluginAvailable(install);
+  return install && w.installedNow() && present(install);
 }
 
 bool offerPlugin(QWidget* parent, const QString& title, const QString& what, const char* id) {

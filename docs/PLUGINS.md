@@ -99,9 +99,50 @@ CTC 解码），没有用 OpenCV。
 | Linux x86-64 | 5.7 MB（.so 2.56 MB + 模型 3.13 MB） | tar.xz 3.7 MB | tar.xz 20 MB |
 | Windows x64 | 6.0 MB（dll 2.91 MB，静态链接 GCC 运行库） | zip 4.2 MB | zip 26.8 MB |
 
+### 三档模型（0.7.8）
+
+OCR 插件自带 tiny；small、medium 是各自单独下载的模型包（`plugins/ocr-small`、`plugins/ocr-medium`，
+只有模型文件），由同一个插件读取，在 OCR 窗口的“模型”里选。默认下载和主程序不变大：small、medium
+多用的两种层（LayerNorm、自注意力）写在插件里（约 100 行），没有打开 ncnn 自带的（DLL 会大 80 KB），
+插件 DLL 只大 8 KB，识别结果与 ncnn 自带层一字不差。模型包由 `plugins/ocr/make-models.sh <工作目录> small`
+生成，CMake 加 `-DEASYPDF_OCR_MODEL_PACKS=<目录>` 后打包脚本会多出 `plugin-ocr-small` 包。
+读模型包要 1.1 版以上的 OCR 插件（0.7.8 起），旧插件会报“需要更新”，不会悄悄用回 tiny。medium 包放进发布清单前
+要先转换并实测（插件管理窗口只要清单里有就会列出），它可能用到插件里没有的层。
+
+论文数据（PP-OCRv6 论文 arXiv 2606.13108，表 6，识别准确率 %，PaddleOCR 自己的测试集；表 2、表 4；
+官网 paddleocr.dev/models 的模型大小和 CPU 速度，4 vCPU、ONNX Runtime）：
+
+| 档 | 印刷中文 | 印刷英文 | 繁体中文 | 手写中文 | 加权平均 | 检测 Hmean | 官网大小 | 官网 CPU 每页 |
+|---|---|---|---|---|---|---|---|---|
+| tiny | 86.7 | 88.4 | 65.0 | 40.1 | 73.5 | 80.6 | 6.3 MB | 0.22 s |
+| small | 90.5 | 93.3 | 77.0 | 57.6 | 81.3 | 84.1 | 30.0 MB | 0.45 s |
+| medium | 91.5 | 94.1 | 78.6 | 62.1 | 83.2 | 86.2 | 132.7 MB | 1.83 s |
+
+我们自己的测试（`tools/ocr-bench/make_testset.py`，2026-12-26；ncnn、fp16；时间是一页识别，单核 taskset /
+4 核；内存是整个测试进程的峰值，A4 一页）。新加了四页来区分大小模型：很差的 150 dpi 扫描（9 磅、旋转 2°、
+模糊、强噪点、JPEG 25）和繁体中文（300 dpi 清晰、200 dpi 扫描）：
+
+| 页 | tiny 字错率 | small 字错率 |
+|---|---|---|
+| 原有 11 页（清晰、扫描、小字、混排） | 0–1.42 % | 0–0.47 % |
+| 中文很差的扫描 | 61.8 % | 17.1 % |
+| 英文很差的扫描 | 80.0 % | 35.6 % |
+| 繁体中文 300 dpi | 8.6 % | 0 % |
+| 繁体中文扫描 200 dpi | 11.8 % | 0 % |
+
+| 档 | 下载（Windows zip / Linux tar.xz） | 中文页 单核 / 4 核 | 英文页 单核 / 4 核 | 峰值内存 |
+|---|---|---|---|---|
+| tiny（插件自带） | 4.2 / 3.7 MB（含引擎） | 1.1–1.4 s / 0.57 s | 0.9–1.0 s / 0.46 s | 约 0.55–0.6 GB |
+| small | 12.2 / 11.6 MB | 3.8–5.2 s / 1.95 s | 3.1–3.5 s / 1.29 s | 约 1.0–1.1 GB |
+| medium | 没有做：下载源（Hugging Face、百度模型服务器）在构建环境里不通 | | | |
+
+结论：清晰的印刷件 tiny 就够了，又快又省内存；质量差的扫描件、小字号、繁体中文、手写字用 small。
+medium 按论文只比 small 再准 1–7 个点（手写最多），却大 4 倍、慢 4 倍。转换步骤已经写好（`make-models.sh … medium`，
+需要把官方导出的 det.onnx、rec.onnx 放到工作目录）。
+
 ### 用法
 
-- 命令行：`easypdf-cli ocr in.pdf out.pdf [--pages 1-3] [--lang zh+en|zh|en] [--dpi 300] [--force]`；
+- 命令行：`easypdf-cli ocr in.pdf out.pdf [--pages 1-3] [--lang zh+en|zh|en] [--dpi 300] [--force] [--model small|medium]`；
   `out` 写成 `-` 或 `*.txt` 时只输出识别的文字。已经有文字的页默认跳过，`--force` 重新识别。
 - 界面：`src/app/ocrdialogs.h` 的 `ocrDialog()`（识别并加文字层，可撤销）和 `ocrTextDialog()`（识别成文本，
   可复制、存成 .txt）。没装插件时提示把 `ocr` 文件夹复制到程序旁的 `plugins` 文件夹。

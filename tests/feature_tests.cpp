@@ -1729,6 +1729,43 @@ TEST(ocr_text_layer) {
   }
 }
 
+// A larger model pack (plugins/ocr-small), read by the same plugin; a missing one is an error.
+TEST(ocr_model_pack) {
+  NEED_QPDF
+  if (!ocrAvailable()) {
+    std::cout << "  (skipped: OCR plugin not found; set EASYPDF_PLUGIN_PATH)\n";
+    return;
+  }
+  std::string err;
+  OcrOptions bad;
+  bad.model = "no-such";
+  std::vector<OcrPageResult> res;
+  auto doc = scannedDoc({{"Hello World from the scanner"}}, cjkFont());
+  CHECK(!ocrRecognize(*doc, bad, &res, &err) && err.find("no-such") != std::string::npos);
+  if (ocrModelDir("small").empty()) {
+    std::cout << "  (skipped: no plugins/ocr-small)\n";
+    return;
+  }
+  const std::string font = cjkFont();
+  std::vector<std::vector<std::string>> pages = {{"The quick brown fox jumps over the lazy dog", "Alice 123 ordered 42 apples"}};
+  if (!font.empty()) pages[0].push_back("臺灣的夏天很長，午後常有雷陣雨");  // Traditional Chinese
+  auto scan = scannedDoc(pages, font);
+  OcrOptions o;
+  o.model = "small";
+  auto t0 = std::chrono::steady_clock::now();
+  CHECK(ocrRecognize(*scan, o, &res, &err) && res.size() == 1);
+  std::string ref;
+  for (const auto& l : pages[0]) ref += l + "\n";
+  const double cer = charErrorRate(ref, ocrResultText(res));
+  std::cout << "  small model: " << int(msSince(t0)) << " ms, character error rate " << cer * 100 << " %\n";
+  if (!err.empty() && res.empty()) std::cerr << "  ocr: " << err << "\n";
+  CHECK(cer < 0.03);
+  OcrOptions blank;  // no language given: Chinese + English, as without a model
+  blank.lang.clear();
+  blank.model = "small";
+  CHECK(ocrRecognize(*scan, blank, &res, &err) && res.size() == 1);
+}
+
 TEST(xfa_data_path_and_datasets) {
   using V = std::vector<std::string>;
   CHECK(xfaDataPath("form1[0].#subform[0].Name[0]") == (V{"form1#0", "Name#0"}));

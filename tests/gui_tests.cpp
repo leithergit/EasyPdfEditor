@@ -1434,7 +1434,7 @@ TEST(gui_plugin_real_packages) {
   qputenv("EASYPDF_PLUGIN_PATH", QDir::toNativeSeparators(tmp.path()).toLocal8Bit());
   qputenv("EASYPDF_PLUGIN_PATH_ONLY", "1");
   qputenv("EASYPDF_PLUGIN_URL", url);
-  for (const char* id : {"ocr", "sign", "office", "xfa"}) {
+  for (const char* id : {"ocr", "ocr-small", "sign", "office", "xfa"}) {
     QTimer t;
     QElapsedTimer clock;
     clock.start();
@@ -1443,7 +1443,7 @@ TEST(gui_plugin_real_packages) {
     });
     t.start(500);
     CHECK(pluginManagerDialog(nullptr, id));
-    CHECK(easypdf::pluginAvailable(id));
+    CHECK(std::strncmp(id, "ocr-", 4) ? easypdf::pluginAvailable(id) : !easypdf::ocrModelDir(id + 4).empty());
   }
   CHECK(easypdf::xfaEngineInstalled());
   qunsetenv("EASYPDF_PLUGIN_PATH");

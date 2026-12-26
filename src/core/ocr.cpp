@@ -4,13 +4,40 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 
 #include "../plugin/easypdf_plugin.h"
 #include "easypdf/plugins.h"
+#include "fileio.h"
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace easypdf {
 
 bool ocrAvailable() { return pluginAvailable("ocr"); }
+
+const char* const kOcrModels[2] = {"small", "medium"};
+
+std::string ocrModelDir(const std::string& model) {
+  // The first folder holding plugins/ocr-<model> counts, as for the plugin manager (which
+  // replaces or removes that one); it is usable when its model files are there.
+  for (const std::string& root : pluginSearchDirs()) {
+    const std::string d = root + "/ocr-" + model;
+#ifdef _WIN32
+    const DWORD a = GetFileAttributesW(fileio::widen(d).c_str());
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) continue;
+#else
+    struct stat st;
+    if (stat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+#endif
+    FILE* f = fileio::open(d + "/rec.bin", "rb");
+    if (f) std::fclose(f);
+    return f ? d : std::string();
+  }
+  return std::string();
+}
 
 namespace {
 const EpOcrApi* ocrApi(std::string* error) {
@@ -78,8 +105,22 @@ bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResul
   std::vector<int> pages = opt.pages;
   if (pages.empty())
     for (int i = 0; i < doc.pageCount(); ++i) pages.push_back(i);
+  std::string lang = opt.lang;
+  if (!opt.model.empty()) {  // the plugin (1.1 and later) reads a larger model from "<lang>@<folder>"
+    const EpPlugin* p = loadPlugin("ocr");
+    if (!p || !p->version || std::strcmp(p->version, "1.1") < 0) {
+      if (error) *error = "the OCR plugin is too old for model packs; update it in Help > Plugins";
+      return false;
+    }
+    const std::string dir = ocrModelDir(opt.model);
+    if (dir.empty()) {
+      if (error) *error = "the OCR model \"" + opt.model + "\" is not installed (plugins/ocr-" + opt.model + ")";
+      return false;
+    }
+    lang += "@" + dir;
+  }
   char err[512] = "";
-  void* engine = api->open(opt.lang.c_str(), err, sizeof err);
+  void* engine = api->open(lang.c_str(), err, sizeof err);
   if (!engine) {
     if (error) *error = err[0] ? err : "the OCR engine could not start";
     return false;
@@ -161,9 +202,9 @@ bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResul
         wd.end = doc.deviceToPage(pg, scale, src.x1, src.y1);
         wd.top = doc.deviceToPage(pg, scale, src.x0, src.y0);
       }
-      PointF far = doc.deviceToPage(pg, scale, src.x1, src.y0);
-      wd.box = RectF{std::min({wd.origin.x, wd.end.x, wd.top.x, far.x}), std::max({wd.origin.y, wd.end.y, wd.top.y, far.y}),
-                     std::max({wd.origin.x, wd.end.x, wd.top.x, far.x}), std::min({wd.origin.y, wd.end.y, wd.top.y, far.y})};
+      PointF farTop = doc.deviceToPage(pg, scale, src.x1, src.y0);
+      wd.box = RectF{std::min({wd.origin.x, wd.end.x, wd.top.x, farTop.x}), std::max({wd.origin.y, wd.end.y, wd.top.y, farTop.y}),
+                     std::max({wd.origin.x, wd.end.x, wd.top.x, farTop.x}), std::min({wd.origin.y, wd.end.y, wd.top.y, farTop.y})};
       res.words.push_back(std::move(wd));
     }
     api->freeResult(r);

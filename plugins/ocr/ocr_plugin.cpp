@@ -5,7 +5,8 @@
 //
 // Files beside the library: det.param/det.bin (text detection), rec.param/
 // rec.bin (line recognition), keys.txt (one character per line, CTC classes
-// 1..N; 0 is the blank, N+1 the space).
+// 1..N; 0 is the blank, N+1 the space). The same files in another folder are a
+// larger model (PP-OCRv6 small / medium): open() takes it as "<lang>@<folder>".
 #include "easypdf_plugin.h"
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "layer.h"
 #include "net.h"
 
 #ifdef _WIN32
@@ -306,6 +308,116 @@ std::vector<Box> dbBoxes(const float* prob, int pw, int ph, float thresh, float 
   return boxes;
 }
 
+// ----------------------------------------------------- layers of the larger models
+// LayerNorm and self-attention (MultiHeadAttention) appear only in the small and medium
+// recognisers, a few times on a short sequence (one token per 8 pixels of a text line), so plain loops do.
+// They are added here instead of ncnn's own layers, which would grow the DLL by ~80 KB.
+struct LayerNormLayer : ncnn::Layer {
+  int size = 0, affine = 1;
+  float eps = 1e-5f;
+  ncnn::Mat gamma, beta;
+  LayerNormLayer() { one_blob_only = support_inplace = true; }
+  int load_param(const ncnn::ParamDict& pd) override {
+    size = pd.get(0, 0);
+    eps = pd.get(1, 0.001f);
+    affine = pd.get(2, 1);
+    return 0;
+  }
+  int load_model(const ncnn::ModelBin& mb) override {
+    if (!affine) return 0;
+    gamma = mb.load(size, 1);
+    beta = mb.load(size, 1);
+    return gamma.empty() || beta.empty() ? -100 : 0;
+  }
+  int forward_inplace(ncnn::Mat& m, const ncnn::Option&) const override {
+    if (m.w != size || m.dims < 1 || m.dims > 3) return -1;  // only "over the last axis"
+    for (int c = 0; c < m.c; ++c)
+      for (int y = 0; y < m.h; ++y) {
+        float* p = m.channel(c).row(y);
+        float mean = 0, var = 0;
+        for (int i = 0; i < size; ++i) mean += p[i];
+        mean /= size;
+        for (int i = 0; i < size; ++i) var += (p[i] - mean) * (p[i] - mean);
+        const float k = 1.f / std::sqrt(var / size + eps);
+        for (int i = 0; i < size; ++i)
+          p[i] = (p[i] - mean) * k * (affine ? gamma[i] : 1.f) + (affine ? beta[i] : 0.f);
+      }
+    return 0;
+  }
+};
+
+struct AttentionLayer : ncnn::Layer {  // self-attention: one input, q = k = v
+  int embed = 0, heads = 1, qdim = 0;
+  float scale = 1;
+  ncnn::Mat w[4], b[4];  // q, k, v, out: weight [embed x qdim] row-major, bias [embed]
+  AttentionLayer() { one_blob_only = true; }
+  int load_param(const ncnn::ParamDict& pd) override {
+    embed = pd.get(0, 0);
+    heads = pd.get(1, 1);
+    qdim = embed ? pd.get(2, 0) / embed : 0;
+    if (embed <= 0 || heads <= 0 || embed % heads || qdim != embed || pd.get(3, embed) != embed ||
+        pd.get(4, embed) != embed || pd.get(5, 0) || pd.get(7, 0))
+      return -1;  // only plain self-attention (no mask, no cache)
+    scale = pd.get(6, 1.f / std::sqrt(float(embed / heads)));
+    return 0;
+  }
+  int load_model(const ncnn::ModelBin& mb) override {
+    for (int i = 0; i < 4; ++i) {
+      w[i] = mb.load(embed * embed, 0);
+      b[i] = mb.load(embed, 1);
+      if (w[i].empty() || b[i].empty()) return -100;
+    }
+    return 0;
+  }
+  // out[s][j] = bias[j] + sum_k in[s][k] * W[j][k], for n rows of e values.
+  static void affine(const float* in, int n, int e, const ncnn::Mat& W, const ncnn::Mat& B, float k, float* out) {
+    for (int s = 0; s < n; ++s, in += e)
+      for (int j = 0; j < e; ++j) {
+        const float* wr = (const float*)W + (size_t)j * e;
+        float sum = B[j];
+        for (int x = 0; x < e; ++x) sum += in[x] * wr[x];
+        *out++ = sum * k;
+      }
+  }
+  int forward(const ncnn::Mat& in, ncnn::Mat& out, const ncnn::Option& opt) const override {
+    if (in.dims != 2 || in.w != embed) return -1;
+    const int n = in.h, e = embed, d = e / heads;
+    std::vector<float> x((size_t)n * e), q(x.size()), k(x.size()), v(x.size()), a(x.size()), p(n);
+    for (int s = 0; s < n; ++s) std::memcpy(&x[(size_t)s * e], in.row(s), sizeof(float) * e);
+    affine(x.data(), n, e, w[0], b[0], scale, q.data());
+    affine(x.data(), n, e, w[1], b[1], 1.f, k.data());
+    affine(x.data(), n, e, w[2], b[2], 1.f, v.data());
+    for (int h = 0; h < heads; ++h)
+      for (int i = 0; i < n; ++i) {
+        const float* qi = &q[(size_t)i * e + h * d];
+        float mx = -1e30f, sum = 0;
+        for (int j = 0; j < n; ++j) {
+          const float* kj = &k[(size_t)j * e + h * d];
+          float t = 0;
+          for (int l = 0; l < d; ++l) t += qi[l] * kj[l];
+          p[j] = t;
+          mx = std::max(mx, t);
+        }
+        for (int j = 0; j < n; ++j) sum += (p[j] = std::exp(p[j] - mx));
+        float* ai = &a[(size_t)i * e + h * d];
+        for (int l = 0; l < d; ++l) ai[l] = 0;
+        for (int j = 0; j < n; ++j) {
+          const float pj = p[j] / sum;
+          const float* vj = &v[(size_t)j * e + h * d];
+          for (int l = 0; l < d; ++l) ai[l] += pj * vj[l];
+        }
+      }
+    out.create(e, n, 4u, opt.blob_allocator);
+    if (out.empty()) return -100;
+    affine(a.data(), n, e, w[3], b[3], 1.f, x.data());
+    for (int s = 0; s < n; ++s) std::memcpy(out.row(s), &x[(size_t)s * e], sizeof(float) * e);
+    return 0;
+  }
+};
+
+ncnn::Layer* makeLayerNorm(void*) { return new LayerNormLayer; }
+ncnn::Layer* makeAttention(void*) { return new AttentionLayer; }
+
 // ------------------------------------------------------------------ engine
 struct Engine {
   ncnn::Net det, rec;
@@ -326,6 +438,8 @@ bool loadNet(ncnn::Net& net, const std::string& base, std::vector<unsigned char>
   net.opt.use_vulkan_compute = false;
   net.opt.num_threads = 1;
   net.opt.lightmode = true;
+  net.register_custom_layer("EpLayerNorm", makeLayerNorm);  // make-models.sh renames them so,
+  net.register_custom_layer("EpAttention", makeAttention);  // ncnn logs a line for a built-in name
   if (net.load_param_mem((const char*)param.data()) != 0) {
     *err = "cannot read " + base + ".param";
     return false;
@@ -354,6 +468,13 @@ const char* ocrLanguages() { return "zh,en"; }
 
 void* ocrOpen(const char* lang, char* err, int errLen) {
   std::string l = lang && *lang ? lang : "zh+en";
+  std::string dir = g_dir;  // "<lang>@<folder>": the model files of a larger model
+  const size_t at = l.find('@');
+  if (at != std::string::npos) {
+    dir = l.substr(at + 1);
+    l.erase(at);
+    if (l.empty()) l = "zh+en";
+  }
   bool zh = l.find("zh") != std::string::npos || l.find("chi") != std::string::npos;
   bool en = l.find("en") != std::string::npos;
   if (!zh && !en) {
@@ -362,15 +483,15 @@ void* ocrOpen(const char* lang, char* err, int errLen) {
   }
   auto* e = new Engine;
   std::string msg;
-  if (!loadNet(e->det, g_dir + "/det", e->detParam, e->detBin, &msg) ||
-      !loadNet(e->rec, g_dir + "/rec", e->recParam, e->recBin, &msg)) {
+  if (!loadNet(e->det, dir + "/det", e->detParam, e->detBin, &msg) ||
+      !loadNet(e->rec, dir + "/rec", e->recParam, e->recBin, &msg)) {
     setErr(err, errLen, msg);
     delete e;
     return nullptr;
   }
   std::vector<unsigned char> keys;
-  if (!readFile(g_dir + "/keys.txt", &keys)) {
-    setErr(err, errLen, "missing " + g_dir + "/keys.txt");
+  if (!readFile(dir + "/keys.txt", &keys)) {
+    setErr(err, errLen, "missing " + dir + "/keys.txt");
     delete e;
     return nullptr;
   }
@@ -675,8 +796,8 @@ void ocrFreeResult(EpOcrResult* r) {
 void ocrClose(void* engine) { delete (Engine*)engine; }
 
 const EpOcrApi kApi = {ocrLanguages, ocrOpen, ocrRecognize, ocrFreeResult, ocrClose};
-const EpPlugin kPlugin = {EP_ABI_VERSION, EP_KIND_OCR, "ocr", "OCR (PP-OCR on ncnn)", "1.0",
-                          "ncnn BSD-3-Clause; PP-OCRv6 tiny models Apache-2.0", &kApi};
+const EpPlugin kPlugin = {EP_ABI_VERSION, EP_KIND_OCR, "ocr", "OCR (PP-OCR on ncnn)", "1.1",
+                          "ncnn BSD-3-Clause; PP-OCRv6 models Apache-2.0", &kApi};
 
 }  // namespace
 
