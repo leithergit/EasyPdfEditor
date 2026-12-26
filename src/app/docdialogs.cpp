@@ -21,10 +21,13 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStatusBar>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -34,7 +37,9 @@
 
 #include "dialogs.h"
 #include "easypdf/annotprops.h"
+#include "easypdf/perflog.h"
 #include "easypdf/plugins.h"
+#include "easypdf/structure.h"
 #include "mainwindow.h"
 
 using namespace easypdf;
@@ -267,7 +272,8 @@ void MainWindow::autotagDoc() {
 }
 
 bool MainWindow::runInBackground(const QString& title, const QString& label,
-                                 const std::function<void(const std::function<bool(int, int)>&)>& work) {
+                                 const std::function<void(const std::function<bool(int, int)>&)>& work,
+                                 bool onGuiThread) {
   std::atomic<int> done{0}, total{0};
   std::atomic<bool> cancel{false}, finished{false};
   QProgressDialog pd(label.arg(0), tr("Cancel"), 0, 100, this);
@@ -285,6 +291,19 @@ bool MainWindow::runInBackground(const QString& title, const QString& label,
     if (finished.load()) loop.quit();
   });
   QObject::connect(&pd, &QProgressDialog::canceled, &loop, [&] { cancel = true; });
+  if (onGuiThread) {
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    work([&](int d, int t) {
+      done = d;
+      total = t;
+      const int pct = t > 0 ? int(int64_t(d) * 100 / t) : 0;
+      if (pct != pd.value()) pd.setValue(pct), pd.setLabelText(label.arg(pct));
+      QApplication::processEvents();
+      return !cancel.load();
+    });
+    QApplication::restoreOverrideCursor();
+    return !cancel.load();
+  }
   ++engineJobs();  // from here every GUI event runs under the PDFium lock (engineguard.h)
   std::thread worker([&] {
     work([&](int d, int t) {
@@ -303,13 +322,109 @@ bool MainWindow::runInBackground(const QString& title, const QString& label,
   return !cancel.load();
 }
 
+namespace {
+// 0.7.7: PDFium runs one thread per process and a heading scan is almost all PDFium (page
+// parsing and text extraction; no time goes to reading the disk), so a big file is scanned by
+// several easypdf-cli processes, each a block of pages, and the parts are joined in page order.
+// Each process reopens its copy past a small parse budget, so together they use less memory
+// than one process with the app's budget. Returns 1 done, 0 cancelled, -1 failed (the caller
+// then scans in this process).
+int scanHeadingsInProcesses(const QString& cli, const QString& path, const std::string& password, int pages,
+                            int workers, HeadingScan* out, const std::function<bool(int, int)>& progress) {
+  const int64_t t0 = perf::nowUs();
+  struct Worker {
+    std::unique_ptr<QProcess> p;
+    int done = 0;
+    QByteArray err;
+  };
+  std::vector<Worker> ws(static_cast<size_t>(workers));
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  if (perf::enabled()) env.insert("EASYPDF_PERF_LOG", "1");  // their stages go to the same log
+  auto stopAll = [&] {
+    for (auto& w : ws)
+      if (w.p && w.p->state() != QProcess::NotRunning) w.p->kill(), w.p->waitForFinished(2000);
+  };
+  for (int i = 0; i < workers; ++i) {
+    auto& w = ws[size_t(i)];
+    w.p = std::make_unique<QProcess>();
+    w.p->setProcessEnvironment(env);
+    // Blocks start on a 256-page window of the scan (see scanHeadings).
+    auto cut = [&](int k) { return k == workers ? pages : int(int64_t(pages) * k / workers / 256 * 256); };
+    QStringList args{"heading-scan", path, QString::number(cut(i)), QString::number(cut(i + 1)),
+                     "--ratio", "1.2", "--budget", "48"};
+    if (!password.empty()) args << "--password-stdin";
+    w.p->start(cli, args);
+    if (!w.p->waitForStarted(10000)) {
+      stopAll();
+      return -1;
+    }
+    if (!password.empty()) w.p->write(QByteArray::fromStdString(password + "\n"));
+    w.p->closeWriteChannel();
+  }
+  for (bool running = true; running;) {
+    running = false;
+    int done = 0;
+    for (auto& w : ws) {
+      if (w.p->state() != QProcess::NotRunning) w.p->waitForFinished(20), running = true;
+      w.err += w.p->readAllStandardError();  // "done" counts, one a line
+      const int nl = w.err.lastIndexOf('\n');
+      if (nl >= 0) {
+        const int st = w.err.lastIndexOf('\n', nl - 1) + 1;
+        w.done = w.err.mid(st, nl - st).toInt();
+        w.err.remove(0, nl + 1);
+      }
+      done += w.done;
+    }
+    if (progress && !progress(std::min(done, pages - 1), pages)) {
+      stopAll();
+      return 0;
+    }
+  }
+  HeadingScan part;
+  for (auto& w : ws) {
+    const QByteArray o = w.p->readAllStandardOutput();
+    const int nl = o.indexOf('\n');
+    if (w.p->exitStatus() != QProcess::NormalExit || w.p->exitCode() != 0 || nl < 0 ||
+        o.left(nl).toInt() != pages || !decodeHeadingScan(o.mid(nl + 1).toStdString(), &part))
+      return -1;  // e.g. the file was changed by another program since it was opened
+    appendHeadingScan(out, std::move(part));
+  }
+  perf::note("headings: scanned by processes", t0, std::to_string(workers) + " processes, " +
+                                                     std::to_string(pages) + " pages");
+  return progress && !progress(pages, pages) ? 0 : 1;
+}
+}  // namespace
+
 void MainWindow::autoBookmarks() {
   std::vector<OutlineItem> items;
   Document* doc = cur_->doc.get();
-  if (!runInBackground(tr("Auto Bookmarks"), tr("Looking for headings: %1%"),
-                       [&](const std::function<bool(int, int)>& progress) {
-                         items = detectHeadings(*doc, 3, 1.2f, progress);
-                       }))
+  // Processes read the file on disk, so only for a document as it is there: big (the 50 MB or
+  // 1000 pages of on-demand loading), unedited, and not changed on disk since it was opened.
+  const QString cli = QApplication::applicationDirPath() +
+#ifdef _WIN32
+                      "/easypdf-cli.exe";
+#else
+                      "/easypdf-cli";
+#endif
+  const int workers = std::min(3, QThread::idealThreadCount() - 1);
+  const bool split = workers >= 2 && doc->lazyPageSizes() && !cur_->path.isEmpty() &&
+                     doc->streamsFrom(cur_->path.toStdString()) && doc->canReload() && QFileInfo::exists(cli);
+  const QString path = cur_->path;
+  const std::string password = doc->password();
+  const int pages = doc->pageCount();
+  int r = -1;  // processes: 1 done, 0 cancelled, -1 failed or not tried
+  if (split && !runInBackground(tr("Auto Bookmarks"), tr("Looking for headings: %1%"),
+                                [&](const std::function<bool(int, int)>& progress) {
+                                  HeadingScan scan;
+                                  r = scanHeadingsInProcesses(cli, path, password, pages, workers,
+                                                              &scan, progress);
+                                  if (r == 1) items = finishHeadings(scan, 3, 1.2f);
+                                }, true))
+    return;
+  if (r < 0 && !runInBackground(tr("Auto Bookmarks"), tr("Looking for headings: %1%"),
+                                [&](const std::function<bool(int, int)>& progress) {
+                                  items = detectHeadings(*doc, 3, 1.2f, progress);
+                                }))
     return;
   if (items.empty()) {
     QMessageBox::information(this, tr("Auto Bookmarks"), tr("No headings were found (all text has the same size)."));

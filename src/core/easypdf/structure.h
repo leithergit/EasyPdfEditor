@@ -72,6 +72,27 @@ bool editOutline(const Bytes& in, const std::string& password, const OutlineEdit
 // result). Safe to run on a worker thread: each page is read under engineMutex().
 std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels = 3, float ratio = 1.2f,
                                         const std::function<bool(int, int)>& progress = {});
+// The same in parts (0.7.7): pages [first, end) are scanned into a HeadingScan, parts of
+// consecutive ranges are appended in page order (each part can come from another process
+// that opened the same file), and finishHeadings() turns the whole into bookmarks.
+// detectHeadings() is scanHeadings(0, pageCount) + finishHeadings().
+struct HeadingScan {
+  struct Line {  // a line that may be a heading: short, with a letter, not too small
+    int page = 0;
+    std::u16string text;  // trimmed
+    float size = 0, top = 0, baseline = 0;
+  };
+  std::vector<Line> lines;
+  std::map<int64_t, int64_t> hist;  // character font size in 1/1000 pt -> count
+  int64_t chars = 0;
+};
+// progress(done, end - first); false stops it (returns false).
+bool scanHeadings(Document& doc, int first, int end, float ratio, HeadingScan* out,
+                  const std::function<bool(int, int)>& progress = {});
+void appendHeadingScan(HeadingScan* into, HeadingScan&& later);
+std::vector<OutlineItem> finishHeadings(const HeadingScan& scan, int maxLevels = 3, float ratio = 1.2f);
+std::string encodeHeadingScan(const HeadingScan& scan);
+bool decodeHeadingScan(const std::string& bytes, HeadingScan* out);
 
 // ---- Metadata -----------------------------------------------------------------------------
 // Keys: Title, Author, Subject, Keywords, Creator, Producer. An empty value removes the key.

@@ -320,6 +320,45 @@ TEST(detect_headings_body_size_shrinks_later) {
   CHECK(found);
 }
 
+// 0.7.7: blocks of pages (on 256-page windows) scanned apart, as by worker processes, and
+// joined give the bookmarks of one scan, also when the body text gets smaller in a later block; a part survives being
+// encoded, and broken bytes are refused.
+TEST(detect_headings_in_blocks_matches_one_scan) {
+  auto d = Document::createNew();
+  for (int i = 0; i < 700; ++i) {
+    d->insertBlankPage(i, 612, 792);
+    const float body = i < 200 ? 12 : 9;
+    if (i % 50 == 7) d->addText(i, {72, 740}, "Chapter " + std::to_string(i), i % 100 == 7 ? 16 : 13, {0, 0, 0, 255});
+    if (i == 450) d->addText(i, {72, 760}, "Late chapter", 11, {0, 0, 0, 255});
+    for (int l = 0; l < 6; ++l)
+      d->addText(i, {72, float(700 - l * 16)}, "plain body text line number " + std::to_string(l), body, {0, 0, 0, 255});
+  }
+  auto flat = [](const std::vector<OutlineItem>& v) {
+    std::string o;
+    std::function<void(const std::vector<OutlineItem>&, int)> walk = [&](const std::vector<OutlineItem>& l, int dep) {
+      for (const auto& i : l) o += std::to_string(dep) + "|" + std::to_string(i.page) + "|" + i.title + "\n", walk(i.children, dep + 1);
+    };
+    walk(v, 0);
+    return o;
+  };
+  const std::string one = flat(detectHeadings(*d, 3, 1.15f));
+  CHECK(one.find("Late chapter") != std::string::npos && one.find("Chapter 657") != std::string::npos);
+  for (std::vector<int> cuts : {std::vector<int>{0, 256, 700}, {0, 256, 512, 700}, {0, 512, 700}}) {
+    HeadingScan all;
+    for (size_t i = 0; i + 1 < cuts.size(); ++i) {
+      HeadingScan part, back;
+      CHECK(scanHeadings(*d, cuts[i], cuts[i + 1], 1.15f, &part));
+      CHECK(decodeHeadingScan(encodeHeadingScan(part), &back) && back.lines.size() == part.lines.size());
+      appendHeadingScan(&all, std::move(back));
+    }
+    CHECK(flat(finishHeadings(all, 3, 1.15f)) == one);
+  }
+  HeadingScan bad;
+  std::string bytes = encodeHeadingScan(HeadingScan());
+  CHECK(decodeHeadingScan(bytes, &bad));
+  CHECK(!decodeHeadingScan(bytes.substr(0, bytes.size() - 1), &bad) && !decodeHeadingScan("XXXX", &bad));
+}
+
 TEST(detect_headings_progress_cancel_and_worker_thread) {
   auto d = makeHeadingDoc(3);
   std::vector<std::pair<int, int>> calls;

@@ -29,7 +29,7 @@
 | `src/core/easypdf/sealauth.h` | 7 | 31 | EasyPdf Editor - protected seals (use authorisation, 0.7). |
 | `src/core/easypdf/seallog.h` | 1 | 4 | EasyPdf Editor - local seal usage log (who used which stamp, when, on which fil… |
 | `src/core/easypdf/signature.h` | 6 | 15 | EasyPdf Editor - PDF digital signatures (read, verify, sign). |
-| `src/core/easypdf/structure.h` | 14 | 15 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
+| `src/core/easypdf/structure.h` | 16 | 20 | EasyPdf Editor - document-structure features (tags, bookmarks, metadata, page l… |
 | `src/core/easypdf/xfa.h` | 4 | 10 | EasyPdf Editor - XFA forms without an XFA engine (no V8). |
 | `src/app/appicon.h` | 0 | 1 | Application icon from the Qt resource added by cmake/AppIcon.cmake (easypdf_add… |
 | `src/app/convertdialogs.h` | 0 | 6 | EasyPdf Editor - dialogs for the "office" (Office <-> PDF) and "xfa" plugins. |
@@ -51,9 +51,9 @@
 | `src/app/starttrace.h` | 0 | 6 | Opt-in start-up trace (EASYPDF_STARTUP_TRACE=1 or --startup-trace). |
 | `src/app/theme.h` | 0 | 4 |  |
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
-| `src/cli/main.cpp` | — | 78 个命令 | easypdf-cli 命令行命令 |
+| `src/cli/main.cpp` | — | 79 个命令 | easypdf-cli 命令行命令 |
 
-合计：89 个类型，582 个函数，78 个命令行命令。
+合计：91 个类型，587 个函数，79 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -536,6 +536,13 @@
 | `Op` | OutlineEdit | `enum class Op { Rename, Remove, Insert }` |  |
 | `editOutline` | easypdf | `bool editOutline(const Bytes& in, const std::string& password, const OutlineEdit& edit, Bytes* out, std::string* error = nullptr)` | （同上） |
 | `detectHeadings` | easypdf | `std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels = 3, float ratio = 1.2f, const std::function<bool(int, int)>& progress = {})` | Find heading lines (larger font than the body text) and nest them by size. progress(done, total) is called after each page; returning false stops the scan (empty result). Safe to run on a worker thread: each page is read under engineMutex(). |
+| `HeadingScan` | easypdf | `struct HeadingScan { lines, hist, chars }` | The same in parts (0.7.7): pages [first, end) are scanned into a HeadingScan, parts of consecutive ranges are appended in page order (each part can come from another process that opened the same file), and finishHeadings() turns the whole into bookmarks. detectHeadings() is scanHeadings(0, pageCount) + finishHeadings(). |
+| `Line` | HeadingScan | `struct Line { page, text, size, top, baseline }` | a line that may be a heading: short, with a letter, not too small |
+| `scanHeadings` | easypdf | `bool scanHeadings(Document& doc, int first, int end, float ratio, HeadingScan* out, const std::function<bool(int, int)>& progress = {})` | progress(done, end - first); false stops it (returns false). |
+| `appendHeadingScan` | easypdf | `void appendHeadingScan(HeadingScan* into, HeadingScan&& later)` | （同上） |
+| `finishHeadings` | easypdf | `std::vector<OutlineItem> finishHeadings(const HeadingScan& scan, int maxLevels = 3, float ratio = 1.2f)` | （同上） |
+| `encodeHeadingScan` | easypdf | `std::string encodeHeadingScan(const HeadingScan& scan)` | （同上） |
+| `decodeHeadingScan` | easypdf | `bool decodeHeadingScan(const std::string& bytes, HeadingScan* out)` | （同上） |
 
 ### Metadata
 
@@ -1053,6 +1060,7 @@
 | 名称 | 所属 | 用法 | 说明 |
 |---|---|---|---|
 | `help` | easypdf-cli | `help` |  |
+| `heading-scan` | easypdf-cli | `heading-scan IN FIRST END [--ratio 1.2] [--budget MB] [--password-stdin]` | one block of pages for the app's Auto Bookmarks (binary output) |
 | `info` | easypdf-cli | `info IN` | document information, outline, labels, annotations |
 | `render` | easypdf-cli | `render IN PAGE OUT.png [--scale 2]` | render one page |
 | `text` | easypdf-cli | `text IN [RANGE]` | extract text |
@@ -1455,7 +1463,7 @@
 | `xfa-info` | easypdf-cli | `cli/main.cpp` | XFA type, packets, AcroForm fields |
 | `xfaNotice` | (全局) | `app/convertdialogs.h` | One line for an info bar when doc is an XFA form, "" otherwise (cheap… |
 
-### 结构/标签/书签（49）
+### 结构/标签/书签（57）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1463,6 +1471,7 @@
 | `addAttachment` | Document | `core/easypdf/document.h` |  |
 | `addAttachment` | Sidebar | `app/sidebar.h` | Embeds a file: undo snapshot + modified() only on success. |
 | `addBookmark` | Sidebar | `app/sidebar.h` | Bookmark editing without dialogs (the context menu prompts, then call… |
+| `appendHeadingScan` | easypdf | `core/easypdf/structure.h` | progress(done, end - first); false stops it (returns false). |
 | `attachmentData` | Document | `core/easypdf/document.h` |  |
 | `AttachmentInfo` | easypdf | `core/easypdf/document.h` |  |
 | `attachments` | Document | `core/easypdf/document.h` |  |
@@ -1475,12 +1484,18 @@
 | `bookmarks-auto` | easypdf-cli | `cli/main.cpp` | bookmarks from headings |
 | `bookmarks-set` | easypdf-cli | `cli/main.cpp` | bookmarks from lines "level<TAB>page<TAB>title" |
 | `bookmarkTree` | Sidebar | `app/sidebar.h` | filled on first use (the tab shows, an edit, this call) |
+| `decodeHeadingScan` | easypdf | `core/easypdf/structure.h` | progress(done, end - first); false stops it (returns false). |
 | `deleteBookmark` | Sidebar | `app/sidebar.h` | Bookmark editing without dialogs (the context menu prompts, then call… |
 | `detectHeadings` | easypdf | `core/easypdf/structure.h` | Find heading lines (larger font than the body text) and nest them by… |
 | `editOutline` | easypdf | `core/easypdf/structure.h` | Edit one bookmark in place; every other item keeps its action and att… |
+| `encodeHeadingScan` | easypdf | `core/easypdf/structure.h` | progress(done, end - first); false stops it (returns false). |
+| `finishHeadings` | easypdf | `core/easypdf/structure.h` | progress(done, end - first); false stops it (returns false). |
 | `freeAttachmentName` | Sidebar | `app/sidebar.h` | `name` when no attachment uses it, otherwise "name (2).ext", "name (3… |
 | `hasStructureSupport` | easypdf | `core/easypdf/structure.h` | True when the library was built with qpdf (all functions below need i… |
+| `heading-scan` | easypdf-cli | `cli/main.cpp` | one block of pages for the app's Auto Bookmarks (binary output) |
+| `HeadingScan` | easypdf | `core/easypdf/structure.h` | The same in parts (0.7.7): pages [first, end) are scanned into a Head… |
 | `isTagged` | Document | `core/easypdf/document.h` | the catalog marks the document as tagged (cheap, no tree walk) |
+| `Line` | HeadingScan | `core/easypdf/structure.h` | a line that may be a heading: short, with a letter, not too small |
 | `measureLabel` | PageView | `app/pageview.h` |  |
 | `metadata` | Document | `core/easypdf/document.h` | Title, Author, Subject, Keywords, Creator, Producer |
 | `modified` | Sidebar | `app/sidebar.h` | [信号] attachments changed |
@@ -1502,6 +1517,7 @@
 | `refreshAttachments` | Sidebar | `app/sidebar.h` |  |
 | `removeAttachment` | Document | `core/easypdf/document.h` |  |
 | `renameBookmark` | Sidebar | `app/sidebar.h` | Bookmark editing without dialogs (the context menu prompts, then call… |
+| `scanHeadings` | easypdf | `core/easypdf/structure.h` | progress(done, end - first); false stops it (returns false). |
 | `setMetadata` | easypdf | `core/easypdf/structure.h` | Keys: Title, Author, Subject, Keywords, Creator, Producer. |
 | `setPageLabels` | easypdf | `core/easypdf/structure.h` |  |
 | `TagNode` | easypdf | `core/easypdf/structure.h` | Read back the structure tree of a page (via PDFium): element types in… |
