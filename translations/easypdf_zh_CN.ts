@@ -2241,130 +2241,155 @@ Example: 1:r,5:D numbers pages 1-4 i-iv and restarts at 1 on page 5. Leave empty
 <context>
     <name>Ocr</name>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="33"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="35"/>
         <source>Chinese (Simplified)</source>
         <translation>简体中文</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="34"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="36"/>
         <source>English</source>
         <translation>英文</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="43"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="45"/>
         <source>The OCR plugin could not be loaded:
 %1</source>
         <translation>无法加载 OCR 插件：
 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="48"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="50"/>
         <source>Pages:</source>
         <translation>页面：</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="49"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="51"/>
         <source>e.g. 1-3,7</source>
         <translation>例如 1-3,7</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="55"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="57"/>
         <source>Language:</source>
         <translation>语言：</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="59"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="61"/>
         <source>Resolution:</source>
         <translation>分辨率：</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="60"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="64"/>
+        <source>Standard (fastest)</source>
+        <translation>标准（最快）</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="67"/>
+        <source>Small (more accurate, 3-4x slower)</source>
+        <translation>Small（更准，慢 3–4 倍）</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="68"/>
+        <source>Medium (most accurate, slowest)</source>
+        <translation>Medium（最准，最慢）</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="70"/>
+        <source>Larger models read poor scans, small print and Traditional Chinese better. They are separate downloads in Help &gt; Plugins.</source>
+        <translation>较大的模型对质量差的扫描件、小字号和繁体中文识别更准。它们在“帮助 &gt; 插件”里单独下载。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="72"/>
+        <source>Model:</source>
+        <translation>模型：</translation>
+    </message>
+    <message>
+        <location filename="../src/app/ocrdialogs.cpp" line="74"/>
         <source>Also pages that already have text</source>
         <translation>已有文字的页面也重新识别</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="61"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="75"/>
         <source>Recognises scanned pages and adds invisible text, so they can be searched and the text copied. The pages look exactly as before.</source>
         <translation>识别扫描页面并添加不可见的文字层，之后即可搜索和复制文字。页面外观保持不变。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="63"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="77"/>
         <source>Current Page</source>
         <translation>当前页</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="68"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="82"/>
         <source>Invalid page range.</source>
         <translation>页码范围无效。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="79"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="95"/>
         <source>Recognising text...</source>
         <translation>正在识别文字...</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="79"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="95"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="90"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="106"/>
         <source>Recognising text: page %1 of %2...</source>
         <translation>正在识别文字：第 %1 页，共 %2 页...</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="104"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="120"/>
         <source>OCR</source>
         <translation>OCR</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="104"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="120"/>
         <source>The OCR plugin is not installed.</source>
         <translation>未安装 OCR 插件。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="109"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="125"/>
         <source>Recognise Text (OCR)</source>
         <translation>识别文字 (OCR)</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="127"/>
-        <location filename="../src/app/ocrdialogs.cpp" line="147"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="143"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="163"/>
         <source>The operation failed.</source>
         <translation>操作失败。</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="131"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="147"/>
         <source>OCR: %1 page(s) recognised, %2 word(s); %3 page(s) with text skipped</source>
         <translation>OCR：已识别 %1 页，%2 个词；跳过 %3 个已有文字的页面</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="137"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="153"/>
         <source>OCR to Text</source>
         <translation>OCR 识别为文本</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="159"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="175"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="160"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="176"/>
         <source>Save...</source>
         <translation>保存...</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="164"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="180"/>
         <source>Save Text</source>
         <translation>保存文本</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="164"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="180"/>
         <source>Text files (*.txt)</source>
         <translation>文本文件 (*.txt)</translation>
     </message>
     <message>
-        <location filename="../src/app/ocrdialogs.cpp" line="169"/>
+        <location filename="../src/app/ocrdialogs.cpp" line="185"/>
         <source>Cannot write %1</source>
         <translation>无法写入 %1</translation>
     </message>
@@ -2540,242 +2565,272 @@ To add it, choose Help &gt; Plugins, or unpack %2 into the program folder %3 (it
 要添加它，请选择“帮助 &gt; 插件”，或把 %2 解压到程序文件夹 %3（会增加文件夹 %4），然后重试。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="44"/>
+        <location filename="../src/app/pluginmanager.cpp" line="45"/>
         <source>Text Recognition (OCR)</source>
         <translation>文字识别（OCR）</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="45"/>
-        <source>Makes scanned pages searchable and copyable (Chinese and English).</source>
-        <translation>让扫描页面可搜索、可复制（中文和英文）。</translation>
+        <location filename="../src/app/pluginmanager.cpp" line="46"/>
+        <source>Makes scanned pages searchable and copyable (Chinese and English). Comes with the standard model (PP-OCRv6 tiny): fastest, about 1 s per page on one core; fine for clean scans and print.</source>
+        <translation>让扫描页可以搜索、复制文字（中文和英文）。自带标准模型（PP-OCRv6 tiny）：最快，单核每页约 1 秒；适合清晰的扫描件和印刷文字。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="46"/>
+        <location filename="../src/app/pluginmanager.cpp" line="51"/>
+        <source>OCR Model: Small</source>
+        <translation>OCR 模型：Small</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginmanager.cpp" line="52"/>
+        <source>More accurate on poor scans, small print, Traditional Chinese and handwriting (paper: printed Chinese 90.5% vs 86.7%, handwriting 57.6% vs 40.1%). 3-4x slower, about twice the memory. Needs the OCR plugin.</source>
+        <translation>对质量差的扫描件、小字号、繁体中文和手写字更准（论文数据：印刷中文 90.5% 对 86.7%，手写中文 57.6% 对 40.1%）。速度慢 3–4 倍，内存约多一倍。需要先装文字识别（OCR）插件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginmanager.cpp" line="55"/>
+        <source>OCR Model: Medium</source>
+        <translation>OCR 模型：Medium</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginmanager.cpp" line="56"/>
+        <source>The most accurate (paper: printed Chinese 91.5%, handwriting 62.1%), and much slower and larger than Small. Needs the OCR plugin.</source>
+        <translation>最准的一档（论文数据：印刷中文 91.5%，手写中文 62.1%），比 Small 慢得多、也大得多。需要先装文字识别（OCR）插件。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginmanager.cpp" line="58"/>
         <source>Digital Signatures</source>
         <translation>数字签名</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="47"/>
+        <location filename="../src/app/pluginmanager.cpp" line="59"/>
         <source>Signs PDFs and checks their signatures; protected stamps need it too.</source>
         <translation>为 PDF 签名并验证签名；受保护的印章也需要它。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="48"/>
+        <location filename="../src/app/pluginmanager.cpp" line="60"/>
         <source>Office Conversion</source>
         <translation>Office 转换</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="49"/>
+        <location filename="../src/app/pluginmanager.cpp" line="61"/>
         <source>Word, Excel and PowerPoint to and from PDF, through Office, WPS or LibreOffice on this computer.</source>
         <translation>通过本机的 Office、WPS 或 LibreOffice，在 Word、Excel、PowerPoint 和 PDF 之间转换。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="51"/>
+        <location filename="../src/app/pluginmanager.cpp" line="63"/>
         <source>Dynamic XFA Forms</source>
         <translation>动态 XFA 表单</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="52"/>
+        <location filename="../src/app/pluginmanager.cpp" line="64"/>
         <source>Shows dynamic XFA forms and turns them into ordinary pages (with its engine).</source>
         <translation>显示动态 XFA 表单，并把它们转成普通页面（需要配套引擎）。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="76"/>
+        <location filename="../src/app/pluginmanager.cpp" line="93"/>
         <source>Cancelled.</source>
         <translation>已取消。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="78"/>
+        <location filename="../src/app/pluginmanager.cpp" line="95"/>
         <source>The plugin packages for this version are not on GitHub yet.</source>
         <translation>此版本的插件包还没有发布到 GitHub。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="79"/>
+        <location filename="../src/app/pluginmanager.cpp" line="96"/>
         <source>Downloading needs the curl program, which was not found.</source>
         <translation>下载需要 curl 程序，但没有找到它。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="81"/>
+        <location filename="../src/app/pluginmanager.cpp" line="98"/>
         <source>The download is damaged (its checksum does not match). Please try again.</source>
         <translation>下载的文件已损坏（校验值不符），请重试。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="82"/>
+        <location filename="../src/app/pluginmanager.cpp" line="99"/>
         <source>The download was cut off. Please try again.</source>
         <translation>下载中断了，请重试。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="84"/>
+        <location filename="../src/app/pluginmanager.cpp" line="101"/>
         <source>The folder this plugin is in cannot be changed (it may need administrator rights).</source>
         <translation>无法修改此插件所在的文件夹（可能需要管理员权限）。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="85"/>
+        <location filename="../src/app/pluginmanager.cpp" line="102"/>
         <source>This build cannot check downloads (no SHA-256).</source>
         <translation>此版本无法校验下载的文件（缺少 SHA-256）。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="95"/>
+        <location filename="../src/app/pluginmanager.cpp" line="112"/>
         <source>Cannot read %1.</source>
         <translation>无法读取 %1。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="104"/>
+        <location filename="../src/app/pluginmanager.cpp" line="121"/>
         <source>%1 holds an unsafe file name.</source>
         <translation>%1 中含有不安全的文件名。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="116"/>
+        <location filename="../src/app/pluginmanager.cpp" line="133"/>
         <source>Cannot write %1.</source>
         <translation>无法写入 %1。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="130"/>
+        <location filename="../src/app/pluginmanager.cpp" line="147"/>
         <source>Cannot unpack %1: %2</source>
         <translation>无法解压 %1：%2</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="145"/>
+        <location filename="../src/app/pluginmanager.cpp" line="162"/>
         <source>%1 does not hold the plugin.</source>
         <translation>%1 中没有这个插件。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="154"/>
+        <location filename="../src/app/pluginmanager.cpp" line="171"/>
         <source>Plugins</source>
         <translation>插件</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="156"/>
+        <location filename="../src/app/pluginmanager.cpp" line="173"/>
         <source>Optional parts, downloaded only when you need them. They are unpacked into the program&apos;s plugins folder: nothing is installed in the system.</source>
         <translation>可选组件，需要时才下载。它们会解压到程序的 plugins 文件夹，不会安装到系统里。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="175"/>
+        <location filename="../src/app/pluginmanager.cpp" line="192"/>
         <source>Remove</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="196"/>
+        <location filename="../src/app/pluginmanager.cpp" line="215"/>
         <source>Try Again</source>
         <translation>重试</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="199"/>
+        <location filename="../src/app/pluginmanager.cpp" line="218"/>
         <source>Open Plugins Folder</source>
         <translation>打开插件文件夹</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="247"/>
+        <location filename="../src/app/pluginmanager.cpp" line="274"/>
         <source>Changes after a restart</source>
         <translation>重启后生效</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="248"/>
+        <location filename="../src/app/pluginmanager.cpp" line="275"/>
         <source>Installed, %1</source>
         <translation>已安装，%1</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="249"/>
+        <location filename="../src/app/pluginmanager.cpp" line="276"/>
         <source>Not installed</source>
         <translation>未安装</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="249"/>
+        <location filename="../src/app/pluginmanager.cpp" line="276"/>
         <source>Download %1</source>
         <translation>下载 %1</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="252"/>
+        <location filename="../src/app/pluginmanager.cpp" line="279"/>
         <source>Download</source>
         <translation>下载</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="252"/>
+        <location filename="../src/app/pluginmanager.cpp" line="279"/>
         <source>Reinstall</source>
         <translation>重新安装</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="252"/>
+        <location filename="../src/app/pluginmanager.cpp" line="279"/>
         <source>Update</source>
         <translation>更新</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="296"/>
+        <location filename="../src/app/pluginmanager.cpp" line="323"/>
         <source>Getting the list of plugins from GitHub...</source>
         <translation>正在从 GitHub 获取插件列表...</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="312"/>
+        <location filename="../src/app/pluginmanager.cpp" line="339"/>
         <source>Cannot get the list of plugins: %1</source>
         <translation>无法获取插件列表：%1</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="317"/>
+        <location filename="../src/app/pluginmanager.cpp" line="344"/>
         <source>From the EasyPdf Editor %1 release on GitHub; each download is checked with SHA-256.</source>
         <translation>来自 GitHub 上的 EasyPdf Editor %1 发布版；每个下载都用 SHA-256 校验。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="333"/>
+        <location filename="../src/app/pluginmanager.cpp" line="360"/>
         <source>No folder for plugins can be written.</source>
         <translation>没有可写入的插件文件夹。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="338"/>
+        <location filename="../src/app/pluginmanager.cpp" line="361"/>
+        <source>%1 is not offered for this version.</source>
+        <translation>这个版本没有提供%1。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginmanager.cpp" line="366"/>
         <source>Downloading %1...</source>
         <translation>正在下载 %1...</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="373"/>
+        <location filename="../src/app/pluginmanager.cpp" line="401"/>
         <source>%1 was not downloaded: %2</source>
         <translation>%1 下载失败：%2</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="391"/>
+        <location filename="../src/app/pluginmanager.cpp" line="419"/>
         <source>%1 could not be added: %2</source>
         <translation>无法添加 %1：%2</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="394"/>
+        <location filename="../src/app/pluginmanager.cpp" line="422"/>
         <source>%1 is ready and is used after EasyPdf Editor restarts.</source>
         <translation>%1 已就绪，重启 EasyPdf Editor 后生效。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="395"/>
+        <location filename="../src/app/pluginmanager.cpp" line="423"/>
         <source>%1 is installed.</source>
         <translation>%1 已安装。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="405"/>
+        <location filename="../src/app/pluginmanager.cpp" line="425"/>
+        <source>It needs Text Recognition (OCR) too.</source>
+        <translation>还需要下载文字识别（OCR）插件才能使用。</translation>
+    </message>
+    <message>
+        <location filename="../src/app/pluginmanager.cpp" line="435"/>
         <source>Remove Plugin</source>
         <translation>删除插件</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="405"/>
+        <location filename="../src/app/pluginmanager.cpp" line="435"/>
         <source>Remove %1 from this computer? You can download it again at any time.</source>
         <translation>要从这台电脑上删除 %1 吗？之后随时可以重新下载。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="411"/>
+        <location filename="../src/app/pluginmanager.cpp" line="441"/>
         <source>%1 is removed when EasyPdf Editor restarts (it is in use).</source>
         <translation>%1 正在使用，重启 EasyPdf Editor 后删除。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="412"/>
+        <location filename="../src/app/pluginmanager.cpp" line="442"/>
         <source>%1 is removed.</source>
         <translation>%1 已删除。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="445"/>
+        <location filename="../src/app/pluginmanager.cpp" line="475"/>
         <source>It can be downloaded from the EasyPdf Editor page on GitHub now; nothing is installed in the system.</source>
         <translation>现在可以从 GitHub 上的 EasyPdf Editor 页面下载，不会安装到系统里。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="447"/>
+        <location filename="../src/app/pluginmanager.cpp" line="477"/>
         <source>Without a connection, it can be added by hand.</source>
         <translation>没有网络时，也可以手动添加。</translation>
     </message>
     <message>
-        <location filename="../src/app/pluginmanager.cpp" line="448"/>
+        <location filename="../src/app/pluginmanager.cpp" line="478"/>
         <source>Download...</source>
         <translation>下载...</translation>
     </message>

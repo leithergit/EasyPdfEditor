@@ -39,3 +39,13 @@ foreach(f NOTICE.txt ncnn-LICENSE.txt Apache-2.0.txt)
   add_custom_command(TARGET easypdf-ocr POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_CURRENT_SOURCE_DIR}/licenses/${f}" "${_out}/${f}")
 endforeach()
+
+# Optional model packs (make-models.sh small|medium): model files only, read by this plugin and
+# packaged as downloads of their own (plugins/ocr-small, plugins/ocr-medium).
+set(EASYPDF_OCR_MODEL_PACKS "" CACHE PATH "Folder holding ocr-small/ and/or ocr-medium/ (make-models.sh)")
+foreach(m small medium)
+  if(EASYPDF_OCR_MODEL_PACKS AND EXISTS "${EASYPDF_OCR_MODEL_PACKS}/ocr-${m}/rec.bin")
+    add_custom_command(TARGET easypdf-ocr POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${EASYPDF_OCR_MODEL_PACKS}/ocr-${m}" "${CMAKE_BINARY_DIR}/plugins/ocr-${m}")
+  endif()
+endforeach()

@@ -341,10 +341,12 @@ Structure
         [--keep-js]                     remove hidden information
 
 OCR (needs the OCR plugin folder in <program>/plugins/ocr)
-  ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force]
+  ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force] [--model small|medium]
                                         make scanned pages searchable (invisible text layer);
                                         OUT ending in .txt (or -) writes the recognised text
-                                        instead; pages with text are skipped unless --force
+                                        instead; pages with text are skipped unless --force;
+                                        --model uses a larger model pack (plugins/ocr-small,
+                                        plugins/ocr-medium: slower, more accurate)
 
 Attachments
   attachments IN                        list embedded files
@@ -1421,6 +1423,7 @@ static int run(int argc, char** argv) {
     o.lang = a.get("lang", o.lang);
     o.dpi = a.geti("dpi", o.dpi);
     o.force = a.has("force");
+    o.model = a.get("model");
     std::string err;
     const std::string& outPath = p[1];
     bool toText = outPath == "-" || (outPath.size() > 4 && outPath.compare(outPath.size() - 4, 4, ".txt") == 0);

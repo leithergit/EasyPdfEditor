@@ -17,6 +17,7 @@ struct OcrOptions {
   std::string lang = "zh+en";  // codes from ocrLanguages(), '+' separated
   int dpi = 300;             // render resolution handed to the plugin
   bool force = false;        // also pages that already have text
+  std::string model;         // "" = the plugin's own PP-OCRv6 tiny; "small" / "medium" = that model pack
   // Progress in steps (100 per page); return false to cancel. Called on the caller's thread.
   std::function<bool(int done, int total)> progress;
 };
@@ -39,6 +40,11 @@ struct OcrReport {
 };
 
 bool ocrAvailable();  // the plugin folder is present (does not load it)
+// The larger recognition models, each an optional download of its own (plugins/ocr-<model>,
+// model files only, read by the same plugin): "small" and "medium", most accurate last.
+extern const char* const kOcrModels[2];
+// Folder of an installed model pack, "" when it is not there (does not load anything).
+std::string ocrModelDir(const std::string& model);
 // Languages of the installed plugin, e.g. "zh,en"; loads the plugin. "" + error when missing.
 std::string ocrLanguages(std::string* error = nullptr);
 // True when the page has extractable text (other than white space).

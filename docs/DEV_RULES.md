@@ -110,3 +110,6 @@
 | 2026-12-26 | 界面测试里点“取消”没反应，第二次生成卡在“替换已有书签？” | QProgressDialog::cancel() 不发 canceled 信号；测试大文件用 makeHeadingDoc 逐页提交，时间随页数平方增长 | 测试里模拟用户取消要发 canceled()；造大测试文件先造小文件再用 importPages 复制 |
 | 2026-12-26 | Windows 上启动扫描进程时崩溃（Qt 线程数据清理时读空指针），Linux 正常 | 在 std::thread 里用 QProcess，Windows 版 Qt 在这种“外来线程”结束时清理出错；改用 QThread 后进程又退不出去 | QProcess 只在有事件循环的线程（主线程）里用；等待外部进程的工作放在主线程，用进度回调处理事件，不另开线程 |
 | 2026-12-26 | Windows 测试文件没走分进程扫描 | Windows 只对 32 MB 以上的文件按流读取，测试文件更小 | 平台阈值会改变代码路径，测试要用环境变量（EASYPDF_STREAM_MIN_MB）把阈值调到能走到被测路径 |
+| 2026-12-26 | Windows 交叉编译报 `expected unqualified-id before '='`，ocr.cpp 里的变量 `far` | 新加的 `#include "fileio.h"` 带进了 windows.h，它把 `far`、`near` 定义成宏 | 包含 windows.h（或 fileio.h）的文件不用 `far`、`near`、`min`、`max` 等名字做变量；改动后 Windows 也要编一次 |
+| 2026-12-26 | small 模型要 LayerNorm、自注意力两种层，打开 ncnn 自带的会让 OCR DLL 大 80 KB，默认下载跟着变大 | 只为可选模型包用到的功能，改了所有人都下载的引擎 | 开第三方库的功能前先量体积；只有可选部分用到的，小的就自己写在插件里（这次 8 KB），并与库的实现逐字比对结果 |
+| 2026-12-26 | 原测试集上 tiny 和 small 都是 0 错，看不出该推荐哪档 | 测试页太干净，只测“能不能用”，测不出“哪个更好” | 比较不同方案时先确认测试集能区分它们，加更难的页（很差的扫描、繁体等），再下结论 |

@@ -22,7 +22,7 @@
 | `src/core/easypdf/annotprops.h` | 7 | 14 | Editable properties of an annotation EasyPdf can create (0.5). |
 | `src/core/easypdf/convert.h` | 0 | 4 | EasyPdf Editor - Office <-> PDF conversion through the optional "office" plugin… |
 | `src/core/easypdf/document.h` | 19 | 159 | EasyPdf Editor - core library (no Qt dependency) Thin, safe C++ wrapper over PD… |
-| `src/core/easypdf/ocr.h` | 4 | 7 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
+| `src/core/easypdf/ocr.h` | 4 | 8 | EasyPdf Editor - OCR (scanned page -> searchable PDF, or plain text) through th… |
 | `src/core/easypdf/perflog.h` | 1 | 8 | Opt-in performance log: how long each step of opening, laying out and showing a… |
 | `src/core/easypdf/plugins.h` | 2 | 9 | EasyPdf Editor - optional plugins (OCR, signing, Office conversion, XFA). |
 | `src/core/easypdf/pluginstore.h` | 2 | 14 | EasyPdf Editor - getting optional plugins from the project's GitHub release: th… |
@@ -53,7 +53,7 @@
 | `src/app/toolspanel.h` | 2 | 25 | The "All Tools" pane: a list of the editor's tool groups, each a coloured line… |
 | `src/cli/main.cpp` | — | 79 个命令 | easypdf-cli 命令行命令 |
 
-合计：91 个类型，587 个函数，79 个命令行命令。
+合计：91 个类型，588 个函数，79 个命令行命令。
 
 ## src/core/easypdf/annotprops.h
 
@@ -352,11 +352,12 @@
 
 | 名称 | 所属 | 签名 | 说明 |
 |---|---|---|---|
-| `OcrOptions` | easypdf | `struct OcrOptions { pages, lang, dpi, force, progress }` |  |
+| `OcrOptions` | easypdf | `struct OcrOptions { pages, lang, dpi, force, model, progress }` |  |
 | `OcrWord` | easypdf | `struct OcrWord { text, origin, end, top, box, line, confidence }` | One recognised word, page space. |
 | `OcrPageResult` | easypdf | `struct OcrPageResult { page, skipped, words }` |  |
 | `OcrReport` | easypdf | `struct OcrReport { recognised, skipped, words }` |  |
 | `ocrAvailable` | easypdf | `bool ocrAvailable()` | the plugin folder is present (does not load it) |
+| `ocrModelDir` | easypdf | `std::string ocrModelDir(const std::string& model)` | Folder of an installed model pack, "" when it is not there (does not load anything). |
 | `ocrLanguages` | easypdf | `std::string ocrLanguages(std::string* error = nullptr)` | Languages of the installed plugin, e.g. "zh,en"; loads the plugin. "" + error when missing. |
 | `pageHasText` | easypdf | `bool pageHasText(Document& doc, int page)` | True when the page has extractable text (other than white space). |
 | `ocrRecognize` | easypdf | `bool ocrRecognize(Document& doc, const OcrOptions& opt, std::vector<OcrPageResult>* out, std::string* error = nullptr)` | Renders the pages to grey at opt.dpi and recognises them. Pages with text are skipped (result marked skipped) unless opt.force. False on error or cancel ("cancelled"). |
@@ -1129,7 +1130,7 @@
 | `seal-log` | easypdf-cli | `seal-log FILE` | list a usage log and check its chain (exit 3: changed) |
 | `seal-info` | easypdf-cli | `seal-info FILE.stamp [--admins DIR]` | a protected seal: validity, administrator, authorised |
 | `verify` | easypdf-cli | `verify IN` | check every signature; exit 0 when all are valid |
-| `ocr` | easypdf-cli | `ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force]` |  |
+| `ocr` | easypdf-cli | `ocr IN OUT [--pages 1-3] [--lang zh+en] [--dpi 300] [--force] [--model small\|medium]` |  |
 | `formats` | easypdf-cli | `formats` | conversions available on this machine |
 | `convert` | easypdf-cli | `convert IN OUT [--engine auto\|ms\|wps\|lo] [--soffice PATH] [--timeout 120]` |  |
 | `xfa-info` | easypdf-cli | `xfa-info IN` | XFA type, packets, AcroForm fields |
@@ -1347,7 +1348,7 @@
 | `textbox` | easypdf-cli | `cli/main.cpp` |  |
 | `unlockedStampTemplateCount` | easypdf | `core/easypdf/annotprops.h` | Forgets every password given in this session (also done at exit). |
 
-### 文字（67）
+### 文字（68）
 
 | 名称 | 所属 | 文件 | 说明 |
 |---|---|---|---|
@@ -1374,6 +1375,7 @@
 | `ocrAvailable` | easypdf | `core/easypdf/ocr.h` | the plugin folder is present (does not load it) |
 | `ocrDialog` | (全局) | `app/ocrdialogs.h` | Asks for pages, language, resolution and whether pages with text are… |
 | `ocrLanguages` | easypdf | `core/easypdf/ocr.h` | Languages of the installed plugin, e.g. "zh,en"; loads the plugin. ""… |
+| `ocrModelDir` | easypdf | `core/easypdf/ocr.h` | Folder of an installed model pack, "" when it is not there (does not… |
 | `OcrOptions` | easypdf | `core/easypdf/ocr.h` |  |
 | `OcrPageResult` | easypdf | `core/easypdf/ocr.h` |  |
 | `ocrPages` | easypdf | `core/easypdf/ocr.h` | Recognise + add an invisible text layer. |

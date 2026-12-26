@@ -33,6 +33,15 @@ ZH = """在城市的东边有一座安静的公园，早上常有人在湖边散
 这台机器的重量是四十五公斤，长一百二十厘米，宽六十厘米。
 山顶上的空气格外清新，远处的群山在云雾中若隐若现。"""
 
+TC = """臺灣的夏天很長，午後常有雷陣雨，傍晚的街道總是濕漉漉的。
+這座圖書館收藏了許多舊報紙與地圖，讀者可以預約閱覽室使用。
+請於週三以前繳交報告，並在檔案名稱註明學號與姓名。
+鐵路局宣布，颱風過後部分列車將延後發車，旅客請留意廣播。
+醫院門診時間為上午八點至十二點，下午兩點至五點，週日休診。
+這本書描述了一個家族三代人的故事，語言樸實，結構嚴謹。
+我們準備了麵包、牛奶與蘋果，大家可以在會議開始前用餐。
+戶外活動因天氣不佳而取消，報名費用將於七個工作天內退還。"""
+
 EN = """Four score and seven years ago our fathers brought forth on this continent,
 a new nation, conceived in Liberty, and dedicated to the proposition that all
 men are created equal. Now we are engaged in a great civil war, testing whether
@@ -101,7 +110,8 @@ def render(text, fontfile, index, dpi, pt=11.0):
 
 
 def scanify(img, seed, hard=False):
-    angle, blur, noise, quality = (1.5, 1.0, 20, 40) if hard else (0.8, 0.8, 12, 60)
+    angle, blur, noise, quality = {"poor": (2.0, 1.3, 30, 25), "hard": (1.5, 1.0, 20, 40)}.get(
+        hard, (0.8, 0.8, 12, 60))
     img = img.rotate(angle, resample=Image.BICUBIC, fillcolor=255, expand=False)
     img = img.filter(ImageFilter.GaussianBlur(blur))
     a = np.asarray(img).astype(np.float32)
@@ -122,6 +132,7 @@ def main():
     zh_font = ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2)  # SC face
     en_font = ("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", 0)
     zh_sans = ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0)
+    tc_font = ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 3)  # TC face
     mix_font = ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2)
     pages = [
         ("zh_300", ZH, zh_font, 300, False),
@@ -136,11 +147,16 @@ def main():
         ("zh_hard", ZH, zh_sans, 200, "hard", 10.0),
         ("en_hard", EN, en_font, 200, "hard", 10.0),
         ("mix_300", MIX, mix_font, 300, False),
+        # used to tell the model sizes apart: a very poor 150 dpi scan, traditional Chinese
+        ("zh_poor", ZH, zh_sans, 150, "poor", 9.0),
+        ("en_poor", EN, en_font, 150, "poor", 9.0),
+        ("tc_300", TC, tc_font, 300, False),
+        ("tc_scan", TC, tc_font, 200, "hard", 10.0),
     ]
     for name, text, (ff, idx), dpi, scan, *pt in pages:
         img, lines = render(text, ff, idx, dpi, pt[0] if pt else 11.0)
         if scan:
-            img = scanify(img, 7, scan == "hard")
+            img = scanify(img, 7, scan if isinstance(scan, str) else False)
         img.save(os.path.join(out, name + ".png"))
         with open(os.path.join(out, name + ".txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")

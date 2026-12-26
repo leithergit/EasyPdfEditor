@@ -16,7 +16,9 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSettings>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <functional>
 
 #include "dialogs.h"
@@ -57,6 +59,18 @@ bool askOptions(QWidget* parent, Document& doc, int currentPage, const QString& 
   for (int d : {150, 200, 300, 400}) dpi->addItem(QStringLiteral("%1 dpi").arg(d), d);
   dpi->setCurrentIndex(2);
   dlg.form()->addRow(Ocr::tr("Resolution:"), dpi);
+  // Model: the plugin's own (tiny) plus the larger model packs that are installed.
+  auto* model = new QComboBox;
+  model->addItem(Ocr::tr("Standard (fastest)"), QString());
+  for (const char* m : kOcrModels)
+    if (!ocrModelDir(m).empty())
+      model->addItem(QString(m) == "small" ? Ocr::tr("Small (more accurate, 3-4x slower)")
+                                           : Ocr::tr("Medium (most accurate, slowest)"), QString(m));
+  model->setCurrentIndex(std::max(0, model->findData(QSettings().value("ocr/model").toString())));
+  model->setToolTip(Ocr::tr("Larger models read poor scans, small print and Traditional Chinese better. "
+                            "They are separate downloads in Help > Plugins."));
+  dlg.form()->addRow(Ocr::tr("Model:"), model);
+  if (model->count() == 1) model->setEnabled(false);
   auto* force = dlg.addCheck(Ocr::tr("Also pages that already have text"), false);
   dlg.addNote(Ocr::tr("Recognises scanned pages and adds invisible text, so they can be searched and the "
                  "text copied. The pages look exactly as before."));
@@ -71,6 +85,8 @@ bool askOptions(QWidget* parent, Document& doc, int currentPage, const QString& 
   o->lang = lang->currentData().toString().toStdString();
   o->dpi = dpi->currentData().toInt();
   o->force = force->isChecked();
+  o->model = model->currentData().toString().toStdString();
+  QSettings().setValue("ocr/model", model->currentData());
   return true;
 }
 
