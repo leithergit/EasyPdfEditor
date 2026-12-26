@@ -83,7 +83,15 @@
 #include "easypdf/seallog.h"
 #include "easypdf/signature.h"
 #include "easypdf/structure.h"
+#include "easypdf/perflog.h"
 #include "test_support.h"
+#include <QProgressDialog>
+#include <QThread>
+#ifdef _WIN32
+#define EXE_SUFFIX ".exe"
+#else
+#define EXE_SUFFIX ""
+#endif
 #include "mock_sign.h"
 
 #ifdef Q_OS_LINUX
@@ -906,6 +914,53 @@ TEST(gui_auto_bookmarks_in_background) {
   CHECK(engineJobs() == 0);
   CHECK(w.currentDoc() && w.currentDoc()->outlineChildren().size() == 40);
   std::printf("  auto bookmarks: %d repaints during the scan\n", painted);
+}
+
+// 0.7.7: a big file (over 1000 pages) is scanned by easypdf-cli processes, each a block of
+// pages: the same bookmarks as one scan here; Cancel stops the processes.
+TEST(gui_auto_bookmarks_in_processes) {
+  const QString path = QDir(tabsDir()).filePath("headings_big.pdf");
+  std::string expect;
+  {
+    auto d = makeHeadingDoc(50), part = makeHeadingDoc(50);  // copies: one page at a time is slow
+    for (int i = 1; i < 34; ++i) d->importPages(*part);
+    CHECK(d->pageCount() == 1700 && d->save(path.toStdString(), false));
+    auto back = Document::open(path.toStdString());
+    for (const auto& o : detectHeadings(*back, 3, 1.2f)) expect += std::to_string(o.page) + o.title + ";";
+  }
+  const bool processes = QThread::idealThreadCount() >= 3 &&
+                         QFileInfo::exists(QApplication::applicationDirPath() + "/easypdf-cli" + EXE_SUFFIX);
+  perf::setEnabled(true);
+  QFile::remove(QString::fromStdString(perf::logPath()));
+  MainWindow w;
+  w.resize(1000, 800);
+  w.show();
+  qputenv("EASYPDF_STREAM_MIN_MB", "0");  // Windows reads files under 32 MB into memory
+  w.openFiles({path});
+  qunsetenv("EASYPDF_STREAM_MIN_MB");
+  QTest::qWait(50);
+  QAction* a = findAction(w, "Auto &Bookmarks from Headings");
+  CHECK(a && w.currentDoc() && w.currentDoc()->lazyPageSizes());
+  if (!a || !w.currentDoc()) return;
+  QTimer cancel;  // first run: Cancel while the processes run (before the dialog even shows)
+  QObject::connect(&cancel, &QTimer::timeout, [&] {
+    for (QWidget* t : QApplication::topLevelWidgets())
+      if (auto* pd = qobject_cast<QProgressDialog*>(t)) emit pd->canceled(), cancel.stop();
+  });
+  cancel.start(5);
+  a->trigger();
+  cancel.stop();
+  CHECK(w.currentDoc()->outlineChildren().empty() && engineJobs() == 0);
+  a->trigger();
+  CHECK(engineJobs() == 0);
+  std::string got;
+  for (const auto& o : w.currentDoc()->outline()) got += std::to_string(o.page) + o.title + ";";
+  CHECK(!expect.empty() && got == expect);
+  QFile log(QString::fromStdString(perf::logPath()));
+  const QByteArray text = log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray();
+  perf::setEnabled(false);
+  if (processes) CHECK(text.contains("headings: scanned by processes"));
+  std::printf("  auto bookmarks in %s\n", processes ? "processes" : "this process (no easypdf-cli or few cores)");
 }
 
 // Three documents, one tab each; switching shows each one's own view, sidebar and title.

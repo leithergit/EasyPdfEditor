@@ -1,5 +1,6 @@
 // EasyPdf Editor - document-structure features. See easypdf/structure.h.
 #include "easypdf/structure.h"
+#include "easypdf/perflog.h"
 
 #include "glyphless_font.h"
 
@@ -107,15 +108,16 @@ std::vector<TagNode> readTags(Document& doc) {
 
 // ------------------------------------------------------------------ heading detection (PDFium)
 namespace {
-// A line that may be a heading: short, with a letter, and (once the body size is known) not
-// smaller than a heading can be. 0.7.6: only these are kept, and the font sizes of all the
-// text go into a histogram, so 42 638 pages scan with flat memory (they kept every line and
-// one float per character: hundreds of MB).
-struct Line {
-  int page = 0;
-  std::u16string text;  // trimmed
-  float size = 0, top = 0, baseline = 0;
-};
+// 0.7.6: only lines that may be headings are kept (HeadingScan::Line), and the font sizes of
+// all the text go into a histogram, so 42 638 pages scan with flat memory (they kept every
+// line and one float per character: hundreds of MB).
+using Line = HeadingScan::Line;
+float medianSize(const std::map<int64_t, int64_t>& h, int64_t count) {  // the middle character size
+  int64_t k = count / 2;
+  for (const auto& [sz, n] : h)
+    if ((k -= n) < 0) return float(sz) / 1000.f;
+  return 0.f;
+}
 
 bool isSpace16(char16_t c) { return c == ' ' || c == '\t' || c == 0xA0 || c == 0x3000; }
 bool isCjk(char16_t c) { return c >= 0x2E80 && c <= 0x9FFF; }
@@ -133,41 +135,61 @@ std::u16string trim16(const std::u16string& s) {
 float roundHalf(float v) { return std::round(v * 2.f) / 2.f; }
 }  // namespace
 
-std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float ratio,
-                                        const std::function<bool(int, int)>& progress) {
-  std::vector<Line> lines;
-  std::map<int64_t, int64_t> hist;  // character font size in 1/1000 pt -> count
-  std::map<int64_t, int64_t> recent;  // the same for the last 256 pages
-  int64_t chars = 0, recentChars = 0;
-  auto median = [](const std::map<int64_t, int64_t>& h, int64_t count) {  // the middle character size
-    int64_t k = count / 2;
-    for (const auto& [sz, n] : h)
-      if ((k -= n) < 0) return float(sz) / 1000.f;
-    return 0.f;
-  };
-  const int pages = [&] {
-    std::lock_guard<std::recursive_mutex> lock(engineMutex());
-    return doc.pageCount();
-  }();
-  std::vector<float> lineSizes;  // of the line being read
-  bool reloaded = false;
-  for (int p = 0; p < pages; ++p) {
-    if (progress && p && !progress(p, pages)) return {};
-    if (p % 256 == 255 && chars > 0) {  // drop what can no longer be a heading
-      // The body size so far, or of the last pages if smaller (the text got smaller further on:
-      // lines read there stay until they are measured against it), with some slack.
-      const float minSize = 0.9f * ratio *
-          (recentChars ? std::min(median(hist, chars), median(recent, recentChars)) : median(hist, chars));
-      recent.clear();
-      recentChars = 0;
-      lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const Line& l) { return l.size < minSize; }),
+bool scanHeadings(Document& doc, int first, int end, float ratio, HeadingScan* out,
+                  const std::function<bool(int, int)>& progress) {
+  std::vector<Line>& lines = out->lines;
+  std::map<int64_t, int64_t>& hist = out->hist;
+  int64_t& chars = out->chars;
+  std::map<int64_t, int64_t> recent;  // the same as hist for this window of 256 pages
+  int64_t recentChars = 0;
+  size_t windowStart = lines.size();  // its first line
+  // Drop what can no longer be a heading: lines of the window that is complete smaller than
+  // its own body size, with some slack. Each window is judged by its own pages alone (0.7.6
+  // used the size of all pages so far), so blocks of pages scanned apart, in other processes,
+  // keep exactly what one scan keeps (blocks start on a window).
+  auto closeWindow = [&] {
+    if (recentChars > 0) {
+      const float minSize = 0.9f * ratio * medianSize(recent, recentChars);
+      lines.erase(std::remove_if(lines.begin() + std::ptrdiff_t(windowStart), lines.end(),
+                                 [&](const Line& l) { return l.size < minSize; }),
                   lines.end());
     }
+    recent.clear();
+    recentChars = 0;
+    windowStart = lines.size();
+  };
+  {
+    std::lock_guard<std::recursive_mutex> lock(engineMutex());
+    end = std::min(end, doc.pageCount());
+  }
+  first = std::max(0, first);
+  std::vector<float> lineSizes;  // of the line being read
+  bool reloaded = false;
+  // Perf log: where the scan's time goes (page parse, text extraction, reading the characters,
+  // releasing, reopening past the budget). Off: one flag test per page.
+  const bool timed = perf::enabled();
+  int64_t tPage = 0, tText = 0, tChars = 0, tRelease = 0, tReload = 0, t0 = timed ? perf::nowUs() : 0;
+  int64_t nChars = 0;
+  auto tick = [&](int64_t& acc, int64_t& mark) {
+    if (!timed) return;
+    const int64_t now = perf::nowUs();
+    acc += now - mark;
+    mark = now;
+  };
+  const int pages = std::max(0, end - first);
+  for (int p = first; p < end; ++p) {
+    if (progress && p > first && !progress(p - first, pages)) return false;
+    if (p % 256 == 0) closeWindow();  // 0.7.7: windows of 256 pages counted from page 1
     std::lock_guard<std::recursive_mutex> lock(engineMutex());  // one page at a time
     const bool had = doc.isPageLoaded(p);  // the view's pages stay loaded
+    int64_t mark = timed ? perf::nowUs() : 0;
+    doc.page(p);
+    tick(tPage, mark);
     FPDF_TEXTPAGE tp = doc.textPage(p);
+    tick(tText, mark);
     if (!tp) continue;
     int n = FPDFText_CountChars(tp);
+    nChars += n;
     Line cur;
     cur.page = p;
     bool open = false;
@@ -214,15 +236,104 @@ std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float rati
       }
     }
     flush();
+    tick(tChars, mark);
     if (!had) doc.releasePage(p);  // a bulk scan keeps no page cached (DEV_RULES rule 4)
+    tick(tRelease, mark);
     // What PDFium parsed for the pages read so far stays in memory until the document is
     // reopened (0.5): an untouched document is, past the budget, as the comment scan does.
     reloaded |= doc.reloadIfOverBudget();
+    tick(tReload, mark);
   }
+  if (end % 256 == 0) closeWindow();  // the same window closes in a scan that goes on
   if (reloaded) releaseFreeMemory();
-  if (progress && !progress(pages, pages)) return {};
-  if (chars == 0) return {};
-  const float body = median(hist, chars);
+  if (timed) {
+    const std::string pg = std::to_string(pages) + " pages";
+    perf::note("headings: parse pages", perf::nowUs() - tPage, pg);
+    perf::note("headings: extract text", perf::nowUs() - tText, pg);
+    perf::note("headings: read characters", perf::nowUs() - tChars, std::to_string(nChars) + " chars");
+    perf::note("headings: release pages", perf::nowUs() - tRelease, pg);
+    perf::note("headings: reopen past budget", perf::nowUs() - tReload, std::to_string(doc.reloadCount()) + " reopens");
+    perf::note("headings: scan", t0, std::to_string(lines.size()) + " candidate lines");
+  }
+  return !progress || progress(pages, pages);
+}
+
+void appendHeadingScan(HeadingScan* into, HeadingScan&& later) {
+  if (into->lines.empty()) into->lines = std::move(later.lines);
+  else into->lines.insert(into->lines.end(), std::make_move_iterator(later.lines.begin()),
+                          std::make_move_iterator(later.lines.end()));
+  for (const auto& [k, n] : later.hist) into->hist[k] += n;
+  into->chars += later.chars;
+}
+
+std::vector<OutlineItem> detectHeadings(Document& doc, int maxLevels, float ratio,
+                                        const std::function<bool(int, int)>& progress) {
+  HeadingScan scan;
+  if (!scanHeadings(doc, 0, INT32_MAX, ratio, &scan, progress)) return {};
+  return finishHeadings(scan, maxLevels, ratio);
+}
+
+// Little-endian: "EPH1", line count, then page, size, top, baseline, text length, UTF-16
+// units per line, then the histogram (count, key and count pairs) and the character total.
+namespace {
+template <class T> void put(std::string* o, T v) { o->append(reinterpret_cast<const char*>(&v), sizeof v); }
+template <class T> bool get(const std::string& s, size_t* at, T* v) {
+  if (s.size() - *at < sizeof *v) return false;
+  std::memcpy(v, s.data() + *at, sizeof *v);
+  *at += sizeof *v;
+  return true;
+}
+}  // namespace
+
+std::string encodeHeadingScan(const HeadingScan& scan) {
+  std::string o = "EPH1";
+  put(&o, uint32_t(scan.lines.size()));
+  for (const Line& l : scan.lines) {
+    put(&o, int32_t(l.page));
+    put(&o, l.size), put(&o, l.top), put(&o, l.baseline);
+    put(&o, uint16_t(l.text.size()));
+    o.append(reinterpret_cast<const char*>(l.text.data()), l.text.size() * 2);
+  }
+  put(&o, uint32_t(scan.hist.size()));
+  for (const auto& [k, n] : scan.hist) put(&o, int64_t(k)), put(&o, int64_t(n));
+  put(&o, int64_t(scan.chars));
+  return o;
+}
+
+bool decodeHeadingScan(const std::string& s, HeadingScan* out) {
+  *out = HeadingScan();
+  if (s.compare(0, 4, "EPH1") != 0) return false;
+  size_t at = 4;
+  uint32_t n = 0;
+  if (!get(s, &at, &n) || n > s.size() / 18) return false;
+  out->lines.resize(n);
+  for (Line& l : out->lines) {
+    int32_t page;
+    uint16_t len;
+    if (!get(s, &at, &page) || !get(s, &at, &l.size) || !get(s, &at, &l.top) || !get(s, &at, &l.baseline) ||
+        !get(s, &at, &len) || s.size() - at < size_t(len) * 2)
+      return false;
+    l.page = page;
+    l.text.resize(len);
+    std::memcpy(l.text.data(), s.data() + at, size_t(len) * 2);
+    at += size_t(len) * 2;
+  }
+  if (!get(s, &at, &n) || n > s.size() / 16) return false;
+  for (uint32_t i = 0; i < n; ++i) {
+    int64_t k, c;
+    if (!get(s, &at, &k) || !get(s, &at, &c)) return false;
+    out->hist[k] = c;
+  }
+  int64_t chars;
+  if (!get(s, &at, &chars) || at != s.size()) return false;
+  out->chars = chars;
+  return true;
+}
+
+std::vector<OutlineItem> finishHeadings(const HeadingScan& scan, int maxLevels, float ratio) {
+  if (scan.chars == 0) return {};
+  const float body = medianSize(scan.hist, scan.chars);
+  const std::vector<Line>& lines = scan.lines;
 
   struct Heading {
     int page;

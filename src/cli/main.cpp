@@ -31,6 +31,8 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 using namespace easypdf;
@@ -65,7 +67,7 @@ struct Args {
 const std::set<std::string> kFlags = {
     "a4", "case", "word", "no-print", "no-copy", "no-modify", "incremental", "linearize",
     "ellipse", "retag", "comments", "bookmarks", "forms", "keep-metadata", "keep-attachments",
-    "keep-js", "arrow", "no-border", "force", "record-host"};
+    "keep-js", "arrow", "no-border", "force", "record-host", "password-stdin"};
 // Options that take several values (joined with spaces), e.g. --rect PAGE X1 Y1 X2 Y2.
 const std::map<std::string, int> kArity = {{"rect", 5}};
 
@@ -331,6 +333,7 @@ Structure
   autotag IN OUT [--retag] [--lang zh-CN] [--title T] [--ratio 1.2]   make a tagged PDF
   tags IN                               show the structure tree
   bookmarks-auto IN OUT [--levels 3] [--ratio 1.2]   bookmarks from headings
+  heading-scan IN FIRST END [--ratio 1.2] [--budget MB] [--password-stdin]   one block of pages for the app's Auto Bookmarks (binary output)
   bookmarks-set IN OUT FILE.txt         bookmarks from lines "level<TAB>page<TAB>title"
   meta IN [OUT --set Key=Value ...]     show or set Title/Author/Subject/Keywords/Creator/Producer
   page-labels IN OUT SPEC               e.g. "1:r,5:D" (page:style[:prefix[:first]])
@@ -439,6 +442,30 @@ static int run(int argc, char** argv) {
   if (cmd == "help" || cmd == "--help" || cmd == "-h") {
     usage();
     return 0;
+  }
+
+  // Worker of the app's Auto Bookmarks (0.7.7): scans pages [FIRST, END) of IN and writes the
+  // part (encodeHeadingScan) to stdout; "done" counts go to stderr, one a line. The password,
+  // if any, comes on stdin so that it is not in the process list.
+  if (cmd == "heading-scan") {
+    if (!need(3)) return 1;
+    std::string pw = a.get("password"), err;
+    if (a.has("password-stdin")) std::getline(std::cin, pw);
+    if (a.has("budget")) Document::setParseBudget(uint64_t(std::max(0, a.geti("budget", 0))) << 20);
+    auto d = Document::open(p[0], pw, &err);
+    if (!d) return fail("cannot open " + p[0] + ": " + err);
+    HeadingScan scan;
+    int last = -1;
+    if (!scanHeadings(*d, std::stoi(p[1]), std::stoi(p[2]), a.getf("ratio", 1.2f), &scan, [&](int done, int total) {
+          if (done - last >= 64 || done == total) std::fprintf(stderr, "%d\n", last = done), std::fflush(stderr);
+          return true;
+        }))
+      return 1;
+    const std::string out = std::to_string(d->pageCount()) + "\n" + encodeHeadingScan(scan);
+#ifdef _WIN32
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    return std::fwrite(out.data(), 1, out.size(), stdout) == out.size() && std::fflush(stdout) == 0 ? 0 : 1;
   }
 
   if (cmd == "info") {
