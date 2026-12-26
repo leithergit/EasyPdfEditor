@@ -132,7 +132,7 @@ bool MainWindow::runTransform(const QString& title, const Transform& fn) {
   }
   cur_->history.push(std::move(before));  // the current (old) state becomes the undo step
   setDocument(std::move(nd), cur_->path, true);
-  cur_->dirty = true;
+  markDirty(cur_);
   updateTitle();
   return true;
 }

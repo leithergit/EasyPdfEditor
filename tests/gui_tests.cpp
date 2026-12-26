@@ -5052,3 +5052,427 @@ TEST(gui_small_file_page_sizes_at_once) {
   DocumentTab* t = w.currentTab();
   CHECK(t && !t->doc->lazyPageSizes() && allSizesKnown(t->doc.get()));
 }
+
+// ---------------------------------------------------------------- recent files, auto-save (0.7.9)
+namespace {
+QMenu* menuTitled(MainWindow& w, const QString& title) {
+  for (QMenu* m : w.findChildren<QMenu*>())
+    if (m->title() == title) return m;
+  return nullptr;
+}
+QStringList recentTips(QMenu* m) {  // the files the menu shows, as it opens
+  emit m->aboutToShow();
+  QStringList out;
+  for (QAction* a : m->actions())
+    if (a->isEnabled() && a->text().startsWith('&') && a->text()[1].isDigit()) out << a->toolTip();
+  return out;
+}
+QString nativePath(const QString& p) { return QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(p).absoluteFilePath())); }
+
+QStringList copies() {  // the recovery copies on the disk
+  return QDir(RecoveryStore::dir()).entryList({"*.recovery*"}, QDir::Files);
+}
+// Short delays, an empty recovery folder and the default mode for one test.
+struct AutosaveSetup {
+  explicit AutosaveSetup(int mode = 1, const char* ms = "60") {
+    QDir(RecoveryStore::dir()).removeRecursively();
+    qputenv("EASYPDF_AUTOSAVE_MS", ms);
+    QSettings().setValue("autosave", mode);
+  }
+  ~AutosaveSetup() {
+    qunsetenv("EASYPDF_AUTOSAVE_MS");
+    QSettings().remove("autosave");
+    QDir(RecoveryStore::dir()).removeRecursively();
+  }
+};
+template <class F>
+bool waitFor(F f) {
+  for (int i = 0; i < 300 && !f(); ++i) QTest::qWait(10);
+  return f();
+}
+// What a crashed run leaves: its copies, under a session whose lock nobody holds.
+int crash() {
+  const QDir d(RecoveryStore::dir());
+  int n = 0;
+  for (const QString& f : d.entryList({"*.recovery"}, QDir::Files))
+    if (!f.startsWith("dead_") && QFile::copy(d.filePath(f), d.filePath("dead_" + QString::number(n) + '-' + QString::number(n)) + ".recovery")) ++n;
+  return n;
+}
+// Presses the button with this role in the next message box.
+void answerRole(QMessageBox::ButtonRole role, std::shared_ptr<int> count) {
+  auto* t = new QTimer;
+  QObject::connect(t, &QTimer::timeout, [t, role, count] {
+    for (QWidget* w : QApplication::topLevelWidgets())
+      if (auto* b = qobject_cast<QMessageBox*>(w); b && b->isVisible())
+        for (QAbstractButton* x : b->buttons())
+          if (b->buttonRole(x) == role) {
+            t->stop();
+            t->deleteLater();
+            ++*count;
+            x->click();
+            return;
+          }
+  });
+  t->start(20);
+}
+void closeUnsaved(MainWindow& w) {
+  for (int i = 0; i < w.tabCount(); ++i) w.tabAt(i)->dirty = false;
+}
+QByteArray contents(const QString& p) {
+  QFile f(p);
+  return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+}  // namespace
+
+TEST(gui_recent_files) {
+  QSettings().remove("recentFiles");
+  QDir dir(tabsDir());
+  QStringList files;
+  for (int i = 0; i < 12; ++i) files << writeDoc(dir, "recent & " + QString::number(i), 1);
+  MainWindow w;
+  QMenu* m = menuTitled(w, "Open &Recent");
+  CHECK(m);
+  if (!m) return;
+  CHECK(recentTips(m).isEmpty() && m->actions().size() == 1 && !m->actions()[0]->isEnabled());
+  for (const QString& f : files) w.openFile(f);
+  QStringList tips = recentTips(m);
+  // The tenth has "1&0", so nine start with a digit's mnemonic.
+  CHECK(tips.size() == 9 && tips[0] == nativePath(files[11]) && tips[8] == nativePath(files[3]));
+  CHECK(QSettings().value("recentFiles").toStringList().size() == 10);
+  CHECK(m->actions()[0]->text().contains("recent && 11.pdf"));
+  // Opened again (its tab is only shown): moves to the front, once.
+  w.openFile(files[5]);
+  tips = recentTips(m);
+  CHECK(tips[0] == nativePath(files[5]) && tips.count(nativePath(files[5])) == 1);
+  // A file that is gone: asked about, removed from the list, no tab.
+  const int tabs = w.tabCount();
+  CHECK(tips.contains(nativePath(files[4])));
+  while (w.tabCount()) w.closeTab(0);
+  QFile::remove(files[4]);
+  auto asked = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Yes, 1, asked);
+  for (QAction* a : m->actions())
+    if (a->toolTip() == nativePath(files[4])) {
+      a->trigger();
+      break;
+    }
+  CHECK(tabs == 12 && *asked == 1 && w.tabCount() == 0);
+  CHECK(!recentTips(m).contains(nativePath(files[4])));
+  // One that is there opens.
+  m->actions()[0]->trigger();
+  CHECK(w.tabCount() == 1 && w.currentTab()->path == QFileInfo(files[5]).absoluteFilePath());
+  // Clear.
+  emit m->aboutToShow();
+  m->actions().last()->trigger();
+  CHECK(recentTips(m).isEmpty());
+}
+
+// Default mode: the file stays as it is, a copy appears, survives a crash and comes back;
+// saving or closing removes it.
+TEST(gui_autosave_recovery) {
+  AutosaveSetup setup;
+  QDir dir(tabsDir());
+  const QString a = writeDoc(dir, "auto_a"), b = writeDoc(dir, "auto_b", 3);
+  const QByteArray before = contents(a);
+  {
+    MainWindow w;
+    w.openFiles({a, b});
+    QTest::qWait(150);
+    CHECK(copies().isEmpty());  // nothing changed, nothing written
+    CHECK(w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED"));
+    CHECK(w.tabAt(1)->view->addStamp(2, {300, 400}, "DRAFT"));
+    CHECK(waitFor([] { return copies().size() == 2 && copies().filter("tmp").isEmpty(); }));
+    CHECK(contents(a) == before && w.tabAt(0)->dirty);
+    // Our own copies are not offered while we run.
+    w.offerRecovery();
+    // A later change is in the copy too.
+    const QString own = w.tabAt(0)->recovery;
+    const QByteArray first = contents(own);
+    CHECK(w.tabAt(0)->view->addStamp(1, {300, 400}, "FINAL"));
+    CHECK(waitFor([&] { return contents(own).size() > first.size() && w.tabAt(0)->kept == w.tabAt(0)->edits; }));
+    QTest::qWait(100);
+    CHECK(crash() == 2);
+    // Saved: its copy goes; the other goes with its tab.
+    w.openFile(a);  // shows its tab
+    findAction(w, "&Save")->trigger();
+    CHECK(!w.tabAt(0)->dirty && !QFile::exists(own) && copies().size() == 3);
+    closeUnsaved(w);
+    w.closeTab(1);
+    CHECK(copies().size() == 2);
+  }
+  CHECK(copies().size() == 2);
+  writeDoc(dir, "auto_a");  // a: changed since the crash; b: as it was
+  {
+    MainWindow w;
+    auto asked = std::make_shared<int>(0);
+    answerRole(QMessageBox::RejectRole, asked);  // later
+    w.offerRecovery();
+    CHECK(*asked == 1 && w.tabCount() == 0 && copies().size() == 2);
+    answerRole(QMessageBox::AcceptRole, asked);
+    w.offerRecovery();
+    CHECK(*asked == 2 && w.tabCount() == 2 && copies().size() == 2);
+    if (w.tabCount() != 2) return;
+    DocumentTab *ta = w.tabAt(0), *tb = w.tabAt(1);
+    if (!ta->path.isEmpty()) std::swap(ta, tb);
+    CHECK(ta->path.isEmpty() && ta->dirty && ta->name() == "auto_a (recovered).pdf");
+    CHECK(ta->doc->annotations(0).size() == 1 && ta->doc->annotations(1).size() == 1);
+    CHECK(tb->path == QFileInfo(b).absoluteFilePath() && tb->dirty && tb->doc->annotations(2).size() == 1);
+    w.offerRecovery();  // now ours: not offered twice
+    CHECK(*asked == 2);
+    closeUnsaved(w);
+  }
+  CHECK(copies().isEmpty());  // the window closed normally
+}
+
+// Deleting the copies, and copies that are damaged or not ours.
+TEST(gui_autosave_discard_copies) {
+  AutosaveSetup setup;
+  const QString a = writeDoc(QDir(tabsDir()), "auto_del");
+  MainWindow w;
+  w.openFiles({a});
+  w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED");
+  CHECK(waitFor([] { return copies().size() == 1 && copies().filter("tmp").isEmpty(); }));
+  CHECK(crash() == 1);
+  QFile junk(RecoveryStore::dir() + "/dead_9-1.recovery"), half(RecoveryStore::dir() + "/dead_9-2.recovery-tmp");
+  CHECK(junk.open(QIODevice::WriteOnly) && junk.write("nonsense") == 8 && half.open(QIODevice::WriteOnly));
+  junk.close();
+  half.close();
+  auto asked = std::make_shared<int>(0);
+  answerRole(QMessageBox::DestructiveRole, asked);
+  w.offerRecovery();
+  CHECK(*asked == 1 && w.tabCount() == 1 && copies().size() == 2);  // our own and the junk
+  closeUnsaved(w);
+}
+
+// Off: nothing is written. Switching it off removes the copies; the choice is kept.
+TEST(gui_autosave_modes) {
+  AutosaveSetup setup(0);
+  const QString a = writeDoc(QDir(tabsDir()), "auto_modes");
+  MainWindow w;
+  w.openFiles({a});
+  DocumentTab* t = w.tabAt(0);
+  t->view->addStamp(0, {300, 400}, "APPROVED");
+  QTest::qWait(300);
+  CHECK(copies().isEmpty());
+  QAction *copy = findAction(w, "Keep a &Recovery Copy (Original Unchanged)"), *file = findAction(w, "Save to the Original &File"),
+          *off = nullptr;
+  for (QAction* x : menuTitled(w, "A&uto-Save")->actions())
+    if (x->text() == "&Off") off = x;
+  CHECK(copy && file && off && off->isChecked());
+  if (!copy || !file || !off) return;
+  copy->trigger();  // the change made before counts
+  CHECK(waitFor([] { return copies().size() == 1; }));
+  off->trigger();
+  CHECK(copies().isEmpty() && off->isChecked() && !copy->isChecked() && QSettings().value("autosave").toInt() == 0);
+  const QByteArray before = contents(a);
+  file->trigger();
+  CHECK(waitFor([&] { return !t->dirty; }) && contents(a) != before && copies().isEmpty());
+  CHECK(QSettings().value("autosave").toInt() == 2);
+  auto r = Document::open(a.toStdString());
+  CHECK(r && r->annotations(0).size() == 1);
+  closeUnsaved(w);
+}
+
+// Saving in place never overwrites what another program wrote, never touches a file that
+// cannot be written, and keeps a copy instead.
+TEST(gui_autosave_in_place_guards) {
+  AutosaveSetup setup(2);
+  QDir dir(tabsDir());
+  const QString changed = writeDoc(dir, "auto_changed"), gone = writeDoc(dir, "auto_gone");
+  MainWindow w;
+  w.openFiles({changed, gone});
+  Document::releaseFile(changed.toStdString());
+  Document::releaseFile(gone.toStdString());
+  QFile f(changed);
+  CHECK(f.open(QIODevice::WriteOnly) && f.write("other program") == 13);
+  f.close();
+  CHECK(QFile::remove(gone));
+  w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED");
+  w.tabAt(1)->view->addStamp(0, {300, 400}, "APPROVED");
+  CHECK(waitFor([] { return copies().size() == 2 && copies().filter("tmp").isEmpty(); }));
+  CHECK(contents(changed) == "other program" && !QFile::exists(gone) && w.tabAt(0)->dirty && w.tabAt(1)->dirty);
+  const QString locked = writeDoc(dir, "auto_locked");
+  QFile::setPermissions(locked, QFile::ReadOwner | QFile::ReadUser);
+  if (!QFileInfo(locked).isWritable()) {  // root may write anything
+    const QByteArray before = contents(locked);
+    w.openFile(locked);
+    w.tabAt(2)->view->addStamp(0, {300, 400}, "APPROVED");
+    CHECK(waitFor([] { return copies().size() == 3 && copies().filter("tmp").isEmpty(); }));
+    CHECK(contents(locked) == before && w.tabAt(2)->dirty);
+  }
+  QFile::setPermissions(locked, QFile::ReadOwner | QFile::ReadUser | QFile::WriteOwner | QFile::WriteUser);
+  closeUnsaved(w);
+}
+
+TEST(gui_autosave_signed) {
+  if (!signPluginAvailable()) return;
+  AutosaveSetup setup(2);
+  QDir dir(tabsDir());
+  const QByteArray raw = contents(writeDoc(dir, "auto_sig_plain"));
+  const QString path = dir.filePath("auto_signed.pdf");
+  SignOptions o;
+  o.pfxPath = std::string(EASYPDF_SIGN_TEST_DATA) + "/alice.p12";
+  o.password = "test123";
+  std::vector<uint8_t> sig;
+  std::string err;
+  CHECK(signPdf(std::vector<uint8_t>(raw.begin(), raw.end()), o, &sig, &err));
+  QFile out(path);
+  CHECK(out.open(QIODevice::WriteOnly) && out.write(reinterpret_cast<const char*>(sig.data()), qint64(sig.size())) > 0);
+  out.close();
+  const QByteArray before = contents(path);
+  MainWindow w;
+  w.openFiles({path});
+  w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED");
+  CHECK(waitFor([] { return copies().size() == 1 && copies().filter("tmp").isEmpty(); }));
+  CHECK(contents(path) == before && w.tabAt(0)->dirty);
+  CHECK(contents(w.tabAt(0)->recovery).contains(before));  // an update after the signed bytes
+  closeUnsaved(w);
+}
+
+// A protected document asks for its password when it is recovered; its copy is encrypted.
+TEST(gui_autosave_protected) {
+  AutosaveSetup setup;
+  const QString path = QDir(tabsDir()).filePath("auto_protected.pdf");
+  Document::WriteOptions o;
+  o.encrypt = true;
+  o.userPassword = "secret";
+  if (!makeTextDoc(2)->saveWithQpdf(path.toStdString(), o)) return;  // built without qpdf
+  {
+    MainWindow w;
+    answerDialogs({"secret"});
+    w.openFiles({path});
+    CHECK(w.tabCount() == 1);
+    if (w.tabCount() != 1) return;
+    w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED");
+    CHECK(waitFor([] { return copies().size() == 1 && copies().filter("tmp").isEmpty(); }));
+    CHECK(crash() == 1);
+    closeUnsaved(w);
+  }
+  MainWindow w;
+  auto asked = std::make_shared<int>(0);
+  answerRole(QMessageBox::AcceptRole, asked);
+  answerDialogs({"secret"});
+  w.offerRecovery();
+  CHECK(w.tabCount() == 1 && w.tabAt(0)->doc->isEncrypted() && w.tabAt(0)->doc->annotations(0).size() == 1);
+  closeUnsaved(w);
+}
+
+// Typing into a form field goes on while a copy is made, and the typed text is in the next one.
+// (Its letters are not taken as tool shortcuts: E is the eraser.)
+TEST(gui_autosave_while_typing) {
+  AutosaveSetup setup(2);
+  const QString path = QDir(tabsDir()).filePath("auto_form.pdf");
+  CHECK(makeFormDoc()->save(path.toStdString()));
+  MainWindow w;
+  w.resize(900, 1100);
+  w.show();
+  w.openFiles({path});
+  DocumentTab* t = w.currentTab();
+  PageView* v = t->view;
+  v->setZoom(1.0f);
+  QTest::qWait(50);
+  auto click = [&](float x, float y) {
+    const QPoint p = v->toViewport(0, PointF{x, y}).toPoint();
+    QTest::mousePress(v->viewport(), Qt::LeftButton, {}, p);
+    QTest::mouseRelease(v->viewport(), Qt::LeftButton, {}, p);
+  };
+  click(150, 710);
+  CHECK(v->typingInForm());
+  QTest::keyClicks(v->viewport(), "Ali");
+  QTest::qWait(400);
+  CHECK(v->typingInForm());
+  QTest::keyClicks(v->viewport(), "ce");
+  click(400, 400);
+  CHECK(waitFor([&] { return !t->dirty; }));  // saved to the file, once the field was left
+  auto r = Document::open(path.toStdString());
+  std::string name;
+  if (r)
+    for (auto& f : r->formFields())
+      if (f.name == "name") name = f.value;
+  CHECK(name == "Alice");
+  closeUnsaved(w);
+}
+
+// A big file: the copy holds only the changes, comes back over the unchanged file, and is
+// refused (not opened wrongly) over a changed one.
+TEST(gui_autosave_big_file) {
+  AutosaveSetup setup;
+  const QString path = mixedSizesDoc("auto_big", 1500, 500);
+  QFile f(path);
+  CHECK(f.open(QIODevice::Append));  // 40 MB of a comment: over the 32 MB limit
+  const QByteArray pad = "\n%" + QByteArray(1 << 20, 'x');
+  const QByteArray tail = contents(path);
+  for (int i = 0; i < 40; ++i) f.write(pad);
+  f.write(tail.mid(tail.lastIndexOf("startxref")).prepend('\n'));
+  f.close();
+  {
+    MainWindow w;
+    w.openFiles({path});
+    CHECK(w.tabCount() == 1 && w.tabAt(0)->doc->isStreamed());
+    if (w.tabCount() != 1) return;
+    w.tabAt(0)->view->addStamp(506, {200, 300}, "APPROVED");
+    CHECK(waitFor([] { return copies().size() == 1 && copies().filter("tmp").isEmpty(); }));
+    CHECK(QFileInfo(w.tabAt(0)->recovery).size() < (2 << 20));
+    CHECK(crash() == 1);
+    closeUnsaved(w);
+  }
+  auto asked = std::make_shared<int>(0);
+  QFile::copy(RecoveryStore::dir() + "/dead_0-0.recovery", path + ".keep");
+  {
+    MainWindow w;
+    answerRole(QMessageBox::AcceptRole, asked);
+    w.offerRecovery();
+    CHECK(w.tabCount() == 1 && w.tabAt(0)->doc->pageCount() == 1500 && w.tabAt(0)->doc->annotations(506).size() == 1);
+    CHECK(w.tabCount() == 1 && w.tabAt(0)->path == QFileInfo(path).absoluteFilePath());
+    closeUnsaved(w);
+  }
+  CHECK(copies().isEmpty());
+  QFile::rename(path + ".keep", RecoveryStore::dir() + "/dead_0-0.recovery");
+  CHECK(f.open(QIODevice::Append) && f.write("\n") == 1);
+  f.close();
+  MainWindow w;
+  answerRole(QMessageBox::AcceptRole, asked);
+  auto told = std::make_shared<int>(0);
+  answerMessageBoxes(QMessageBox::Ok, 1, told);
+  w.offerRecovery();
+  CHECK(w.tabCount() == 0 && *told == 1 && copies().size() == 1);
+  QFile::remove(path);
+}
+
+// A second process that is killed (Task Manager, power cut): its copies are left alone while it
+// runs and offered once it is gone. Run as the child, this test only edits and waits.
+TEST(gui_autosave_killed_process) {
+  const QString path = QDir(tabsDir()).filePath("auto_killed.pdf");
+  if (qEnvironmentVariableIsSet("EASYPDF_TEST_CHILD")) {
+    MainWindow w;
+    w.openFiles({path});
+    if (w.tabCount() == 1) w.tabAt(0)->view->addStamp(0, {300, 400}, "APPROVED");
+    QTest::qWait(60000);
+    return;
+  }
+  AutosaveSetup setup;
+  writeDoc(QDir(tabsDir()), "auto_killed");
+  QProcess p;
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  env.insert("EASYPDF_TEST_CHILD", "1");
+  env.insert("EASYPDF_TEST_FILTER", "=gui_autosave_killed_process");
+  p.setProcessEnvironment(env);
+  p.start(QCoreApplication::applicationFilePath(), QStringList());
+  CHECK(p.waitForStarted());
+  bool there = false;
+  for (int i = 0; i < 2000 && !there; ++i) {
+    QTest::qWait(10);
+    there = copies().size() == 1 && copies().filter("tmp").isEmpty();
+  }
+  CHECK(there);
+  MainWindow w;
+  w.offerRecovery();  // still running: no question (it would block here)
+  CHECK(w.tabCount() == 0 && copies().size() == 1);
+  p.kill();
+  CHECK(p.waitForFinished());
+  auto asked = std::make_shared<int>(0);
+  answerRole(QMessageBox::AcceptRole, asked);
+  w.offerRecovery();
+  CHECK(*asked == 1 && w.tabCount() == 1 && w.tabAt(0)->doc->annotations(0).size() == 1);
+  closeUnsaved(w);
+}

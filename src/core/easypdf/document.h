@@ -154,6 +154,13 @@ class Document {
   // incremental update would keep every original object, e.g. redacted text.
   std::vector<uint8_t> saveToMemory(bool incremental = false);
   bool save(const std::string& path, bool incremental = false, std::string* error = nullptr);
+  // 0.7.9 (auto-save): the document as it is now, for a recovery copy. Written as an incremental
+  // update, so the cost follows what was loaded and changed, not the size of the file. With
+  // `*addedOnly` set, a streamed document gives only the bytes such an update adds to its file,
+  // and the file is not read; it is cleared when the result is a whole document after all
+  // (in memory, new, or needsFullSave()). Unlike saveToMemory() it leaves the form field that is
+  // being typed in alone: its new text is in the copy once the field is left.
+  std::vector<uint8_t> recoveryBytes(bool* addedOnly);
   bool needsFullSave() const { return fullSaveOnly_; }
   int signatureCount();  // signature fields with a value (cheap: PDFium only)
   void requireFullSave() { fullSaveOnly_ = true; }  // set by redact(); for other destructive ops

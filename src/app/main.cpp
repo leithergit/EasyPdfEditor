@@ -203,11 +203,13 @@ int main(int argc, char** argv) {
     starttrace::watch(app, &w, !files.isEmpty());
     w.show();
     starttrace::mark("window shown");
-    if (!files.isEmpty())  // after the first paint, so the window shows before the document loads
-      QTimer::singleShot(0, &w, [&w, files] {
-        w.openFiles(files);
-        starttrace::fileOpened();
-      });
+    // After the first paint, so the window shows before the document loads.
+    QTimer::singleShot(0, &w, [&w, files, ask = !parser.isSet(shot)] {
+      if (ask) w.offerRecovery();
+      if (files.isEmpty()) return;
+      w.openFiles(files);
+      starttrace::fileOpened();
+    });
     instance::setReceiver([&w](const QStringList& more) {
       if (w.isMinimized()) w.showNormal();
       w.raise();

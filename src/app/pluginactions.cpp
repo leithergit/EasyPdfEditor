@@ -37,7 +37,7 @@ void MainWindow::openResult(const QString& path) {
     if (!d) return;  // the tab stays as it was
     setDocument(std::move(d), path, true);
     t->history.clear();
-    t->dirty = false;
+    settled(t);
     updateTitle();
     updateActions();
     statusBar()->showMessage(tr("Reloaded %1").arg(t->name()), 6000);
@@ -181,7 +181,7 @@ void MainWindow::recognizeText() {
   if (!nd) return;
   cur_->history.push(std::move(before));
   setDocument(std::move(nd), cur_->path, true);
-  cur_->dirty = true;
+  markDirty(cur_);
   updateTitle();
   statusBar()->showMessage(summary, 8000);
 }
