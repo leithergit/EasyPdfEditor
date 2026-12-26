@@ -7,11 +7,11 @@
 轻量、免安装的 PDF 阅读与编辑器（C++ / PDFium / Qt 6.12），GPL-3.0。
 
 **这一版的变化**
-- OCR 多了两档可选的识别模型（百度 PaddleOCR 的 PP-OCRv6 small、medium），和原来内置的 tiny 用同一个识别引擎，只换模型文件。在“帮助 → 插件”里单独下载，OCR 窗口里选“模型”。
+- OCR 多了一个可选的识别模型 small（百度 PaddleOCR 的 PP-OCRv6），和原来内置的 tiny 用同一个识别引擎，只换模型文件。在“帮助 → 插件”里单独下载，OCR 窗口里选“模型”。
   - tiny（随 OCR 插件，默认）：最快，清晰的打印件够用。
   - small（另下载，Win 12.2 MB / Linux 11.6 MB）：更准，慢约 3.5 倍，内存约多 0.5 GB。我们的测试里，很差的扫描件中文错字率 61.8% → 17.1%，繁体页 8.6–11.8% → 0%。
   - 论文（arXiv 2606.13108 表 6）的识别准确率 tiny / small / medium：加权平均 73.5 / 81.3 / 83.2%，手写中文 40.1 / 57.6 / 62.1%，繁体 65.0 / 77.0 / 78.6%。
-  - medium 这一版还没有提供。
+  - 更准的 medium 还没有提供，以后作为另一个下载包加入。
 - 默认的 OCR 插件只大 3 KB，主程序只大 4 KB。命令行加了 `--model small`。
 - 0.7.7 的变化：大文件自动生成书签由 3 个扫描进程分段并行（4 万页测试文件 15.1 秒 → 6.4 秒）。
 
@@ -45,11 +45,11 @@
 A small, portable PDF viewer and editor (C++ / PDFium / Qt 6.12), GPL-3.0.
 
 **What's new**
-- OCR now offers two optional, larger recognition models (PaddleOCR PP-OCRv6 small and medium) on the same engine as the built-in tiny model; only the model files differ. Download them in Help → Plugins and pick one under "Model" in the OCR window.
+- OCR now offers an optional, larger recognition model, small (PaddleOCR PP-OCRv6), on the same engine as the built-in tiny model; only the model files differ. Download them in Help → Plugins and pick one under "Model" in the OCR window.
   - tiny (in the OCR plugin, default): fastest, fine for clean print.
   - small (separate download, Win 12.2 MB / Linux 11.6 MB): more accurate, about 3.5x slower, about 0.5 GB more memory. In our tests, character errors on a very poor Chinese scan went from 61.8% to 17.1%, and on Traditional Chinese pages from 8.6–11.8% to 0%.
   - The paper's recognition accuracy (arXiv 2606.13108, table 6), tiny / small / medium: weighted average 73.5 / 81.3 / 83.2%, handwritten Chinese 40.1 / 57.6 / 62.1%, Traditional Chinese 65.0 / 77.0 / 78.6%.
-  - medium is not offered in this release yet.
+  - The more accurate medium model is not offered yet; it will come later as another download.
 - The default OCR plugin grows by 3 KB and the app by 4 KB. The CLI has `--model small`.
 - From 0.7.7: Auto Bookmarks on large files run as 3 parallel scanning processes (40,000-page test file: 15.1 s → 6.4 s).
 
